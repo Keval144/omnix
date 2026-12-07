@@ -1,0 +1,115 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
+import { ProjectForm } from "@/features/dashboard/components/project-form";
+import { RecentChatsCard } from "@/features/dashboard/components/recent-chats";
+import { StatsGrid } from "@/features/dashboard/components/stats-grid";
+import { MAX_CHATS } from "@/features/dashboard/constants";
+import { handleApiError } from "@/lib/errors";
+import {
+  createProject,
+  downloadFile,
+  generateNotebookAction,
+  useProjects,
+} from "@/lib/hooks";
+
+export function DashboardView() {
+  const router = useRouter();
+  const { projects, isLoading, refresh } = useProjects();
+
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [generatingId, setGeneratingId] = useState<string | null>(null);
+
+  const completedCount = projects.filter(
+    (p) => p.dataset_path && p.notebook_path,
+  ).length;
+  const recentProjects = projects.slice(0, 5);
+  const usedSlots = projects.length;
+  const recentProject = recentProjects[0];
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.[0]) setFile(e.target.files[0]);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!file) {
+      toast.error("Please select a file to upload");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const project = await createProject(name, description, file);
+      toast.success("Project created successfully!");
+      refresh();
+      router.push(`/dashboard/chat?project_id=${project.project_id}`);
+    } catch (error) {
+      handleApiError(error, "Failed to create project");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleGenerateNotebook = async (projectId: string) => {
+    setGeneratingId(projectId);
+    try {
+      await generateNotebookAction(projectId);
+      toast.success("Notebook generated successfully!");
+      refresh();
+    } catch (error) {
+      handleApiError(error, "Failed to generate notebook");
+    } finally {
+      setGeneratingId(null);
+    }
+  };
+
+  const handleDownload = async (notebookPath: string) => {
+    try {
+      await downloadFile(notebookPath);
+    } catch {
+      // Error handled in downloadFile
+    }
+  };
+
+  return (
+    <div className="flex-1 min-h-0 space-y-6 overflow-y-auto p-4 pt-4 sm:p-6 sm:pt-6 lg:p-8">
+      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+        Dashboard
+      </h2>
+
+      <StatsGrid
+        usedSlots={usedSlots}
+        completedCount={completedCount}
+        recentProject={recentProject}
+      />
+
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-5">
+        <ProjectForm
+          name={name}
+          description={description}
+          isSubmitting={isSubmitting}
+          usedSlots={usedSlots}
+          maxChats={MAX_CHATS}
+          onNameChange={setName}
+          onDescriptionChange={setDescription}
+          onFileChange={handleFileChange}
+          onSubmit={handleSubmit}
+        />
+
+        <RecentChatsCard
+          projects={recentProjects}
+          isLoading={isLoading}
+          generatingId={generatingId}
+          onGenerateNotebook={handleGenerateNotebook}
+          onDownload={handleDownload}
+        />
+      </div>
+    </div>
+  );
+}

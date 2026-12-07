@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
-import { SignupForm } from "./signup-form";
+import { SignupForm } from "@/features/auth/components/signup-form";
 
 export const metadata: Metadata = {
   title: "Sign Up",
-  description: "Create your Omnix account and start generating AI-powered notebooks",
+  description:
+    "Create your Omnix account and start generating AI-powered notebooks",
 };
 
 export default function Page() {

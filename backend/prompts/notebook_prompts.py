@@ -312,7 +312,7 @@ PROBLEM_PROMPTS = {
                                 {context}
 
                                 Dataset Information:
-                                { dataset_info}
+                                {dataset_info}
 
                                 Dataset filename: {file_name}
 

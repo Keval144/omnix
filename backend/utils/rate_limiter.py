@@ -1,32 +1,37 @@
 import asyncio
 import time
-from collections import defaultdict
 from typing import Callable
 
 from fastapi import HTTPException, Request, status
-from starlette.middleware.base import BaseHTTPMiddleware
 
 
 class TokenBucketRateLimiter:
-    def __init__(self, rate: int = 60, per: int = 60):
+    def __init__(self, rate: int = 60, per: int = 60, max_buckets: int = 10000):
         self.rate = rate
         self.per = per
-        self.buckets: dict[str, tuple[int, float]] = {}
+        self.max_buckets = max_buckets
+        self.buckets: dict[str, tuple[float, float]] = {}
         self._lock = asyncio.Lock()
 
-    async def _refill(self, key: str) -> tuple[int, float]:
+    async def _refill(self, key: str) -> tuple[float, float]:
         now = time.monotonic()
-        tokens, last_refill = self.buckets.get(key, (self.rate, now))
+        tokens, last_refill = self.buckets.get(key, (float(self.rate), now))
 
         elapsed = now - last_refill
-        refill_amount = int(elapsed * (self.rate / self.per))
-        tokens = min(self.rate, tokens + refill_amount)
+        refill_amount = elapsed * (self.rate / self.per)
+        tokens = min(float(self.rate), tokens + refill_amount)
 
         self.buckets[key] = (tokens, now)
         return tokens, now
 
     async def acquire(self, key: str, cost: int = 1) -> bool:
         async with self._lock:
+            if key not in self.buckets and len(self.buckets) >= self.max_buckets:
+                self.cleanup()
+                if len(self.buckets) >= self.max_buckets:
+                    oldest_key = min(self.buckets.keys(), key=lambda k: self.buckets[k][1])
+                    del self.buckets[oldest_key]
+
             tokens, _ = await self._refill(key)
             if tokens >= cost:
                 tokens -= cost
@@ -52,7 +57,7 @@ def get_rate_limiter(name: str = "default", rate: int = 60, per: int = 60) -> To
 
 
 def rate_limit(rate: int = 60, per: int = 60, key_func: Callable[[Request], str] | None = None):
-    limiter = get_rate_limiter(rate, per)
+    limiter = get_rate_limiter(name=f"rate_{rate}_{per}", rate=rate, per=per)
     cost = max(1, rate // per)
 
     async def middleware(request: Request, call_next):

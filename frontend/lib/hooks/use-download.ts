@@ -1,4 +1,4 @@
-import { downloadNotebook as downloadNotebookApi } from "@/lib/api-client";
+import { downloadNotebook as downloadNotebookApi } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
 export async function downloadFile(notebookPath: string): Promise<void> {

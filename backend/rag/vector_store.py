@@ -1,6 +1,5 @@
 import logging
 import time
-from pathlib import Path
 
 from config import BASE_DIR
 
@@ -22,8 +21,12 @@ _collection = None
 _knowledge_dir = BASE_DIR / "knowledge"
 _model_init_time: float | None = None
 _collection_init_time: float | None = None
+_fallback_docs_cache: list[str] | None = None
 RETRY_DELAY = 60
-_MAX_RETRIES = 3
+
+
+def is_vector_store_available() -> bool:
+    return chromadb is not None and SentenceTransformer is not None
 
 
 def _get_embedding_model(force_retry: bool = False):
@@ -57,7 +60,7 @@ def _get_collection(force_retry: bool = False):
     if _collection is not None:
         return _collection
 
-    if chromadb is None:
+    if chromadb is None or SentenceTransformer is None:
         return None
 
     if not force_retry and _collection_init_time is not None:
@@ -77,16 +80,22 @@ def _get_collection(force_retry: bool = False):
 
 
 def reset_vector_store():
-    global _embedding_model, _collection, _model_init_time, _collection_init_time
+    global _embedding_model, _collection, _model_init_time, _collection_init_time, _fallback_docs_cache
     _embedding_model = None
     _collection = None
     _model_init_time = None
     _collection_init_time = None
+    _fallback_docs_cache = None
 
 
 def _load_text_fallback() -> list[str]:
+    global _fallback_docs_cache
+    if _fallback_docs_cache is not None:
+        return _fallback_docs_cache
+
     if not _knowledge_dir.exists():
-        return []
+        _fallback_docs_cache = []
+        return _fallback_docs_cache
 
     documents: list[str] = []
     for path in sorted(_knowledge_dir.glob("*.txt")):
@@ -94,10 +103,14 @@ def _load_text_fallback() -> list[str]:
             documents.append(path.read_text(encoding="utf-8"))
         except OSError:
             continue
-    return documents
+    _fallback_docs_cache = documents
+    return _fallback_docs_cache
 
 
 def add_document(doc_text: str, doc_id: str, retry: bool = True):
+    if not is_vector_store_available():
+        return
+
     embedding_model = _get_embedding_model(force_retry=retry)
     collection = _get_collection(force_retry=retry)
     if embedding_model is None or collection is None:
@@ -114,6 +127,9 @@ def add_document(doc_text: str, doc_id: str, retry: bool = True):
 
 
 def search_documents(query: str, k: int = 4, retry: bool = True):
+    if not is_vector_store_available():
+        return _load_text_fallback()[:k]
+
     embedding_model = _get_embedding_model(force_retry=retry)
     collection = _get_collection(force_retry=retry)
     if embedding_model is None or collection is None:

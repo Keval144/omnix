@@ -13,10 +13,10 @@ REPO_ROOT = BASE_DIR.parent
 load_dotenv(BASE_DIR / ".env")
 
 IFLOW_API_KEY = os.getenv("IFLOW_API_KEY")
-IFLOW_MODEL = os.getenv("IFLOW_MODEL", "tstars2.0")
+IFLOW_MODEL = os.getenv("IFLOW_MODEL", "gemini-3.8-flash")
 IFLOW_API_URL = os.getenv(
     "IFLOW_API_URL",
-    "https://apis.iflow.cn/v1/chat/completions",
+    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
 )
 
 class Settings(BaseSettings):

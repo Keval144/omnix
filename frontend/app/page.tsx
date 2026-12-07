@@ -1,35 +1,47 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
+import { Footer } from "@/components/layout/footer";
+import { Header } from "@/components/layout/header";
+import { SmoothScroll } from "@/components/providers/smooth-scroll";
+import {
+  CTASection,
+  FeaturesSection,
+  FreePricing,
+  Hero,
+  StatsSection,
+} from "@/features/landing";
 import { getSession } from "@/lib/get-session";
-import { StatsSection } from "@/components/common/AnimatedStats";
-import { Footer } from "@/components/common/footer";
-import { Header } from "@/components/common/header";
-import { CTASection } from "@/components/landing/cta";
-import { FeaturesSection } from "@/components/landing/features";
-import Hero from "@/components/landing/hero-section";
-import { FreePricing } from "@/components/landing/pricing";
 
 export const metadata: Metadata = {
   title: "Omnix - AI-Powered Notebooks",
-  description: "Transform your ideas, class notes, meetings, and research into clean AI-generated notebooks",
+  description:
+    "Transform your ideas, class notes, meetings, and research into clean AI-generated notebooks",
 };
 
-export default async function Home() {
+async function RedirectIfAuthenticated() {
   const session = await getSession();
-  
   if (session?.session) {
     redirect("/dashboard");
   }
+  return null;
+}
 
+export default function Home() {
   return (
-    <>
+    <SmoothScroll>
+      <Suspense fallback={null}>
+        <RedirectIfAuthenticated />
+      </Suspense>
       <Header />
-      <Hero />
-      <StatsSection />
-      <FeaturesSection />
-      <FreePricing />
-      <CTASection />
+      <main>
+        <Hero />
+        <StatsSection />
+        <FeaturesSection />
+        <FreePricing />
+        <CTASection />
+      </main>
       <Footer />
-    </>
+    </SmoothScroll>
   );
 }

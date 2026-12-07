@@ -6,6 +6,7 @@ aiosqlite
 psycopg[binary]
 alembic
 pydantic-settings
+python-dotenv
 PyJWT
 pandas
 openpyxl

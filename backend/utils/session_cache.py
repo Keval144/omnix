@@ -3,13 +3,6 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import Depends
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from db.session import get_db_session
-from schemas.chat_schema import ChatSessionInfoResponse
-from services.chat_service import ChatService
-
 
 SESSION_INFO_CACHE_TTL = 300
 
@@ -21,6 +14,8 @@ class CacheEntry:
 
 
 class AsyncSafeCache:
+    """Bounded, TTL-enforced async-safe in-memory cache with periodic cleanup."""
+
     def __init__(self, ttl: int = 300, max_size: int = 1000):
         self._cache: dict[str, CacheEntry] = {}
         self._lock = asyncio.Lock()
@@ -42,10 +37,14 @@ class AsyncSafeCache:
 
     async def set(self, key: str, value: Any) -> None:
         async with self._lock:
-            if len(self._cache) >= self._max_size:
+            if key not in self._cache and len(self._cache) >= self._max_size:
                 await self._evict_oldest()
 
             self._cache[key] = CacheEntry(value=value, timestamp=time.monotonic())
+
+    async def delete(self, key: str) -> None:
+        async with self._lock:
+            self._cache.pop(key, None)
 
     async def _evict_oldest(self) -> None:
         if not self._cache:
@@ -64,9 +63,12 @@ class AsyncSafeCache:
                 del self._cache[key]
 
     async def start_cleanup_task(self) -> None:
+        if self._cleanup_task and not self._cleanup_task.done():
+            return
+
         async def cleanup_loop():
             while True:
-                await asyncio.sleep(self._ttl // 2)
+                await asyncio.sleep(max(1, self._ttl // 2))
                 await self.cleanup_expired()
 
         self._cleanup_task = asyncio.create_task(cleanup_loop())
@@ -78,32 +80,15 @@ class AsyncSafeCache:
                 await self._cleanup_task
             except asyncio.CancelledError:
                 pass
+            self._cleanup_task = None
 
 
-_session_info_cache = AsyncSafeCache(ttl=SESSION_INFO_CACHE_TTL, max_size=1000)
-
-
-async def get_cached_session_info(
-    session_id: str,
-    user_id: str,
-    session: AsyncSession,
-    chat_service: ChatService = Depends(),
-) -> ChatSessionInfoResponse:
-    cache_key = f"{session_id}:{user_id}"
-
-    cached = await _session_info_cache.get(cache_key)
-    if cached:
-        return cached
-
-    info = await chat_service.get_session_info(session_id, user_id)
-    response = ChatSessionInfoResponse(**info)
-    await _session_info_cache.set(cache_key, response)
-    return response
+session_info_cache = AsyncSafeCache(ttl=SESSION_INFO_CACHE_TTL, max_size=1000)
 
 
 async def init_session_cache():
-    await _session_info_cache.start_cleanup_task()
+    await session_info_cache.start_cleanup_task()
 
 
 async def shutdown_session_cache():
-    await _session_info_cache.stop_cleanup_task()
+    await session_info_cache.stop_cleanup_task()

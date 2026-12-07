@@ -1,21 +1,27 @@
 import type { Metadata } from "next";
-import { ThemeSwitch } from "@/components/common/theme-switch";
-import { BreadcrumbNav } from "@/components/common/breadcrumb-nav";
-import SidebarWrapperClient from "@/components/chats/sidebar-provider";
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+import { LoadingSpinner } from "@/components/common/loading-spinner";
+import { ThemeSwitch } from "@/components/common/theme-switch";
+import { BreadcrumbNav } from "@/components/layout/breadcrumb-nav";
+import { AppSidebar } from "@/features/dashboard/components/app-sidebar";
+import { auth } from "@/lib/auth";
 
 export const metadata: Metadata = {
   title: "Dashboard",
   description: "Manage your Omnix projects and AI-generated notebooks",
 };
 
-async function DashboardLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+function DashboardShellFallback() {
+  return (
+    <div className="flex h-screen w-full items-center justify-center bg-background">
+      <LoadingSpinner size="lg" />
+    </div>
+  );
+}
+
+async function DashboardShell({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
   const defaultOpen = cookieStore.get("sidebar_state")?.value === "true";
 
@@ -27,20 +33,16 @@ async function DashboardLayout({
     redirect("/sign-in");
   }
 
-  const user = session?.user;
-
-  if ((user as any).role === "admin") {
-    redirect("/dashboard");
-  }
+  const user = session.user;
 
   const safeUser = {
-    name: user?.name ?? "",
-    email: user?.email ?? "",
-    avatar: user?.image ?? "/pfp.jpg",
+    name: user.name ?? "",
+    email: user.email ?? "",
+    avatar: user.image ?? "/pfp.jpg",
   };
 
   return (
-    <SidebarWrapperClient defaultOpen={defaultOpen} user={safeUser}>
+    <AppSidebar defaultOpen={defaultOpen} user={safeUser}>
       <div className="flex h-screen w-full flex-col bg-background">
         <header className="flex h-16 shrink-0 items-center gap-2 border-b px-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
@@ -57,8 +59,18 @@ async function DashboardLayout({
           </div>
         </div>
       </div>
-    </SidebarWrapperClient>
+    </AppSidebar>
   );
 }
 
-export default DashboardLayout;
+export default function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <Suspense fallback={<DashboardShellFallback />}>
+      <DashboardShell>{children}</DashboardShell>
+    </Suspense>
+  );
+}

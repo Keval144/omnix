@@ -74,3 +74,8 @@ backend/storage/datasets/*
 backend/storage/notebooks/*
 
 node_modules
+
+# env files (never commit secrets)
+**/.env
+**/.env.*
+!**/.env.example

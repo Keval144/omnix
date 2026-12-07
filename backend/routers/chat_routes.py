@@ -1,4 +1,3 @@
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -7,29 +6,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from constants import DEFAULT_CHAT_PAGE_SIZE
 from db.session import get_db_session
-from schemas.chat_schema import ChatMessageCreate, ChatMessagePage, ChatMessageResponse
-from schemas.chat_schema import ChatSessionResponse, ChatSessionInfoResponse
+from schemas.chat_schema import (
+    ChatMessageCreate,
+    ChatMessagePage,
+    ChatMessageResponse,
+    ChatSessionInfoResponse,
+    ChatSessionResponse,
+)
 from services.chat_service import ChatService
 from utils.auth import AuthenticatedUser, get_current_user
+from utils.session_cache import session_info_cache
 
 router = APIRouter(prefix="/chat", tags=["chat"])
-
-SESSION_INFO_CACHE_TTL = 300
-_session_info_cache: dict[str, tuple[datetime, ChatSessionInfoResponse]] = {}
-
-
-def _get_cached_session_info(session_id: UUID, user_id: str) -> ChatSessionInfoResponse | None:
-    cache_key = f"{session_id}:{user_id}"
-    if cache_key in _session_info_cache:
-        cached_time, response = _session_info_cache[cache_key]
-        if (datetime.now() - cached_time).total_seconds() < SESSION_INFO_CACHE_TTL:
-            return response
-    return None
-
-
-def _set_cached_session_info(session_id: UUID, user_id: str, response: ChatSessionInfoResponse) -> None:
-    cache_key = f"{session_id}:{user_id}"
-    _session_info_cache[cache_key] = (datetime.now(), response)
 
 
 @router.post("/message", status_code=status.HTTP_201_CREATED)
@@ -45,6 +33,7 @@ async def post_message(
         payload.content,
         payload.session_id,
     )
+    await session_info_cache.delete(f"{chat_session.session_id}:{current_user.user_id}")
     return {
         "session_id": chat_session.session_id,
         "messages": [
@@ -61,6 +50,8 @@ async def post_message_stream(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     chat_service = ChatService(session)
+    if payload.session_id:
+        await session_info_cache.delete(f"{payload.session_id}:{current_user.user_id}")
     return StreamingResponse(
         chat_service.create_message_stream(
             payload.project_id,
@@ -80,7 +71,9 @@ async def get_messages(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ChatMessagePage:
-    items, next_cursor, has_more = await ChatService(session).get_messages(session_id, current_user.user_id, limit, cursor)
+    items, next_cursor, has_more = await ChatService(session).get_messages(
+        session_id, current_user.user_id, limit, cursor
+    )
     return ChatMessagePage(
         items=[ChatMessageResponse.model_validate(item) for item in items],
         next_cursor=next_cursor,
@@ -104,13 +97,14 @@ async def get_session_info(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ChatSessionInfoResponse:
-    cached = _get_cached_session_info(session_id, current_user.user_id)
-    if cached:
+    cache_key = f"{session_id}:{current_user.user_id}"
+    cached = await session_info_cache.get(cache_key)
+    if cached is not None:
         return cached
 
     info = await ChatService(session).get_session_info(session_id, current_user.user_id)
     response = ChatSessionInfoResponse(**info)
-    _set_cached_session_info(session_id, current_user.user_id, response)
+    await session_info_cache.set(cache_key, response)
     return response
 
 

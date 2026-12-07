@@ -22,6 +22,8 @@ class Notebook(Base):
     notebook_path: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     notebook_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Deferred so listing/loading notebooks never pulls full .ipynb JSON into RAM unless requested.
+    content: Mapped[dict | None] = mapped_column(JSONB, nullable=True, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    project: Mapped["Project"] = relationship(back_populates="notebooks", lazy="selectin")
+    project: Mapped["Project"] = relationship(back_populates="notebooks", lazy="noload")

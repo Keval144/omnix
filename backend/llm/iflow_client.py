@@ -1,55 +1,102 @@
 import asyncio
+import json
+import logging
 import os
+import time
 
 import httpx
 
-from config import IFLOW_API_KEY, IFLOW_MODEL, IFLOW_API_URL
+from config import IFLOW_API_KEY, IFLOW_API_URL, IFLOW_MODEL
+
+logger = logging.getLogger(__name__)
 
 MAX_RETRIES = 3
-RETRY_DELAYS = [1, 2, 4]
+RETRY_DELAYS = [1, 3, 6]
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+_LLM_TIMEOUT = httpx.Timeout(timeout=120.0, connect=10.0)
+_LLM_LIMITS = httpx.Limits(max_connections=50, max_keepalive_connections=20)
+
+_async_client: httpx.AsyncClient | None = None
+_async_client_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _use_env_proxy() -> bool:
+    return os.getenv("IFLOW_USE_ENV_PROXY", "").lower() in {"1", "true", "yes"}
+
+
+def _build_headers() -> dict[str, str]:
+    if not IFLOW_API_KEY:
+        raise RuntimeError("IFLOW_API_KEY is not configured")
+    return {
+        "Authorization": f"Bearer {IFLOW_API_KEY}",
+        "Content-Type": "application/json",
+    }
+
+
+def _build_payload(prompt: str, system_prompt: str, stream: bool = False) -> dict:
+    payload: dict = {
+        "model": IFLOW_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.0,
+    }
+    if stream:
+        payload["stream"] = True
+    return payload
+
+
+class _RetryableLLMError(RuntimeError):
+    pass
+
+
+async def get_async_http_client() -> httpx.AsyncClient:
+    """Return a shared, keep-alive httpx.AsyncClient bound to the current loop."""
+    global _async_client, _async_client_loop
+    loop = asyncio.get_running_loop()
+    if _async_client is None or _async_client.is_closed or _async_client_loop is not loop:
+        if _async_client is not None and not _async_client.is_closed:
+            try:
+                await _async_client.aclose()
+            except Exception:
+                pass
+        _async_client = httpx.AsyncClient(
+            timeout=_LLM_TIMEOUT,
+            limits=_LLM_LIMITS,
+            trust_env=_use_env_proxy(),
+        )
+        _async_client_loop = loop
+    return _async_client
+
+
+async def close_async_http_client() -> None:
+    """Close the shared httpx.AsyncClient on application shutdown."""
+    global _async_client, _async_client_loop
+    if _async_client is not None and not _async_client.is_closed:
+        await _async_client.aclose()
+    _async_client = None
+    _async_client_loop = None
 
 
 class IFlowClient:
-
     @staticmethod
     def generate(prompt: str, system_prompt: str = "You are a helpful assistant.") -> str:
-        if not IFLOW_API_KEY:
-            raise RuntimeError("IFLOW_API_KEY is not configured")
+        headers = _build_headers()
+        payload = _build_payload(prompt, system_prompt, stream=False)
 
-        use_env_proxy = os.getenv("IFLOW_USE_ENV_PROXY", "").lower() in {"1", "true", "yes"}
-
-        headers = {
-            "Authorization": f"Bearer {IFLOW_API_KEY}",
-            "Content-Type": "application/json",
-        }
-
-        payload = {
-            "model": IFLOW_MODEL,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": system_prompt
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            "temperature": 0.0
-        }
-
-        last_error = None
+        last_error: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
-                with httpx.Client(timeout=60.0, trust_env=use_env_proxy) as client:
-                    response = client.post(
-                        IFLOW_API_URL,
-                        headers=headers,
-                        json=payload,
-                    )
+                with httpx.Client(timeout=_LLM_TIMEOUT, trust_env=_use_env_proxy()) as client:
+                    response = client.post(IFLOW_API_URL, headers=headers, json=payload)
 
+                if response.status_code in RETRYABLE_STATUS_CODES:
+                    raise _RetryableLLMError(
+                        f"LLM transient status {response.status_code}: {response.text[:300]}"
+                    )
                 if response.status_code != 200:
-                    raise RuntimeError(f"LLM request failed: {response.text}")
+                    raise RuntimeError(f"LLM request failed ({response.status_code}): {response.text}")
 
                 try:
                     result = response.json()
@@ -68,69 +115,62 @@ class IFlowClient:
                 except (KeyError, IndexError, TypeError) as exc:
                     raise RuntimeError("LLM response did not contain a valid message") from exc
 
-            except Exception as e:
-                last_error = e
+            except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                last_error = exc
                 if attempt < MAX_RETRIES - 1:
                     delay = RETRY_DELAYS[attempt]
-                    import logging
-                    logging.getLogger(__name__).warning(f"LLM request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {e}")
-                    import time
+                    logger.warning(
+                        f"LLM request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {exc}"
+                    )
                     time.sleep(delay)
-                continue
+                    continue
+            except Exception as exc:
+                last_error = exc
+                break
 
         raise RuntimeError(f"LLM request failed after {MAX_RETRIES} retries: {last_error}")
 
     @staticmethod
-    async def generate_async(prompt: str, system_prompt: str = "You are a helpful assistant.") -> str:
-        if not IFLOW_API_KEY:
-            raise RuntimeError("IFLOW_API_KEY is not configured")
+    async def generate_async(
+        prompt: str,
+        system_prompt: str = "You are a helpful assistant.",
+    ) -> str:
+        headers = _build_headers()
+        payload = _build_payload(prompt, system_prompt, stream=False)
+        client = await get_async_http_client()
 
-        use_env_proxy = os.getenv("IFLOW_USE_ENV_PROXY", "").lower() in {"1", "true", "yes"}
+        last_error: Exception | None = None
+        for attempt in range(MAX_RETRIES):
+            try:
+                response = await client.post(IFLOW_API_URL, headers=headers, json=payload)
 
-        headers = {
-            "Authorization": f"Bearer {IFLOW_API_KEY}",
-            "Content-Type": "application/json",
-        }
-
-        payload = {
-            "model": IFLOW_MODEL,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": prompt}
-            ],
-            "temperature": 0.0
-        }
-
-        last_error = None
-        async with httpx.AsyncClient(timeout=60.0, trust_env=use_env_proxy) as client:
-            for attempt in range(MAX_RETRIES):
-                try:
-                    response = await client.post(
-                        IFLOW_API_URL,
-                        headers=headers,
-                        json=payload,
+                if response.status_code in RETRYABLE_STATUS_CODES:
+                    raise _RetryableLLMError(
+                        f"LLM transient status {response.status_code}: {response.text[:300]}"
                     )
+                if response.status_code != 200:
+                    raise RuntimeError(f"LLM request failed ({response.status_code}): {response.text}")
 
-                    if response.status_code != 200:
-                        raise RuntimeError(f"LLM request failed: {response.text}")
+                result = response.json()
+                if isinstance(result, dict) and "choices" not in result:
+                    error_message = result.get("msg") or result.get("message") or response.text
+                    raise RuntimeError(f"LLM provider error: {error_message}")
 
-                    result = response.json()
+                message = result["choices"][0]["message"]
+                return message.get("content") or ""
 
-                    if isinstance(result, dict) and "choices" not in result:
-                        error_message = result.get("msg") or result.get("message") or response.text
-                        raise RuntimeError(f"LLM provider error: {error_message}")
-
-                    message = result["choices"][0]["message"]
-                    return message.get("content") or ""
-
-                except Exception as e:
-                    last_error = e
-                    if attempt < MAX_RETRIES - 1:
-                        delay = RETRY_DELAYS[attempt]
-                        import logging
-                        logging.getLogger(__name__).warning(f"LLM request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {e}")
-                        await asyncio.sleep(delay)
+            except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                last_error = exc
+                if attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAYS[attempt]
+                    logger.warning(
+                        f"LLM async request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {exc}"
+                    )
+                    await asyncio.sleep(delay)
                     continue
+            except Exception as exc:
+                last_error = exc
+                break
 
         raise RuntimeError(f"LLM request failed after {MAX_RETRIES} retries: {last_error}")
 
@@ -139,42 +179,49 @@ class IFlowClient:
         prompt: str,
         system_prompt: str = "You are a helpful assistant.",
     ):
-        if not IFLOW_API_KEY:
-            raise RuntimeError("IFLOW_API_KEY is not configured")
+        headers = _build_headers()
+        payload = _build_payload(prompt, system_prompt, stream=True)
+        client = await get_async_http_client()
 
-        use_env_proxy = os.getenv("IFLOW_USE_ENV_PROXY", "").lower() in {"1", "true", "yes"}
+        last_error: Exception | None = None
+        for attempt in range(MAX_RETRIES):
+            yielded_any = False
+            try:
+                async with client.stream("POST", IFLOW_API_URL, headers=headers, json=payload) as response:
+                    if response.status_code != 200:
+                        error_body = (await response.aread()).decode("utf-8", errors="replace")
+                        if response.status_code in RETRYABLE_STATUS_CODES:
+                            raise _RetryableLLMError(
+                                f"LLM stream transient status {response.status_code}: {error_body[:300]}"
+                            )
+                        raise RuntimeError(f"LLM stream failed ({response.status_code}): {error_body}")
 
-        headers = {
-            "Authorization": f"Bearer {IFLOW_API_KEY}",
-            "Content-Type": "application/json",
-        }
-
-        payload = {
-            "model": IFLOW_MODEL,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": prompt}
-            ],
-            "temperature": 0.0,
-            "stream": True
-        }
-
-        async with httpx.AsyncClient(timeout=60.0, trust_env=use_env_proxy) as client:
-            async with client.stream("POST", IFLOW_API_URL, headers=headers, json=payload) as response:
-                if response.status_code != 200:
-                    raise RuntimeError(f"LLM request failed: {response.text}")
-
-                async for line in response.aiter_lines():
-                    if line.startswith("data: "):
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
                         data = line[6:]
                         if data == "[DONE]":
-                            break
+                            return
                         try:
-                            import json
                             chunk = json.loads(data)
-                            if "choices" in chunk and chunk["choices"]:
-                                delta = chunk["choices"][0].get("delta", {})
-                                if "content" in delta:
-                                    yield delta["content"]
-                        except Exception:
+                        except json.JSONDecodeError:
                             continue
+                        if "choices" in chunk and chunk["choices"]:
+                            delta = chunk["choices"][0].get("delta", {})
+                            content = delta.get("content")
+                            if content:
+                                yielded_any = True
+                                yield content
+                    return
+
+            except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                last_error = exc
+                if yielded_any or attempt >= MAX_RETRIES - 1:
+                    break
+                delay = RETRY_DELAYS[attempt]
+                logger.warning(
+                    f"LLM stream failed before first chunk (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {exc}"
+                )
+                await asyncio.sleep(delay)
+
+        raise RuntimeError(f"LLM stream failed: {last_error}")

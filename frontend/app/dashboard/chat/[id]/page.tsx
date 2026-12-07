@@ -1,8 +1,7 @@
-export const dynamic = "force-dynamic";
-
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import ChatBotDemo from "./chat-bot-client";
+import { LoadingSpinner } from "@/components/common/loading-spinner";
+import ChatBotClient from "@/features/chat/components/chat-bot-client";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -13,11 +12,15 @@ export const metadata: Metadata = {
   description: "Chat with Omnix AI about your data and notebooks",
 };
 
-export default async function ChatPage({ params }: PageProps) {
+async function ChatBotRoute({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  return <ChatBotClient chatId={id} />;
+}
+
+export default function ChatPage({ params }: PageProps) {
   return (
-    <Suspense fallback="Loading">
-      <ChatBotDemo chatId={id} />
+    <Suspense fallback={<LoadingSpinner text="Loading chat..." />}>
+      <ChatBotRoute params={params} />
     </Suspense>
   );
 }

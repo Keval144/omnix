@@ -19,8 +19,8 @@ export function Logo({ className, size = 44 }: LogoProps) {
       alt="Omnix logo"
       width={size}
       height={size}
-      priority
-      quality={100}
+      sizes={`${size}px`}
+      quality={75}
       className={cn(
         "rounded-full [&>img]:pointer-events-none select-none border-green-400 border-2",
         className,

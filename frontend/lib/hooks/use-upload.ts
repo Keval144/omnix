@@ -1,5 +1,5 @@
 import { useState, useCallback } from "react";
-import { authenticatedJsonFetch } from "@/lib/api-client";
+import { authenticatedJsonFetch } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
 export function useUploadDataset() {

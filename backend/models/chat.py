@@ -27,10 +27,12 @@ class ChatSession(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     total_tokens_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary_message_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
-    project: Mapped["Project"] = relationship(back_populates="chat_sessions", lazy="selectin")
+    project: Mapped["Project"] = relationship(back_populates="chat_sessions", lazy="noload")
     messages: Mapped[list["ChatMessage"]] = relationship(
-        back_populates="session", cascade="all, delete-orphan", lazy="selectin", order_by="desc(ChatMessage.created_at)"
+        back_populates="session", cascade="all, delete-orphan", lazy="noload", order_by="desc(ChatMessage.created_at)"
     )
 
 
@@ -49,4 +51,4 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    session: Mapped[ChatSession] = relationship(back_populates="messages", lazy="selectin")
+    session: Mapped[ChatSession] = relationship(back_populates="messages", lazy="noload")

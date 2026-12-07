@@ -1,0 +1,40 @@
+export type Project = {
+  project_id: string;
+  project_slug: string;
+  dataset_path: string | null;
+  dataset_file_name: string | null;
+  notebook_path: string | null;
+  metadata?: { name?: string; description?: string; tags?: string[] };
+  created_at: string;
+  updated_at: string;
+};
+
+export type NotebookResponse = {
+  notebook_id: string;
+  project_id: string;
+  notebook_path: string;
+  version: number;
+  created_at: string;
+};
+
+export type ChatMessageResponse = {
+  message_id: string;
+  session_id: string;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+};
+
+export type ChatHistoryResponse = {
+  items: ChatMessageResponse[];
+  next_cursor: string | null;
+  has_more: boolean;
+};
+
+export type ChatSessionInfo = {
+  session_id: string;
+  project_id: string;
+  created_at: string;
+  total_tokens_used: number;
+  project_metadata: Record<string, unknown> | null;
+};

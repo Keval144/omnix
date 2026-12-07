@@ -206,5 +206,14 @@
     font-family: var(--font-display), sans-serif;
     letter-spacing: -0.06em;
   }
-}
 
+  .auth-dot-grid {
+    background-image: radial-gradient(
+      circle,
+      var(--border) 1px,
+      transparent 1px
+    );
+    background-size: 26px 26px;
+    mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, black, transparent);
+  }
+}

@@ -203,6 +203,7 @@ export const notebooks = pgTable(
     notebookPath: text("notebook_path").notNull(),
     version: integer().notNull(),
     notebookMetadata: jsonb("notebook_metadata"),
+    content: jsonb(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
       .defaultNow()
       .notNull(),
@@ -232,6 +233,8 @@ export const chatSessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
       .defaultNow()
       .notNull(),
+    summary: text(),
+    summaryMessageCount: integer("summary_message_count").default(0).notNull(),
   },
   (table) => [
     index("ix_chat_sessions_created_at").using(

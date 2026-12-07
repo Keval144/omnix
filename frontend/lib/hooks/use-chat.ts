@@ -1,6 +1,11 @@
 import { useState, useCallback, useRef, useEffect } from "react";
-import { authenticatedJsonFetch, getChatHistory, getSessionInfo, type ChatMessageResponse } from "@/lib/api-client";
-import type { ChatSessionInfo } from "@/lib/api-client";
+import {
+  authenticatedJsonFetch,
+  getChatHistory,
+  getSessionInfo,
+  type ChatMessageResponse,
+  type ChatSessionInfo,
+} from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
 export type Message = {

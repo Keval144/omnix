@@ -1,12 +1,9 @@
-"use client";
-
-import { useRouter } from "next/navigation";
+import { Home } from "lucide-react";
+import Link from "next/link";
+import { BackButton } from "@/components/common/back-button";
 import { Button } from "@/components/shadcn-ui/button";
-import { Home, ArrowLeft } from "lucide-react";
 
 export default function NotFound() {
-  const router = useRouter();
-
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 p-8 text-center">
       <div className="relative">
@@ -25,11 +22,8 @@ export default function NotFound() {
       </div>
 
       <div className="flex gap-3">
-        <Button variant="outline" onClick={() => router.back()}>
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          Go Back
-        </Button>
-        <Button onClick={() => router.push("/")}>
+        <BackButton />
+        <Button nativeButton={false} render={<Link href="/" />}>
           <Home className="mr-2 h-4 w-4" />
           Go to Home
         </Button>

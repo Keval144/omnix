@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Manrope, Syne } from "next/font/google";
-import App from "@/app/app";
+import { AppProviders } from "@/components/providers/app-providers";
 import "./globals.css";
 
 const manrope = Manrope({
@@ -15,13 +15,21 @@ const syne = Syne({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://omnix.easelabs.in"),
   title: {
     default: "Omnix - AI-Powered Notebooks",
     template: "%s | Omnix",
   },
   description:
     "Omnix turns scattered ideas, class notes, meetings, and research into clean AI-generated notebooks that are easy to review, share, and act on.",
-  keywords: ["AI", "machine learning", "notebooks", "data science", "Python", "Jupyter"],
+  keywords: [
+    "AI",
+    "machine learning",
+    "notebooks",
+    "data science",
+    "Python",
+    "Jupyter",
+  ],
   authors: [{ name: "Omnix" }],
   openGraph: {
     title: "Omnix - AI-Powered Notebooks",
@@ -60,8 +68,8 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${manrope.variable} ${syne.variable}   antialiased`}>
-        <App>{children}</App>
+      <body className={`${manrope.variable} ${syne.variable} antialiased`}>
+        <AppProviders>{children}</AppProviders>
       </body>
     </html>
   );

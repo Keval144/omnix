@@ -1,26 +1,41 @@
 import asyncio
 import json
-import os
+import logging
+import re
 from pathlib import Path
 from uuid import UUID
 
 import nbformat
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from llm.iflow_client import IFlowClient
 from models.dataset import Dataset
 from models.notebook import Notebook
-from prompts.notebook_prompts import get_notebook_sections, build_notebook_prompt
-from services.dataset_analyzer import analyze_dataset_file
+from models.project import Project
+from prompts.notebook_prompts import build_notebook_prompt, get_notebook_sections
+from services.dataset_analyzer import analyze_dataset_async
 from services.project_service import ProjectService
 from services.rag_service import retrieve_ml_context
-from utils.storage import (
-    build_dataset_directory,
-    build_public_storage_path,
-    resolve_storage_path,
-)
+from utils.storage import resolve_storage_path
+
+logger = logging.getLogger(__name__)
+
+MAX_NOTEBOOK_VERSIONS_PER_PROJECT = 10
+
+
+def _parse_llm_sections(raw_response: str) -> dict:
+    """Parse JSON sections from LLM output, stripping optional markdown code fences."""
+    cleaned = raw_response.strip()
+    fence_match = re.search(r"```(?:json)?\s*(.*?)\s*```", cleaned, re.DOTALL)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM notebook response must be a JSON object")
+    return parsed
 
 
 class NotebookService:
@@ -54,68 +69,129 @@ class NotebookService:
             or 0
         ) + 1
 
-        notebook_dir = build_dataset_directory(user_id, project.project_slug)
-        os.makedirs(notebook_dir, exist_ok=True)
+        notebook_node = await self._build_notebook_async(
+            latest_dataset.file_path,
+            latest_dataset.file_name,
+            latest_dataset.summary,
+            allowed_user_id=user_id,
+        )
+        notebook_content = json.loads(nbformat.writes(notebook_node))
 
         filename = f"notebook_v{next_version}.ipynb"
-        absolute_path = os.path.join(notebook_dir, filename)
+        # Virtual path keeps frontend filename extraction working without writing .ipynb files to disk.
+        virtual_path = f"/notebooks/{project.project_slug}/{filename}"
 
-        notebook = self._build_notebook(latest_dataset.file_path)
-        with open(absolute_path, "w", encoding="utf-8") as file_obj:
-            nbformat.write(notebook, file_obj)
-
-        public_path = build_public_storage_path("datasets", user_id, project.project_slug, filename)
         notebook_record = Notebook(
             project_id=project.project_id,
-            notebook_path=public_path,
+            notebook_path=virtual_path,
             version=next_version,
             notebook_metadata={"source_dataset": latest_dataset.file_name},
+            content=notebook_content,
         )
 
         self.session.add(notebook_record)
-        project.notebook_path = public_path
+        project.notebook_path = virtual_path
+        await self.session.flush()
+
+        await self._prune_old_versions(project.project_id)
         await self.session.commit()
         await self.session.refresh(notebook_record)
 
         return notebook_record
 
-    @staticmethod
-    def _build_notebook(dataset_path: str):
-        resolved_dataset_path = resolve_storage_path(dataset_path)
-        dataset_info = analyze_dataset_file(resolved_dataset_path)
-        rag_context = retrieve_ml_context(dataset_info)
-        file_name = Path(resolved_dataset_path).name
+    async def _prune_old_versions(self, project_id: UUID) -> None:
+        keep_ids_subq = (
+            select(Notebook.notebook_id)
+            .where(Notebook.project_id == project_id)
+            .order_by(Notebook.version.desc())
+            .limit(MAX_NOTEBOOK_VERSIONS_PER_PROJECT)
+        )
+        await self.session.execute(
+            delete(Notebook).where(
+                Notebook.project_id == project_id,
+                Notebook.notebook_id.notin_(keep_ids_subq),
+            )
+        )
 
+    async def get_notebook_for_download(self, notebook_path: str, user_id: str) -> Notebook:
+        stmt = (
+            select(Notebook)
+            .options(undefer(Notebook.content))
+            .join(Project, Notebook.project_id == Project.project_id)
+            .where(
+                Project.user_id == user_id,
+                Notebook.notebook_path == notebook_path,
+            )
+            .order_by(Notebook.version.desc())
+            .limit(1)
+        )
+        notebook = await self.session.scalar(stmt)
+        if not notebook:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook not found")
+        return notebook
+
+    async def get_notebook_by_id_for_download(self, notebook_id: UUID, user_id: str) -> Notebook:
+        stmt = (
+            select(Notebook)
+            .options(undefer(Notebook.content))
+            .join(Project, Notebook.project_id == Project.project_id)
+            .where(
+                Project.user_id == user_id,
+                Notebook.notebook_id == notebook_id,
+            )
+            .limit(1)
+        )
+        notebook = await self.session.scalar(stmt)
+        if not notebook:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook not found")
+        return notebook
+
+    @staticmethod
+    async def _build_notebook_async(
+        dataset_path: str,
+        display_file_name: str,
+        cached_summary: dict | None = None,
+        allowed_user_id: str | None = None,
+    ) -> nbformat.NotebookNode:
+        if cached_summary and cached_summary.get("column_names"):
+            dataset_info = cached_summary
+            file_name = display_file_name or Path(dataset_path).name
+        else:
+            resolved_dataset_path = resolve_storage_path(dataset_path, allowed_user_id=allowed_user_id)
+            dataset_info = await analyze_dataset_async(resolved_dataset_path)
+            file_name = display_file_name or Path(resolved_dataset_path).name
+
+        rag_context = await asyncio.to_thread(retrieve_ml_context, dataset_info)
         prompt = build_notebook_prompt(rag_context, dataset_info, file_name)
 
         problem_type = dataset_info.get("problem_type", "classification")
         domain = dataset_info.get("domain", "tabular")
 
         try:
-            response = IFlowClient.generate(prompt)
-            sections = json.loads(response)
-        except (RuntimeError, json.JSONDecodeError):
-            sections = NotebookService._build_fallback_sections(resolved_dataset_path, dataset_info)
+            response = await IFlowClient.generate_async(prompt)
+            sections = _parse_llm_sections(response)
+        except Exception as exc:
+            logger.warning(f"Falling back to deterministic notebook template: {exc}")
+            sections = NotebookService._build_fallback_sections(file_name, dataset_info)
 
         return NotebookService._build_notebook_cells(file_name, sections, problem_type, domain)
 
     @staticmethod
-    def _build_notebook_cells(file_name: str, sections: dict, problem_type: str, domain: str) -> nbformat.Notebook:
+    def _build_notebook_cells(file_name: str, sections: dict, problem_type: str, domain: str) -> nbformat.NotebookNode:
         notebook = nbformat.v4.new_notebook()
         sections_template = get_notebook_sections(problem_type, domain)
-        
+
         cells = [nbformat.v4.new_markdown_cell(f"# Omnix AI Generated Notebook\n\nDataset: **{file_name}**")]
-        
+
         for section in sections_template:
             cells.append(nbformat.v4.new_markdown_cell(f"## {section['title']}"))
             cells.append(nbformat.v4.new_code_cell(sections.get(section["key"], "")))
-        
+
         notebook["cells"] = cells
         return notebook
 
     @staticmethod
-    def _build_fallback_sections(dataset_path: str, dataset_info: dict) -> dict[str, str]:
-        file_name = Path(dataset_path).name
+    def _build_fallback_sections(file_name: str, dataset_info: dict) -> dict[str, str]:
         target_column = dataset_info["column_names"][-1] if dataset_info.get("column_names") else None
         extension = Path(file_name).suffix.lower()
         reader = "pd.read_csv" if extension == ".csv" else "pd.read_excel"
@@ -146,7 +222,7 @@ class NotebookService:
             ),
             "data_loading": "\n".join(
                 [
-                    f'dataset_path = Path(r"{dataset_path}")',
+                    f'dataset_path = Path(r"{file_name}")',
                     f"df = {reader}(dataset_path)",
                     "df.head()",
                 ]

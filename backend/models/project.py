@@ -23,7 +23,7 @@ class User(Base):
     ban_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     ban_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    projects: Mapped[list["Project"]] = relationship(back_populates="user", lazy="selectin")
+    projects: Mapped[list["Project"]] = relationship(back_populates="user", lazy="noload")
 
 
 class Project(Base):
@@ -37,6 +37,7 @@ class Project(Base):
     user_id: Mapped[str] = mapped_column(String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False)
     project_slug: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     dataset_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dataset_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     notebook_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -44,13 +45,13 @@ class Project(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
-    user: Mapped["User"] = relationship(back_populates="projects", lazy="selectin")
+    user: Mapped["User"] = relationship(back_populates="projects", lazy="noload")
     datasets: Mapped[list["Dataset"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan", lazy="selectin"
+        back_populates="project", cascade="all, delete-orphan", lazy="noload"
     )
     notebooks: Mapped[list["Notebook"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan", lazy="selectin"
+        back_populates="project", cascade="all, delete-orphan", lazy="noload"
     )
     chat_sessions: Mapped[list["ChatSession"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan", lazy="selectin"
+        back_populates="project", cascade="all, delete-orphan", lazy="noload"
     )

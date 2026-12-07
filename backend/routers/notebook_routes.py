@@ -1,14 +1,41 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import json
+from pathlib import Path
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db_session
+from models.notebook import Notebook
 from schemas.notebook_schema import NotebookGenerateRequest, NotebookResponse
 from services.notebook_service import NotebookService
 from utils.auth import AuthenticatedUser, get_current_user
 from utils.storage import resolve_storage_path
 
 router = APIRouter(prefix="/notebook", tags=["notebook"])
+
+
+def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Response:
+    filename = Path(notebook.notebook_path).name or f"notebook_v{notebook.version}.ipynb"
+    if notebook.content is not None:
+        return Response(
+            content=json.dumps(notebook.content, indent=2),
+            media_type="application/x-ipynb+json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # Legacy fallback for notebooks stored on disk before PostgreSQL content storage.
+    resolved_path = resolve_storage_path(notebook.notebook_path, allowed_user_id=user_id)
+    path_obj = Path(resolved_path)
+    if not path_obj.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook file not found")
+
+    return FileResponse(
+        path=resolved_path,
+        filename=filename,
+        media_type="application/x-ipynb+json",
+    )
 
 
 @router.post("/generate", response_model=NotebookResponse, status_code=status.HTTP_201_CREATED)
@@ -24,15 +51,18 @@ async def generate_notebook(
 @router.get("/download")
 async def download_notebook(
     notebook_path: str,
-) -> FileResponse:
-    resolved_path = resolve_storage_path(notebook_path)
-    from pathlib import Path
-    path_obj = Path(resolved_path)
-    if not path_obj.exists():
-        raise HTTPException(status_code=404, detail="Notebook file not found")
-    filename = path_obj.name
-    return FileResponse(
-        path=resolved_path,
-        filename=filename,
-        media_type="application/json",
-    )
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    notebook = await NotebookService(session).get_notebook_for_download(notebook_path, current_user.user_id)
+    return _build_notebook_download_response(notebook, current_user.user_id)
+
+
+@router.get("/{notebook_id}/download")
+async def download_notebook_by_id(
+    notebook_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    notebook = await NotebookService(session).get_notebook_by_id_for_download(notebook_id, current_user.user_id)
+    return _build_notebook_download_response(notebook, current_user.user_id)

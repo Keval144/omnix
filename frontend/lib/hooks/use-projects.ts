@@ -1,16 +1,16 @@
 import useSWR, { mutate } from "swr";
-import { authenticatedJsonFetch, type Project } from "@/lib/api-client";
+import { authenticatedJsonFetch, type Project } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
 const PROJECTS_KEY = "projects";
 
-export function useProjects() {
-  const fetcher = () => authenticatedJsonFetch<Project[]>(`/projects`);
+const fetchProjects = () => authenticatedJsonFetch<Project[]>(`/projects`);
 
+export function useProjects() {
   const { data, isLoading, error } = useSWR<Project[]>(
     PROJECTS_KEY,
-    fetcher,
-    { revalidateOnFocus: false, dedupingInterval: 60000 }
+    fetchProjects,
+    { revalidateOnFocus: false, dedupingInterval: 60000 },
   );
 
   return {
@@ -22,13 +22,10 @@ export function useProjects() {
 }
 
 export function useProject(projectId: string | null) {
-  const fetcher = () =>
-    projectId ? authenticatedJsonFetch<Project>(`/projects/${projectId}`) : null;
-
   const { data, isLoading, error } = useSWR<Project | null>(
     projectId ? `project-${projectId}` : null,
-    fetcher,
-    { revalidateOnFocus: false, dedupingInterval: 30000 }
+    () => authenticatedJsonFetch<Project>(`/projects/${projectId}`),
+    { revalidateOnFocus: false, dedupingInterval: 30000 },
   );
 
   return {
@@ -39,7 +36,11 @@ export function useProject(projectId: string | null) {
   };
 }
 
-export async function createProject(name: string, description: string, file: File) {
+export async function createProject(
+  name: string,
+  description: string,
+  file?: File,
+) {
   const tempId = `temp-${Date.now()}`;
   const optimisticProject: Project = {
     project_id: tempId,
@@ -47,7 +48,7 @@ export async function createProject(name: string, description: string, file: Fil
     dataset_path: null,
     dataset_file_name: null,
     notebook_path: null,
-    metadata: { name: name || file.name, description, tags: [] },
+    metadata: { name: name || file?.name, description, tags: [] },
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
@@ -55,25 +56,30 @@ export async function createProject(name: string, description: string, file: Fil
   mutate(
     PROJECTS_KEY,
     (current: Project[] = []) => [...current, optimisticProject],
-    false
+    false,
   );
 
   try {
-    const projectRes = await authenticatedJsonFetch<{ project_id: string }>("/projects", {
-      method: "POST",
-      body: JSON.stringify({
-        metadata: { name: name || file.name, description, tags: [] },
-      }),
-    });
+    const projectRes = await authenticatedJsonFetch<{ project_id: string }>(
+      "/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          metadata: { name: name || file?.name, description, tags: [] },
+        }),
+      },
+    );
 
-    const formData = new FormData();
-    formData.append("project_id", projectRes.project_id);
-    formData.append("file", file);
+    if (file) {
+      const formData = new FormData();
+      formData.append("project_id", projectRes.project_id);
+      formData.append("file", file);
 
-    await authenticatedJsonFetch("/datasets/upload", {
-      method: "POST",
-      body: formData,
-    });
+      await authenticatedJsonFetch("/datasets/upload", {
+        method: "POST",
+        body: formData,
+      });
+    }
 
     mutate(PROJECTS_KEY);
     return projectRes;

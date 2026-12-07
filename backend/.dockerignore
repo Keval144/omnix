@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
+.git/
+storage/datasets/*
+!storage/datasets/.gitkeep
+storage/notebooks/*
+!storage/notebooks/.gitkeep
