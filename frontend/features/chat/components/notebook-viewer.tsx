@@ -408,11 +408,22 @@ export function NotebookViewer({
   const [sandboxStatus, setSandboxStatus] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
+  const uniqueNotebooks = useMemo(() => {
+    const seen = new Set<number>();
+    const out: NotebookResponse[] = [];
+    for (const nb of notebooks) {
+      if (seen.has(nb.version)) continue;
+      seen.add(nb.version);
+      out.push(nb);
+    }
+    return out;
+  }, [notebooks]);
+
   const activeId =
     selectedNotebookId &&
-    notebooks.some((n) => n.notebook_id === selectedNotebookId)
+    uniqueNotebooks.some((n) => n.notebook_id === selectedNotebookId)
       ? selectedNotebookId
-      : (notebooks[0]?.notebook_id ?? null);
+      : (uniqueNotebooks[0]?.notebook_id ?? null);
 
   useEffect(() => {
     if (!activeId) {
@@ -470,10 +481,12 @@ export function NotebookViewer({
     return imgs;
   }, [cellResults]);
 
-  const activeIdx = notebooks.findIndex((n) => n.notebook_id === activeId);
+  const activeIdx = uniqueNotebooks.findIndex(
+    (n) => n.notebook_id === activeId,
+  );
   const previousNotebook =
-    activeIdx >= 0 && activeIdx + 1 < notebooks.length
-      ? notebooks[activeIdx + 1]
+    activeIdx >= 0 && activeIdx + 1 < uniqueNotebooks.length
+      ? uniqueNotebooks[activeIdx + 1]
       : null;
 
   const handleToggleVersionDiff = async () => {
@@ -740,7 +753,7 @@ export function NotebookViewer({
         <div className="flex items-center justify-between border-b px-3 py-2.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <History className="h-3.5 w-3.5" />
-            Versions ({notebooks.length}/10)
+            Versions ({uniqueNotebooks.length}/10)
           </span>
           {hasDataset && (
             <Button
@@ -758,35 +771,58 @@ export function NotebookViewer({
             </Button>
           )}
         </div>
-        <div className="flex gap-1.5 overflow-x-auto p-2 md:flex-col md:overflow-x-visible md:overflow-y-auto">
-          {notebooks.map((nb) => {
+        <div className="flex gap-1.5 overflow-x-auto p-2 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
+          {uniqueNotebooks.map((nb) => {
             const isSelected = nb.notebook_id === activeId;
             const meta = nb.notebook_metadata;
+            const versionDescription =
+              (typeof meta?.description === "string" &&
+                meta.description.trim()) ||
+              (typeof meta?.instructions === "string" &&
+                meta.instructions.trim()) ||
+              (meta?.source_dataset
+                ? `${(meta.problem_type || "ML").replace(/_/g, " ")} notebook for ${meta.source_dataset}`
+                : "");
             return (
               <button
                 key={nb.notebook_id}
                 type="button"
                 onClick={() => onSelectNotebook(nb.notebook_id)}
-                className={`flex shrink-0 cursor-pointer flex-col items-start rounded-md border px-2.5 py-2 text-left text-xs transition-colors md:w-full ${
+                className={`flex min-w-[168px] max-w-[220px] shrink-0 cursor-pointer flex-col items-start overflow-hidden rounded-md border px-2.5 py-2 text-left text-xs transition-colors md:w-full md:min-w-0 md:max-w-full ${
                   isSelected
                     ? "border-primary bg-primary/10 text-foreground"
                     : "border-transparent bg-background hover:border-border hover:bg-muted/50"
                 }`}
               >
-                <div className="flex w-full items-center justify-between gap-2">
-                  <span className="font-mono font-semibold">v{nb.version}</span>
-                  <span className="text-[10px] text-muted-foreground">
+                <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                  <span className="shrink-0 font-mono font-semibold">
+                    v{nb.version}
+                  </span>
+                  <span className="truncate text-[10px] text-muted-foreground">
                     {new Date(nb.created_at).toLocaleDateString()}
                   </span>
                 </div>
+                {versionDescription && (
+                  <p
+                    className="mt-1 line-clamp-2 w-full min-w-0 break-words text-[10px] leading-snug text-muted-foreground"
+                    title={versionDescription}
+                  >
+                    {versionDescription}
+                  </p>
+                )}
                 {meta?.target_column && (
-                  <span className="mt-1 truncate text-[10px] text-muted-foreground">
+                  <span
+                    className="mt-1 w-full min-w-0 truncate text-[10px] text-muted-foreground"
+                    title={`Target: ${meta.target_column}`}
+                  >
                     target:{" "}
-                    <span className="font-mono">{meta.target_column}</span>
+                    <span className="font-mono text-foreground/80">
+                      {meta.target_column}
+                    </span>
                   </span>
                 )}
                 {meta?.problem_type && (
-                  <span className="mt-0.5 rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground">
+                  <span className="mt-1 max-w-full truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground">
                     {meta.problem_type.replace(/_/g, " ")}
                   </span>
                 )}

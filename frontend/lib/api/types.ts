@@ -41,6 +41,7 @@ export type NotebookMetadata = {
   source_dataset?: string;
   target_column?: string;
   problem_type?: string;
+  description?: string;
   instructions?: string;
   [key: string]: unknown;
 };
@@ -125,6 +126,16 @@ export type NotebookDownloadUrlResponse = {
   expires_in: number;
 };
 
+export type DatasetNumericColumnStats = {
+  count: number;
+  unique: number;
+  mean: number;
+  std: number;
+  min: number;
+  median: number;
+  max: number;
+};
+
 export type DatasetSummaryData = {
   rows: number;
   columns: number;
@@ -135,6 +146,9 @@ export type DatasetSummaryData = {
   problem_type?: string;
   domain?: string;
   complexity?: string;
+  suggested_target_column?: string;
+  suggested_target_reason?: string;
+  numeric_summary?: Record<string, DatasetNumericColumnStats>;
 };
 
 export type DatasetSummaryResponse = {

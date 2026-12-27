@@ -9,6 +9,7 @@ from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from config import get_settings
 from constants import MAX_CHAT_PAGE_SIZE, RECENT_MESSAGES_WINDOW, SUMMARY_THRESHOLD
 from db.session import SessionLocal
 from llm.iflow_client import IFlowClient
@@ -305,6 +306,9 @@ class ChatService:
                 usage_out=usage_out,
                 temperature=0.4,
                 messages=chat_messages,
+                model=get_settings().iflow_chat_model,
+                timeout=20.0,
+                max_retries=1,
             ):
                 accumulated_content += chunk
                 yield f"data: {json.dumps({'type': 'delta', 'text': chunk})}\n\n"
@@ -317,11 +321,14 @@ class ChatService:
             final_status = ChatMessageStatus.FAILED
             error_type = classify_error(exc)
             _, error_detail = ERROR_MAPPING[error_type]
+            reason_line = f"⚠️ **Request failed ({error_type.value.replace('_', ' ')}):** {error_detail}"
+            if not accumulated_content.strip():
+                accumulated_content = reason_line
             logger.error(
                 f"Error during LLM stream for session {chat_session_id} ({error_type.value}): {exc}",
                 exc_info=True,
             )
-            yield f"data: {json.dumps({'type': 'error', 'error': error_detail})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error_type': error_type.value, 'error': error_detail})}\n\n"
         finally:
             # Phase 3: always finalize the assistant placeholder and bill consumed tokens (including error/cancel).
             async def _finalize_stream() -> int:
@@ -497,6 +504,9 @@ class ChatService:
                 system_prompt=system_prompt,
                 temperature=0.4,
                 messages=chat_messages,
+                model=get_settings().iflow_chat_model,
+                timeout=20.0,
+                max_retries=1,
             )
             if usage and usage.get("total_tokens"):
                 total_tokens = int(usage["total_tokens"])

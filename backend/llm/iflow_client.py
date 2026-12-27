@@ -9,10 +9,11 @@ from config import get_settings
 
 logger = logging.getLogger(__name__)
 
-MAX_RETRIES = 3
-RETRY_DELAYS = [1, 3, 6]
+MAX_RETRIES = 2
+RETRY_DELAYS = [0.75, 1.5]
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
-_LLM_TIMEOUT = httpx.Timeout(timeout=60.0, connect=10.0)
+_LLM_TIMEOUT = httpx.Timeout(timeout=45.0, connect=8.0)
+_LLM_STREAM_TIMEOUT = httpx.Timeout(timeout=25.0, connect=8.0)
 _LLM_LIMITS = httpx.Limits(max_connections=50, max_keepalive_connections=20)
 
 _async_client: httpx.AsyncClient | None = None
@@ -33,6 +34,17 @@ def _build_headers() -> dict[str, str]:
     }
 
 
+def _candidate_models(primary_model: str | None = None) -> list[str]:
+    settings = get_settings()
+    primary = (primary_model or settings.iflow_model).strip()
+    fallbacks = [m.strip() for m in settings.iflow_fallback_models.split(",") if m.strip()]
+    ordered: list[str] = []
+    for m in [primary, *fallbacks]:
+        if m and m not in ordered:
+            ordered.append(m)
+    return ordered
+
+
 def _build_payload(
     prompt: str = "",
     system_prompt: str = "You are a helpful assistant.",
@@ -41,6 +53,7 @@ def _build_payload(
     messages: list[dict[str, str]] | None = None,
     max_tokens: int | None = None,
     json_mode: bool = False,
+    model: str | None = None,
 ) -> dict:
     if messages is not None:
         api_messages = [{"role": "system", "content": system_prompt}, *messages]
@@ -50,7 +63,7 @@ def _build_payload(
             {"role": "user", "content": prompt},
         ]
     payload: dict = {
-        "model": get_settings().iflow_model,
+        "model": (model or get_settings().iflow_model).strip(),
         "messages": api_messages,
         "temperature": temperature,
     }
@@ -193,38 +206,28 @@ class IFlowClient:
         json_mode: bool = False,
         timeout: float | None = None,
         max_retries: int | None = None,
+        model: str | None = None,
     ) -> tuple[str, dict | None]:
         headers = _build_headers()
-        payload = _build_payload(
-            prompt,
-            system_prompt,
-            stream=False,
-            temperature=temperature,
-            messages=messages,
-            max_tokens=max_tokens,
-            json_mode=json_mode,
-        )
+        models = _candidate_models(model)
         client = await get_async_http_client()
         retries = MAX_RETRIES if max_retries is None else max(1, max_retries)
-        req_timeout = httpx.Timeout(timeout=timeout, connect=10.0) if timeout is not None else _LLM_TIMEOUT
+        req_timeout = httpx.Timeout(timeout=timeout, connect=8.0) if timeout is not None else _LLM_TIMEOUT
 
         last_error: Exception | None = None
-        for attempt in range(retries):
-            try:
-                response = await client.post(
-                    get_settings().iflow_api_url,
-                    headers=headers,
-                    json=payload,
-                    timeout=req_timeout,
-                )
-
-                # Some OpenAI-compatible providers reject response_format; retry once without it.
-                if (
-                    response.status_code == 400
-                    and "response_format" in payload
-                    and "response_format" in response.text.lower()
-                ):
-                    payload.pop("response_format", None)
+        for model_name in models:
+            payload = _build_payload(
+                prompt,
+                system_prompt,
+                stream=False,
+                temperature=temperature,
+                messages=messages,
+                max_tokens=max_tokens,
+                json_mode=json_mode,
+                model=model_name,
+            )
+            for attempt in range(retries):
+                try:
                     response = await client.post(
                         get_settings().iflow_api_url,
                         headers=headers,
@@ -232,37 +235,52 @@ class IFlowClient:
                         timeout=req_timeout,
                     )
 
-                if response.status_code in RETRYABLE_STATUS_CODES:
-                    raise _RetryableLLMError(
-                        f"LLM transient status {response.status_code}: {response.text[:300]}"
-                    )
-                if response.status_code != 200:
-                    raise RuntimeError(f"LLM request failed ({response.status_code}): {response.text}")
+                    # Some OpenAI-compatible providers reject response_format; retry once without it.
+                    if (
+                        response.status_code == 400
+                        and "response_format" in payload
+                        and "response_format" in response.text.lower()
+                    ):
+                        payload.pop("response_format", None)
+                        response = await client.post(
+                            get_settings().iflow_api_url,
+                            headers=headers,
+                            json=payload,
+                            timeout=req_timeout,
+                        )
 
-                result = response.json()
-                if isinstance(result, dict) and "choices" not in result:
-                    error_message = result.get("msg") or result.get("message") or response.text
-                    raise RuntimeError(f"LLM provider error: {error_message}")
+                    if response.status_code in RETRYABLE_STATUS_CODES or response.status_code == 404:
+                        raise _RetryableLLMError(
+                            f"LLM status {response.status_code} on {model_name}: {response.text[:300]}"
+                        )
+                    if response.status_code != 200:
+                        raise RuntimeError(f"LLM request failed ({response.status_code}): {response.text[:400]}")
 
-                message = result["choices"][0]["message"]
-                usage = result.get("usage") if isinstance(result.get("usage"), dict) else None
-                return message.get("content") or "", usage
+                    result = response.json()
+                    if isinstance(result, dict) and "choices" not in result:
+                        error_message = result.get("msg") or result.get("message") or response.text[:300]
+                        raise RuntimeError(f"LLM provider error: {error_message}")
 
-            except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
-                last_error = exc
-                if attempt < retries - 1:
-                    delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+                    message = result["choices"][0]["message"]
+                    usage = result.get("usage") if isinstance(result.get("usage"), dict) else None
+                    return message.get("content") or "", usage
+
+                except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                    last_error = exc
                     logger.warning(
-                        f"LLM async request failed (attempt {attempt + 1}/{retries}), retrying in {delay}s: {type(exc).__name__}: {exc}"
+                        f"LLM async request failed on {model_name} (attempt {attempt + 1}/{retries}): {type(exc).__name__}: {exc}"
                     )
-                    await asyncio.sleep(delay)
-                    continue
-            except Exception as exc:
-                last_error = exc
-                break
+                    if attempt < retries - 1 and not isinstance(exc, httpx.TimeoutException):
+                        await asyncio.sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)])
+                        continue
+                    # Move on to next fallback model on timeout or exhausted retries.
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    raise
 
         raise RuntimeError(
-            f"LLM request failed after {retries} retries: {type(last_error).__name__}: {last_error}"
+            f"LLM request failed across models {models}: {type(last_error).__name__}: {last_error}"
         )
 
     @staticmethod
@@ -272,58 +290,79 @@ class IFlowClient:
         usage_out: dict | None = None,
         temperature: float = 0.0,
         messages: list[dict[str, str]] | None = None,
+        model: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ):
         headers = _build_headers()
-        payload = _build_payload(
-            prompt,
-            system_prompt,
-            stream=True,
-            temperature=temperature,
-            messages=messages,
-        )
+        models = _candidate_models(model)
         client = await get_async_http_client()
+        retries = MAX_RETRIES if max_retries is None else max(1, max_retries)
+        req_timeout = httpx.Timeout(timeout=timeout, connect=8.0) if timeout is not None else _LLM_STREAM_TIMEOUT
 
         last_error: Exception | None = None
-        for attempt in range(MAX_RETRIES):
-            yielded_any = False
-            try:
-                async with client.stream("POST", get_settings().iflow_api_url, headers=headers, json=payload) as response:
-                    if response.status_code != 200:
-                        error_body = (await response.aread()).decode("utf-8", errors="replace")
-                        if response.status_code in RETRYABLE_STATUS_CODES:
-                            raise _RetryableLLMError(
-                                f"LLM stream transient status {response.status_code}: {error_body[:300]}"
-                            )
-                        raise RuntimeError(f"LLM stream failed ({response.status_code}): {error_body}")
+        for model_name in models:
+            payload = _build_payload(
+                prompt,
+                system_prompt,
+                stream=True,
+                temperature=temperature,
+                messages=messages,
+                model=model_name,
+            )
+            for attempt in range(retries):
+                yielded_any = False
+                try:
+                    async with client.stream(
+                        "POST",
+                        get_settings().iflow_api_url,
+                        headers=headers,
+                        json=payload,
+                        timeout=req_timeout,
+                    ) as response:
+                        if response.status_code != 200:
+                            error_body = (await response.aread()).decode("utf-8", errors="replace")
+                            if response.status_code in RETRYABLE_STATUS_CODES or response.status_code == 404:
+                                raise _RetryableLLMError(
+                                    f"LLM stream status {response.status_code} on {model_name}: {error_body[:300]}"
+                                )
+                            raise RuntimeError(f"LLM stream failed ({response.status_code}): {error_body[:400]}")
 
-                    async for line in response.aiter_lines():
-                        if not line.startswith("data: "):
-                            continue
-                        data = line[6:]
-                        if data == "[DONE]":
-                            return
-                        try:
-                            chunk = json.loads(data)
-                        except json.JSONDecodeError:
-                            continue
-                        if usage_out is not None and isinstance(chunk.get("usage"), dict):
-                            usage_out.update(chunk["usage"])
-                        if "choices" in chunk and chunk["choices"]:
-                            delta = chunk["choices"][0].get("delta", {})
-                            content = delta.get("content")
-                            if content:
-                                yielded_any = True
-                                yield content
-                    return
+                        async for line in response.aiter_lines():
+                            if not line.startswith("data: "):
+                                continue
+                            data = line[6:]
+                            if data == "[DONE]":
+                                return
+                            try:
+                                chunk = json.loads(data)
+                            except json.JSONDecodeError:
+                                continue
+                            if usage_out is not None and isinstance(chunk.get("usage"), dict):
+                                usage_out.update(chunk["usage"])
+                            if "choices" in chunk and chunk["choices"]:
+                                delta = chunk["choices"][0].get("delta", {})
+                                content = delta.get("content")
+                                if content:
+                                    yielded_any = True
+                                    yield content
+                        return
 
-            except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
-                last_error = exc
-                if yielded_any or attempt >= MAX_RETRIES - 1:
+                except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                    last_error = exc
+                    if yielded_any:
+                        raise RuntimeError(
+                            f"LLM stream interrupted on {model_name}: {type(exc).__name__}: {exc}"
+                        ) from exc
+                    logger.warning(
+                        f"LLM stream failed before first chunk on {model_name} (attempt {attempt + 1}/{retries}): {type(exc).__name__}: {exc}"
+                    )
+                    if attempt < retries - 1 and not isinstance(exc, httpx.TimeoutException):
+                        await asyncio.sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)])
+                        continue
+                    # Switch to next fallback model without making the user wait 3+ minutes.
                     break
-                delay = RETRY_DELAYS[attempt]
-                logger.warning(
-                    f"LLM stream failed before first chunk (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {type(exc).__name__}: {exc}"
-                )
-                await asyncio.sleep(delay)
 
-        raise RuntimeError(f"LLM stream failed: {type(last_error).__name__}: {last_error}")
+        raise RuntimeError(
+            f"LLM stream failed across models {models}: {type(last_error).__name__}: {last_error}"
+        )

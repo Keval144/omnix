@@ -63,7 +63,11 @@ export function GenerateNotebookDialog({
   const { columns, wasUnsplit } = resolveDisplayColumns(
     dataset?.summary?.column_names || [],
   );
-  const autoTarget = columns.length > 0 ? columns[columns.length - 1] : "";
+  const aiSuggestedTarget = dataset?.summary?.suggested_target_column || "";
+  const aiSuggestedReason = dataset?.summary?.suggested_target_reason || "";
+  const autoTarget =
+    aiSuggestedTarget ||
+    (columns.length > 0 ? columns[columns.length - 1] : "");
 
   const [targetColumn, setTargetColumn] = useState("");
   const [problemType, setProblemType] = useState("");
@@ -115,18 +119,26 @@ export function GenerateNotebookDialog({
               >
                 <option value="">
                   {autoTarget
-                    ? `Auto-detect (${autoTarget})`
+                    ? aiSuggestedTarget
+                      ? `AI suggested: ${autoTarget}`
+                      : `Auto-detect (${autoTarget})`
                     : "Auto-detect (last column)"}
                 </option>
                 {columns.map((col) => (
                   <option key={col} value={col}>
                     {col}
+                    {col === aiSuggestedTarget ? " ★" : ""}
                     {!wasUnsplit && dataset?.summary?.column_types?.[col]
                       ? ` (${dataset.summary.column_types[col]})`
                       : ""}
                   </option>
                 ))}
               </select>
+              {!targetColumn && aiSuggestedReason && (
+                <p className="text-[11px] text-muted-foreground">
+                  {aiSuggestedReason}
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">

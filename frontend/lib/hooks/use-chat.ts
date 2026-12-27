@@ -375,10 +375,17 @@ export function useChat(projectId: string | null) {
         }
 
         if (receivedError) {
+          const formattedError = `⚠️ **Request failed:** ${receivedError}`;
           setMessages((prev) =>
             prev.map((m) =>
               m.message_id === activeAssistantId
-                ? { ...m, status: "FAILED" }
+                ? {
+                    ...m,
+                    status: "FAILED",
+                    content: m.content.trim()
+                      ? `${m.content}\n\n---\n${formattedError}`
+                      : formattedError,
+                  }
                 : m,
             ),
           );

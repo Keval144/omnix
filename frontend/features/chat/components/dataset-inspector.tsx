@@ -9,6 +9,7 @@ import {
   Rows3,
   Sparkles,
   Table2,
+  Target,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -37,6 +38,35 @@ function formatLabel(value?: string): string {
   return value
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function resolveDisplayColumns(columnNames: string[]): {
+  columns: string[];
+  wasUnsplit: boolean;
+} {
+  if (columnNames.length === 1 && typeof columnNames[0] === "string") {
+    const raw = columnNames[0];
+    for (const delim of [";", "\t", "|"]) {
+      if (raw.includes(delim)) {
+        const parts = raw
+          .split(delim)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        if (parts.length > 1) {
+          return { columns: parts, wasUnsplit: true };
+        }
+      }
+    }
+  }
+  return { columns: columnNames, wasUnsplit: false };
+}
+
+function formatStat(val: number): string {
+  if (!Number.isFinite(val)) return "—";
+  if (Math.abs(val) >= 1000) {
+    return val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+  return Number.isInteger(val) ? String(val) : val.toFixed(2);
 }
 
 export function DatasetInspector({
@@ -79,7 +109,12 @@ export function DatasetInspector({
   }
 
   const summary = dataset.summary;
-  const columns = summary?.column_names || [];
+  const { columns, wasUnsplit } = resolveDisplayColumns(
+    summary?.column_names || [],
+  );
+  const effectiveColumnCount = wasUnsplit
+    ? columns.length
+    : (summary?.columns ?? columns.length);
   const totalMissing = Object.values(summary?.missing_values || {}).reduce(
     (acc, count) => acc + count,
     0,
@@ -91,9 +126,12 @@ export function DatasetInspector({
         summary.rows,
       )
     : [];
+  const suggestedTarget = summary?.suggested_target_column;
+  const suggestedTargetReason = summary?.suggested_target_reason;
+  const numericEntries = Object.entries(summary?.numeric_summary || {});
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Compact Header & Sub-view Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
@@ -106,7 +144,7 @@ export function DatasetInspector({
               {dataset.file_type.toUpperCase()} ·{" "}
               {formatFileSize(dataset.file_size)}
               {summary
-                ? ` · ${summary.rows.toLocaleString()} rows × ${summary.columns.toLocaleString()} cols`
+                ? ` · ${summary.rows.toLocaleString()} rows × ${effectiveColumnCount.toLocaleString()} cols`
                 : ""}
             </p>
           </div>
@@ -223,7 +261,7 @@ export function DatasetInspector({
               <StatTile
                 icon={Columns3}
                 label="Columns"
-                value={summary.columns.toLocaleString()}
+                value={effectiveColumnCount.toLocaleString()}
               />
               <StatTile
                 icon={AlertCircle}
@@ -237,33 +275,84 @@ export function DatasetInspector({
               />
             </div>
 
+            {suggestedTarget && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 p-3.5">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary">
+                    <Target className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                        AI Suggested Target
+                      </span>
+                      <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground shadow-2xs ring-1 ring-border">
+                        {suggestedTarget}
+                      </code>
+                    </div>
+                    {suggestedTargetReason && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {suggestedTargetReason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskChat(
+                      `Analyze '${suggestedTarget}' as the target column for '${dataset.file_name}' and recommend the best ML approach, preprocessing steps, and evaluation metrics.`,
+                      true,
+                    )
+                  }
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-primary/30 bg-background px-2.5 py-1.5 text-[11px] font-medium text-primary hover:bg-primary/10"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Ask AI about target
+                </button>
+              </div>
+            )}
+
             <section className="space-y-2.5">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Column Schema ({columns.length})
-              </h4>
-              <div className="overflow-x-auto rounded-lg border">
-                <table className="w-full text-left text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Column Schema ({columns.length})
+                </h4>
+                {wasUnsplit && (
+                  <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Split from delimited header — refresh or re-upload for full
+                    per-column stats
+                  </span>
+                )}
+              </div>
+              <div className="w-full overflow-x-auto rounded-lg border">
+                <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                   <thead className="border-b bg-muted/50 text-muted-foreground">
                     <tr>
-                      <th className="px-3 py-2 font-medium">Column</th>
-                      <th className="px-3 py-2 font-medium">Type</th>
-                      <th className="px-3 py-2 font-medium">Missing</th>
-                      <th className="px-3 py-2 text-right font-medium">
+                      <th className="w-[34%] px-3 py-2 font-medium">Column</th>
+                      <th className="w-[16%] px-3 py-2 font-medium">Type</th>
+                      <th className="w-[24%] px-3 py-2 font-medium">Missing</th>
+                      <th className="w-[26%] px-3 py-2 text-right font-medium">
                         Notebook Suggestion
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
                     {columns.map((col) => {
-                      const dtype = summary.column_types?.[col] || "unknown";
-                      const missing = summary.missing_values?.[col] || 0;
+                      const dtype = wasUnsplit
+                        ? "—"
+                        : summary.column_types?.[col] || "unknown";
+                      const missing = wasUnsplit
+                        ? 0
+                        : summary.missing_values?.[col] || 0;
                       const pct =
-                        summary.rows > 0
+                        !wasUnsplit && summary.rows > 0
                           ? Math.min(
                               100,
                               Math.round((missing / summary.rows) * 100),
                             )
                           : 0;
+                      const isTarget = suggestedTarget === col;
                       const suggestion =
                         missing > 0
                           ? getSuggestionsForColumn({
@@ -275,16 +364,29 @@ export function DatasetInspector({
                           : null;
                       return (
                         <tr key={col} className="hover:bg-muted/30">
-                          <td className="px-3 py-2 font-mono font-medium">
-                            {col}
+                          <td className="max-w-[240px] px-3 py-2 align-middle">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="truncate font-mono font-medium text-foreground"
+                                title={col}
+                              >
+                                {col}
+                              </span>
+                              {isTarget && (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                  <Target className="h-2.5 w-2.5" />
+                                  Target
+                                </span>
+                              )}
+                            </div>
                           </td>
-                          <td className="px-3 py-2">
-                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                          <td className="px-3 py-2 align-middle">
+                            <span className="inline-block rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                               {dtype}
                             </span>
                           </td>
-                          <td className="px-3 py-2">
-                            <div className="flex items-center gap-2">
+                          <td className="px-3 py-2 align-middle">
+                            <div className="flex items-center gap-2 tabular-nums">
                               <span
                                 className={
                                   missing > 0
@@ -295,7 +397,7 @@ export function DatasetInspector({
                                 {missing.toLocaleString()} ({pct}%)
                               </span>
                               {missing > 0 && (
-                                <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
+                                <div className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
                                   <div
                                     className="h-full rounded-full bg-amber-500"
                                     style={{ width: `${Math.max(pct, 4)}%` }}
@@ -304,7 +406,7 @@ export function DatasetInspector({
                               )}
                             </div>
                           </td>
-                          <td className="px-3 py-2 text-right">
+                          <td className="px-3 py-2 text-right align-middle">
                             {suggestion ? (
                               <button
                                 type="button"
@@ -317,8 +419,8 @@ export function DatasetInspector({
                                 {suggestion.label}
                               </button>
                             ) : (
-                              <span className="text-[11px] text-muted-foreground/60">
-                                Complete
+                              <span className="text-[11px] text-muted-foreground/70">
+                                {isTarget ? "Target column" : "Complete"}
                               </span>
                             )}
                           </td>
@@ -329,6 +431,71 @@ export function DatasetInspector({
                 </table>
               </div>
             </section>
+
+            {numericEntries.length > 0 && (
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Numeric Feature Summary ({numericEntries.length})
+                </h4>
+                <div className="w-full overflow-x-auto rounded-lg border">
+                  <table className="w-full min-w-[600px] border-collapse text-left text-xs tabular-nums">
+                    <thead className="border-b bg-muted/50 text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Column</th>
+                        <th className="px-3 py-2 text-right font-medium">
+                          Unique
+                        </th>
+                        <th className="px-3 py-2 text-right font-medium">
+                          Min
+                        </th>
+                        <th className="px-3 py-2 text-right font-medium">
+                          Median
+                        </th>
+                        <th className="px-3 py-2 text-right font-medium">
+                          Mean
+                        </th>
+                        <th className="px-3 py-2 text-right font-medium">
+                          Std
+                        </th>
+                        <th className="px-3 py-2 text-right font-medium">
+                          Max
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {numericEntries.map(([col, stats]) => (
+                        <tr key={col} className="hover:bg-muted/30">
+                          <td
+                            className="max-w-[180px] truncate px-3 py-2 font-mono font-medium"
+                            title={col}
+                          >
+                            {col}
+                          </td>
+                          <td className="px-3 py-2 text-right text-muted-foreground">
+                            {stats.unique.toLocaleString()}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {formatStat(stats.min)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {formatStat(stats.median)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-medium">
+                            {formatStat(stats.mean)}
+                          </td>
+                          <td className="px-3 py-2 text-right text-muted-foreground">
+                            {formatStat(stats.std)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {formatStat(stats.max)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
           </div>
         </ScrollArea>
       )}

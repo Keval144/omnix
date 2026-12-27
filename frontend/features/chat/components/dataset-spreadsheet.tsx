@@ -555,7 +555,7 @@ export function DatasetSpreadsheet({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
       {/* Spontaneous AI Missing Data Suggestion Bar */}
       {missingSummary.length > 0 && !saveBanner && (
         <div className="flex flex-col gap-2 border-b bg-amber-50/70 px-3 py-2.5 sm:px-4 dark:bg-amber-950/20">
@@ -908,7 +908,7 @@ export function DatasetSpreadsheet({
         role="application"
         aria-label="Editable dataset spreadsheet"
         onKeyDown={handleGridKeyDown}
-        className="min-h-0 flex-1 overflow-auto bg-background outline-none"
+        className="min-h-0 min-w-0 w-full flex-1 overflow-x-auto overflow-y-auto overscroll-x-contain bg-background outline-none"
       >
         <table className="w-max min-w-full border-collapse text-left text-xs">
           <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-xs">

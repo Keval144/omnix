@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -20,9 +22,17 @@ from services.dataset_analyzer import (
     analyze_dataset_async,
     edit_dataset_file_async,
     read_dataset_rows_async,
+    summary_looks_unsplit,
 )
 from services.project_service import ProjectService
 from services.sample_datasets import get_sample_dataset
+from utils.chat_cache import (
+    get_cached_dataset_rows,
+    get_cached_dataset_summary,
+    invalidate_dataset_cache,
+    set_cached_dataset_rows,
+    set_cached_dataset_summary,
+)
 from utils.storage import (
     build_dataset_directory,
     build_public_storage_path,
@@ -75,9 +85,11 @@ async def analyze_dataset_background(
             stmt = select(Dataset).where(Dataset.dataset_id == dataset_id)
             dataset = await session.scalar(stmt)
             if dataset:
+                project_id = dataset.project_id
                 dataset.summary = summary
                 dataset.status = DatasetStatus.READY
                 await session.commit()
+                await invalidate_dataset_cache(project_id)
                 logger.info(f"Dataset {dataset_id} analysis completed")
         except Exception as e:
             logger.error(f"Background analysis failed for dataset {dataset_id}: {e}")
@@ -213,6 +225,8 @@ class DatasetService:
         if previous_dataset_path and previous_dataset_path != s3_uri:
             await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
 
+        await invalidate_dataset_cache(project.project_id)
+
         if background_tasks:
             background_tasks.add_task(analyze_dataset_background, dataset.dataset_id, s3_uri, False)
         else:
@@ -284,6 +298,8 @@ class DatasetService:
 
             if previous_dataset_path and previous_dataset_path != stored_file_path:
                 await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
+
+            await invalidate_dataset_cache(project.project_id)
 
             if background_tasks:
                 background_tasks.add_task(
@@ -439,6 +455,8 @@ class DatasetService:
             if previous_dataset_path and previous_dataset_path != stored_file_path:
                 await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
 
+            await invalidate_dataset_cache(project.project_id)
+
             return dataset
         except HTTPException:
             if persisted_path:
@@ -453,6 +471,50 @@ class DatasetService:
                 detail=f"Failed to load sample dataset: {exc}",
             ) from exc
 
+    async def get_dataset_summary(self, project_id: UUID, user_id: str) -> dict:
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+
+        # Serve from Redis when available and the stored summary isn't stale/unsplit.
+        cached = await get_cached_dataset_summary(project_id)
+        if (
+            cached
+            and str(cached.get("dataset_id")) == str(dataset.dataset_id)
+            and not summary_looks_unsplit(cached.get("summary"))
+        ):
+            return cached
+
+        summary = dataset.summary
+        # Self-heal legacy semicolon/tab/pipe CSV summaries that were saved with 1 unsplit column.
+        if summary_looks_unsplit(summary):
+            try:
+                if is_s3_path(dataset.file_path):
+                    if is_s3_configured():
+                        summary = await analyze_dataset_async(dataset.file_path)
+                else:
+                    resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+                    if Path(resolved).exists():
+                        summary = await analyze_dataset_async(resolved)
+                if summary and not summary_looks_unsplit(summary):
+                    dataset.summary = summary
+                    await self.session.commit()
+                    await invalidate_dataset_cache(project_id)
+            except Exception as exc:
+                logger.warning(f"Failed to re-analyze unsplit dataset summary for {project_id}: {exc}")
+
+        payload = {
+            "dataset_id": dataset.dataset_id,
+            "project_id": dataset.project_id,
+            "file_name": dataset.file_name,
+            "file_size": dataset.file_size,
+            "file_type": dataset.file_type,
+            "status": dataset.status.value if hasattr(dataset.status, "value") else str(dataset.status),
+            "uploaded_at": dataset.uploaded_at,
+            "summary": summary,
+        }
+        if summary and not summary_looks_unsplit(summary):
+            await set_cached_dataset_summary(project_id, payload)
+        return payload
+
     async def get_dataset_rows(
         self,
         project_id: UUID,
@@ -466,6 +528,25 @@ class DatasetService:
         sort_dir: str = "asc",
     ) -> dict:
         dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+
+        query_descriptor = json.dumps(
+            {
+                "dataset_id": str(dataset.dataset_id),
+                "page": page,
+                "page_size": page_size,
+                "missing_only": bool(missing_only),
+                "missing_column": missing_column or "",
+                "search": (search or "").strip().lower(),
+                "sort_by": sort_by or "",
+                "sort_dir": sort_dir,
+            },
+            sort_keys=True,
+        )
+        query_hash = hashlib.sha256(query_descriptor.encode("utf-8")).hexdigest()[:24]
+        cached = await get_cached_dataset_rows(project_id, query_hash)
+        if cached is not None:
+            return cached
+
         if is_s3_path(dataset.file_path):
             if not is_s3_configured():
                 raise HTTPException(
@@ -500,13 +581,15 @@ class DatasetService:
                 detail=f"Failed to read dataset rows: {exc}",
             ) from exc
 
-        return {
+        payload = {
             "dataset_id": dataset.dataset_id,
             "project_id": dataset.project_id,
             "file_name": dataset.file_name,
             "file_type": dataset.file_type,
             **grid,
         }
+        await set_cached_dataset_rows(project_id, query_hash, payload)
+        return payload
 
     async def edit_dataset(
         self,
@@ -573,6 +656,7 @@ class DatasetService:
         dataset.status = DatasetStatus.READY
         await self.session.commit()
         await self.session.refresh(dataset)
+        await invalidate_dataset_cache(project_id)
 
         return {
             "dataset_id": dataset.dataset_id,

@@ -177,3 +177,61 @@ async def invalidate_chat_cache(
             await cache_delete_keys(_session_info_key(session_id, user_id))
     if project_id and user_id:
         await _bump_cache_version(_project_version_key(project_id, user_id))
+
+
+# --- Dataset / Spreadsheet Redis caching (O(1) version-key invalidation) ---
+
+
+def _dataset_version_key(project_id: UUID | str) -> str:
+    return f"omnix:dataset:{project_id}:ver"
+
+
+def _dataset_rows_key(project_id: UUID | str, version: int, query_key: str) -> str:
+    return f"omnix:dataset:{project_id}:v{version}:rows:{query_key}"
+
+
+def _dataset_summary_key(project_id: UUID | str, version: int) -> str:
+    return f"omnix:dataset:{project_id}:v{version}:summary"
+
+
+async def get_cached_dataset_rows(project_id: UUID | str, query_key: str) -> dict | None:
+    version = await _get_cache_version(_dataset_version_key(project_id))
+    return await cache_get_json(_dataset_rows_key(project_id, version, query_key))
+
+
+async def set_cached_dataset_rows(
+    project_id: UUID | str,
+    query_key: str,
+    payload: dict,
+    ttl_seconds: int = 120,
+) -> None:
+    version = await _get_cache_version(_dataset_version_key(project_id))
+    await cache_set_json(
+        _dataset_rows_key(project_id, version, query_key),
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def get_cached_dataset_summary(project_id: UUID | str) -> dict | None:
+    version = await _get_cache_version(_dataset_version_key(project_id))
+    return await cache_get_json(_dataset_summary_key(project_id, version))
+
+
+async def set_cached_dataset_summary(
+    project_id: UUID | str,
+    payload: dict,
+    ttl_seconds: int = 300,
+) -> None:
+    version = await _get_cache_version(_dataset_version_key(project_id))
+    await cache_set_json(
+        _dataset_summary_key(project_id, version),
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def invalidate_dataset_cache(project_id: UUID | str | None) -> None:
+    """Bump dataset cache version so all cached spreadsheet pages and summaries expire immediately."""
+    if project_id:
+        await _bump_cache_version(_dataset_version_key(project_id))

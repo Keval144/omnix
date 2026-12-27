@@ -205,6 +205,13 @@ class DatasetAnalyzer:
             dataset_info["problem_type"] = detect_problem_type(dataframe)
             dataset_info["domain"] = detect_domain(dataframe)
             dataset_info["complexity"] = detect_complexity(dataframe, total_rows)
+            suggested_target, suggested_reason = suggest_target_column(dataframe)
+            if suggested_target:
+                dataset_info["suggested_target_column"] = suggested_target
+                dataset_info["suggested_target_reason"] = suggested_reason
+            numeric_summary = compute_numeric_summary(dataframe)
+            if numeric_summary:
+                dataset_info["numeric_summary"] = numeric_summary
 
             return dataset_info
         finally:
@@ -215,6 +222,131 @@ class DatasetAnalyzer:
 async def analyze_dataset_async(path: str) -> dict:
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(_executor, DatasetAnalyzer.analyze, path)
+
+
+def summary_looks_unsplit(summary: dict | None) -> bool:
+    """Return True if a stored summary collapsed all CSV columns into a single delimited header."""
+    if not summary:
+        return False
+    cols = summary.get("column_names") or []
+    return len(cols) == 1 and isinstance(cols[0], str) and any(d in cols[0] for d in (";", "\t", "|"))
+
+
+_TARGET_KEYWORDS = (
+    "target",
+    "label",
+    "class",
+    "outcome",
+    "output",
+    "churn",
+    "survived",
+    "cardio",
+    "diagnosis",
+    "disease",
+    "fraud",
+    "default",
+    "Exited".lower(),
+    "price",
+    "salary",
+    "sales",
+    "revenue",
+    "income",
+    "score",
+    "rating",
+    "status",
+    "result",
+    "approved",
+    "purchased",
+    "response",
+)
+
+_ID_TOKENS = ("id", "uuid", "guid", "index", "key", "unnamed")
+
+
+def _is_id_like_column(col_name: str, series: pd.Series) -> bool:
+    lower = col_name.strip().lower()
+    if lower in _ID_TOKENS or lower.endswith("_id") or lower.startswith("id_"):
+        return True
+    if len(series) >= 20 and pd.api.types.is_integer_dtype(series.dtype):
+        unique_ratio = series.nunique(dropna=True) / max(1, series.notna().sum())
+        if unique_ratio > 0.98 and series.is_monotonic_increasing:
+            return True
+    return False
+
+
+def suggest_target_column(df: pd.DataFrame) -> tuple[str | None, str | None]:
+    """Heuristically suggest the most likely ML target column and a brief explanation."""
+    if df.empty or len(df.columns) == 0:
+        return None, None
+
+    sample = df.head(1000)
+    cols = [str(c) for c in sample.columns]
+
+    # 1. Exact/substring match against well-known target column names.
+    for col in reversed(cols):
+        lower = col.strip().lower()
+        if lower == "y":
+            return col, "Named 'y', the standard ML target convention."
+        if _is_id_like_column(col, sample[col]):
+            continue
+        for kw in _TARGET_KEYWORDS:
+            if lower == kw or lower.endswith(f"_{kw}") or lower.startswith(f"{kw}_"):
+                n_unique = int(sample[col].nunique(dropna=True))
+                if n_unique <= 1:
+                    continue
+                if n_unique == 2:
+                    return col, f"Matches target keyword '{kw}' with 2 binary classes."
+                if n_unique < 20:
+                    return col, f"Matches target keyword '{kw}' with {n_unique} discrete classes."
+                return col, f"Matches target keyword '{kw}' with continuous values."
+
+    # 2. Fallback to the last non-ID, non-constant column.
+    for col in reversed(cols):
+        if _is_id_like_column(col, sample[col]):
+            continue
+        n_unique = int(sample[col].nunique(dropna=True))
+        if n_unique <= 1:
+            continue
+        if n_unique == 2:
+            return col, "Last non-ID column; binary values make it a strong classification target."
+        if n_unique < 20:
+            return col, f"Last non-ID column with {n_unique} distinct classes."
+        if pd.api.types.is_numeric_dtype(sample[col].dtype):
+            return col, "Last non-ID numeric column; suitable for regression."
+        return col, "Last non-ID column in the dataset."
+
+    return cols[-1], "Defaulted to the final column in the dataset."
+
+
+def compute_numeric_summary(df: pd.DataFrame, max_cols: int = 12) -> dict[str, dict[str, float | int]]:
+    """Compute compact descriptive statistics for numeric columns for UI profiles and EDA reports."""
+    stats: dict[str, dict[str, float | int]] = {}
+    if df.empty:
+        return stats
+    for col in df.columns:
+        if len(stats) >= max_cols:
+            break
+        series = df[col]
+        if not pd.api.types.is_numeric_dtype(series.dtype) or pd.api.types.is_bool_dtype(series.dtype):
+            continue
+        valid = series.dropna()
+        if valid.empty:
+            continue
+        try:
+            col_stats = {
+                "count": int(valid.count()),
+                "unique": int(valid.nunique()),
+                "mean": round(float(valid.mean()), 4),
+                "std": round(float(valid.std()), 4) if len(valid) > 1 else 0.0,
+                "min": round(float(valid.min()), 4),
+                "median": round(float(valid.median()), 4),
+                "max": round(float(valid.max()), 4),
+            }
+            if all(not math.isnan(v) and not math.isinf(v) for v in col_stats.values() if isinstance(v, float)):
+                stats[str(col)] = col_stats
+        except (TypeError, ValueError):
+            continue
+    return stats
 
 
 def detect_problem_type(df: pd.DataFrame) -> str:

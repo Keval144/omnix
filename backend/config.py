@@ -30,6 +30,11 @@ class Settings(BaseSettings):
 
     iflow_api_key: str | None = Field(default=None, alias="IFLOW_API_KEY")
     iflow_model: str = Field(default="gemini-3.8-flash", alias="IFLOW_MODEL")
+    iflow_chat_model: str = Field(default="gemini-3.5-flash-lite", alias="IFLOW_CHAT_MODEL")
+    iflow_fallback_models: str = Field(
+        default="gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-flash-lite-latest",
+        alias="IFLOW_FALLBACK_MODELS",
+    )
     iflow_api_url: str = Field(
         default="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         alias="IFLOW_API_URL",

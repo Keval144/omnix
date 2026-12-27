@@ -138,19 +138,10 @@ async def get_dataset_summary(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> DatasetSummaryResponse:
-    dataset = await DatasetService(session).get_latest_dataset_for_download(
+    payload = await DatasetService(session).get_dataset_summary(
         project_id, current_user.user_id
     )
-    return DatasetSummaryResponse(
-        dataset_id=dataset.dataset_id,
-        project_id=dataset.project_id,
-        file_name=dataset.file_name,
-        file_size=dataset.file_size,
-        file_type=dataset.file_type,
-        status=dataset.status.value if hasattr(dataset.status, "value") else str(dataset.status),
-        uploaded_at=dataset.uploaded_at,
-        summary=dataset.summary,
-    )
+    return DatasetSummaryResponse(**payload)
 
 
 @router.get("/{project_id}/rows", response_model=DatasetRowsResponse)

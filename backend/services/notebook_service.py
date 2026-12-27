@@ -17,8 +17,12 @@ from llm.iflow_client import IFlowClient
 from models.dataset import Dataset
 from models.notebook import Notebook
 from models.project import Project
-from prompts.notebook_prompts import build_notebook_prompt, get_notebook_sections
-from services.dataset_analyzer import analyze_dataset_async
+from prompts.notebook_prompts import (
+    build_notebook_prompt,
+    get_notebook_sections,
+    get_section_description,
+)
+from services.dataset_analyzer import analyze_dataset_async, summary_looks_unsplit
 from services.project_service import ProjectService
 from services.rag_service import retrieve_ml_context
 from utils.storage import (
@@ -99,7 +103,12 @@ class NotebookService:
         problem_type: str | None = None,
         instructions: str | None = None,
     ) -> Notebook:
-        project = await self.project_service.get_project_for_user(project_id, user_id)
+        # Lock the project row so concurrent generate requests cannot allocate the same version number (e.g. two v1 rows).
+        project = await self.session.scalar(
+            select(Project)
+            .where(Project.project_id == project_id, Project.user_id == user_id)
+            .with_for_update()
+        )
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
@@ -168,9 +177,14 @@ class NotebookService:
             stored_path = f"/{notebooks_prefix}/{project.project_slug}/{filename}"
             notebook_content = json.loads(notebook_json_text)
 
+        target_label = f" predicting '{effective_target}'" if effective_target else ""
+        problem_label = effective_problem_type.replace("_", " ").capitalize()
+        auto_description = f"{problem_label} pipeline{target_label} on {latest_dataset.file_name}."
+
         metadata: dict = {
             "source_dataset": latest_dataset.file_name,
             "problem_type": effective_problem_type,
+            "description": clean_instructions or auto_description,
         }
         if effective_target:
             metadata["target_column"] = effective_target
@@ -278,17 +292,33 @@ class NotebookService:
         return None, filename
 
     async def list_notebooks_for_project(self, project_id: UUID, user_id: str) -> list[Notebook]:
-        project = await self.project_service.get_project_for_user(project_id, user_id)
+        # Lock the project row so concurrent generate requests cannot allocate the same version number (e.g. two v1 rows).
+        project = await self.session.scalar(
+            select(Project)
+            .where(Project.project_id == project_id, Project.user_id == user_id)
+            .with_for_update()
+        )
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
         stmt = (
             select(Notebook)
             .where(Notebook.project_id == project.project_id)
-            .order_by(Notebook.version.desc())
-            .limit(MAX_NOTEBOOK_VERSIONS_PER_PROJECT)
+            .order_by(Notebook.version.desc(), Notebook.created_at.desc())
+            .limit(MAX_NOTEBOOK_VERSIONS_PER_PROJECT * 2)
         )
-        return list((await self.session.scalars(stmt)).all())
+        rows = list((await self.session.scalars(stmt)).all())
+        # Defensively deduplicate any legacy duplicate version rows (e.g. two v1 records).
+        seen_versions: set[int] = set()
+        unique_rows: list[Notebook] = []
+        for row in rows:
+            if row.version in seen_versions:
+                continue
+            seen_versions.add(row.version)
+            unique_rows.append(row)
+            if len(unique_rows) >= MAX_NOTEBOOK_VERSIONS_PER_PROJECT:
+                break
+        return unique_rows
 
     async def get_notebook_detail(self, notebook_id: UUID, user_id: str) -> tuple[Notebook, dict]:
         notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
@@ -485,10 +515,7 @@ class NotebookService:
 
     @staticmethod
     def _summary_looks_unsplit(summary: dict | None) -> bool:
-        if not summary:
-            return False
-        cols = summary.get("column_names") or []
-        return len(cols) == 1 and isinstance(cols[0], str) and any(d in cols[0] for d in (";", "\t", "|"))
+        return summary_looks_unsplit(summary)
 
     @staticmethod
     async def _build_notebook_async(
@@ -524,7 +551,10 @@ class NotebookService:
                 )
             effective_target = target_column
         else:
-            effective_target = column_names[-1] if column_names else None
+            effective_target = (
+                dataset_info.get("suggested_target_column")
+                or (column_names[-1] if column_names else None)
+            )
 
         if problem_type_override:
             dataset_info["problem_type"] = problem_type_override
@@ -576,11 +606,21 @@ class NotebookService:
     def _build_notebook_cells(file_name: str, sections: dict, problem_type: str, domain: str) -> nbformat.NotebookNode:
         notebook = nbformat.v4.new_notebook()
         sections_template = get_notebook_sections(problem_type, domain)
+        readable_problem = problem_type.replace("_", " ").title()
+        readable_domain = domain.replace("_", " ").title()
 
-        cells = [nbformat.v4.new_markdown_cell(f"# Omnix AI Generated Notebook\n\nDataset: **{file_name}**")]
+        intro_md = (
+            f"# Omnix AI Generated Notebook\n\n"
+            f"- **Dataset:** `{file_name}`\n"
+            f"- **Task:** {readable_problem} ({readable_domain})\n"
+            f"- **Workflow:** Run cells top-to-bottom. Each section explains *what* the code does and *why* it matters."
+        )
+        cells = [nbformat.v4.new_markdown_cell(intro_md)]
 
         for section in sections_template:
-            cells.append(nbformat.v4.new_markdown_cell(f"## {section['title']}"))
+            desc = get_section_description(section["key"])
+            heading_md = f"## {section['title']}\n\n{desc}" if desc else f"## {section['title']}"
+            cells.append(nbformat.v4.new_markdown_cell(heading_md))
             cells.append(nbformat.v4.new_code_cell(NotebookService._coerce_section_code(sections.get(section["key"], ""))))
 
         notebook["cells"] = cells
@@ -617,42 +657,61 @@ class NotebookService:
         return {
             "imports": "\n".join(
                 [
+                    "# Data manipulation and file path handling",
                     "import pandas as pd",
                     "from pathlib import Path",
+                    "",
+                    "# Train/test splitting and leak-free preprocessing pipeline",
                     "from sklearn.model_selection import train_test_split",
                     "from sklearn.compose import ColumnTransformer",
                     "from sklearn.impute import SimpleImputer",
                     "from sklearn.pipeline import Pipeline",
                     "from sklearn.preprocessing import OneHotEncoder",
+                    "",
+                    "# Baseline tree-based ensemble models and evaluation metrics",
                     "from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor",
                     "from sklearn.metrics import classification_report, mean_squared_error",
                 ]
             ),
             "data_loading": "\n".join(
                 [
+                    "# Load the dataset using the detected file format and delimiter",
                     f'dataset_path = Path(r"{file_name}")',
                     f"df = {read_call}",
+                    "",
+                    "# Preview the first 5 rows to verify columns parsed properly",
                     "df.head()",
                 ]
             ),
             "eda": "\n".join(
                 [
-                    "print(df.shape)",
+                    "# Inspect dataset dimensions and column data types",
+                    "print('Shape (rows, cols):', df.shape)",
+                    "print('\\nData types:')",
                     "print(df.dtypes)",
+                    "",
+                    "# Check missing values per column and summarize distributions",
+                    "print('\\nMissing values:')",
+                    "print(df.isnull().sum()[df.isnull().sum() > 0])",
                     "df.describe(include='all').transpose()",
                 ]
             ),
             "preprocessing": "\n".join(
                 [
+                    "# Define target variable (y) and input feature columns (X)",
                     f"target_column = {safe_target}",
                     "if target_column is None:",
                     "    raise ValueError('Target column could not be inferred from the dataset')",
                     f"feature_columns = {safe_feature_columns}",
                     "X = df[feature_columns].copy()",
                     "y = df[target_column].copy()",
+                    "",
+                    "# Separate numeric and categorical features for tailored preprocessing",
                     f"numeric_features = [col for col in {safe_numeric_columns} if col in X.columns]",
                     "categorical_features = [col for col in X.columns if col not in numeric_features]",
                     "",
+                    "# Impute missing numeric values with median (robust to outliers)",
+                    "# and categorical values with mode, then one-hot encode unseen-safe categories",
                     "preprocessor = ColumnTransformer(",
                     "    transformers=[",
                     "        ('num', Pipeline([('imputer', SimpleImputer(strategy='median'))]), numeric_features),",
@@ -668,16 +727,22 @@ class NotebookService:
                     ")",
                 ]
             ),
-            "feature_engineering": "# Add custom feature engineering here if needed.",
+            "feature_engineering": (
+                "# Add domain-specific feature engineering here (e.g., ratios, date parts, or dropping ID columns).\n"
+                "# Example: X = X.drop(columns=['id'], errors='ignore')"
+            ),
             "train_test_split": "\n".join(
                 [
+                    "# Hold out 20% of data for unbiased evaluation (fixed seed for reproducibility)",
                     "X_train, X_test, y_train, y_test = train_test_split(",
                     "    X, y, test_size=0.2, random_state=42",
                     ")",
+                    "print(f'Train rows: {len(X_train):,} | Test rows: {len(X_test):,}')",
                 ]
             ),
             "model_training": "\n".join(
                 [
+                    "# Bundle preprocessing and model into one Pipeline to prevent data leakage",
                     f"problem_type = {repr(dataset_info.get('problem_type', 'classification'))}",
                     "if problem_type == 'classification':",
                     "    model = Pipeline([",
@@ -690,20 +755,24 @@ class NotebookService:
                     "        ('model', RandomForestRegressor(random_state=42)),",
                     "    ])",
                     "",
+                    "# Fit on training data only, then generate holdout predictions",
                     "model.fit(X_train, y_train)",
                     "predictions = model.predict(X_test)",
                 ]
             ),
             "evaluation": "\n".join(
                 [
+                    "# Report holdout metrics tailored to the ML task",
                     "if problem_type == 'classification':",
                     "    print(classification_report(y_test, predictions))",
                     "else:",
-                    "    print('RMSE:', mean_squared_error(y_test, predictions) ** 0.5)",
+                    "    rmse = mean_squared_error(y_test, predictions) ** 0.5",
+                    "    print(f'Holdout RMSE: {rmse:.4f}')",
                 ]
             ),
             "visualization": "\n".join(
                 [
+                    "# Compare actual vs. predicted values side by side on the first 10 test rows",
                     "preview = pd.DataFrame({'actual': y_test}).reset_index(drop=True)",
                     "preview['predicted'] = predictions",
                     "preview.head(10)",

@@ -416,6 +416,82 @@ PROBLEM_PROMPTS = {
 }
 
 
+SECTION_DESCRIPTIONS: dict[str, str] = {
+    "imports": (
+        "Import the core Python data science, preprocessing, modeling, and evaluation libraries. "
+        "Keeping all imports together makes dependencies easy to verify before running the pipeline."
+    ),
+    "data_loading": (
+        "Load the raw dataset into a pandas DataFrame using the detected file format and delimiter, "
+        "then inspect the first few rows and shape to confirm columns parsed cleanly."
+    ),
+    "eda": (
+        "Perform Exploratory Data Analysis (EDA) to inspect column types, missing values, summary "
+        "statistics, and duplicate rows so preprocessing decisions are grounded in the actual data."
+    ),
+    "class_analysis": (
+        "Inspect the target variable's class distribution and check for class imbalance. "
+        "Imbalanced targets may require stratified splits, class weights, or F1/ROC-AUC instead of accuracy."
+    ),
+    "target_analysis": (
+        "Examine the continuous target distribution, range, and skewness. "
+        "Heavily skewed targets often benefit from log transformation or outlier inspection."
+    ),
+    "preprocessing": (
+        "Separate features (`X`) from the target (`y`), handle missing values with imputation, "
+        "and encode categorical variables inside a scikit-learn `ColumnTransformer` to prevent data leakage."
+    ),
+    "feature_engineering": (
+        "Create informative domain features, ratios, or interactions and drop non-predictive ID columns "
+        "to help downstream models capture stronger signal."
+    ),
+    "train_test_split": (
+        "Split the dataset into separate training and holdout test sets so evaluation measures "
+        "generalization on unseen data rather than memorized training examples."
+    ),
+    "model_training": (
+        "Fit a baseline machine learning pipeline that bundles preprocessing with the estimator, "
+        "ensuring consistent transformations during both training and inference."
+    ),
+    "model_saving": (
+        "Persist the trained pipeline (preprocessing + model) to disk with `joblib` so it can be "
+        "reloaded later for batch or API inference without retraining."
+    ),
+    "evaluation": (
+        "Evaluate holdout predictions using task-appropriate metrics (e.g., classification report, "
+        "ROC-AUC, RMSE, MAE, R²) to quantify strengths and failure modes."
+    ),
+    "residual_analysis": (
+        "Inspect prediction residuals (`actual - predicted`) to check for systematic bias, "
+        "heteroscedasticity, or large outlier errors across value ranges."
+    ),
+    "visualization": (
+        "Visualize key results—such as actual vs. predicted values, confusion matrices, or "
+        "feature importances—to interpret model behavior clearly."
+    ),
+    "text_exploration": "Inspect text lengths, sample documents, missing entries, and label balance.",
+    "text_cleaning": "Normalize raw text by handling nulls, casing, noise, and unwanted tokens.",
+    "tokenization": "Split cleaned documents into tokens suitable for feature extraction or transformers.",
+    "vectorization": "Convert text tokens into numeric features (e.g., TF-IDF or embeddings) for modeling.",
+    "time_exploration": "Parse timestamps, sort chronologically, check sampling frequency, and inspect trends.",
+    "decomposition": "Decompose the series into trend, seasonal, and residual components.",
+    "forecasting": "Generate future forecasts and compare them against the holdout validation window.",
+    "dataset_split": "Partition data into train, validation, and test sets to tune safely without leakage.",
+    "model_architecture": "Define the neural network layers, activations, and regularization structure.",
+    "model_compilation": "Configure the optimizer, loss function, and tracked metrics for training.",
+    "callbacks": "Add early stopping and learning-rate scheduling to avoid overfitting and speed convergence.",
+    "training": "Train the model across epochs while monitoring validation performance.",
+    "augmentation": "Apply realistic image transformations to improve generalization on unseen images.",
+    "vocabulary": "Build the token-to-index vocabulary mapping from the training corpus.",
+    "sequences": "Construct fixed-length input/target token sequences for language model training.",
+    "generation": "Sample new text sequences from the trained language model.",
+}
+
+
+def get_section_description(key: str) -> str:
+    return SECTION_DESCRIPTIONS.get(key, "")
+
+
 def get_template_key(problem_type: str, domain: str) -> str:
     if domain == "computer_vision":
         return "computer_vision"
@@ -485,7 +561,7 @@ def build_notebook_prompt(
     )
 
     extra_lines: list[str] = [
-        "Performance Rule: Keep every Python code cell concise, clean, and directly runnable. Avoid bloated comments or unnecessary boilerplate."
+        "Documentation & Code Quality Rule: Write clean, runnable Python code WITH clear, helpful inline comments explaining *why* each key step is done (e.g., delimiter choice, missing value strategy, why a column is dropped, train/test split rationale, metric interpretation). Keep comments concise and educational—every major block should have a short comment."
     ]
     if target_column:
         extra_lines.append(f"Selected Target Column: {target_column} (use this exact column as y)")
