@@ -9,8 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db.session import get_db_session
 from models.notebook import Notebook
 from schemas.notebook_schema import (
+    ExecutionStatusResponse,
     NotebookDetailResponse,
     NotebookDownloadUrlResponse,
+    NotebookExecuteCellRequest,
+    NotebookExecuteCellResponse,
     NotebookGenerateRequest,
     NotebookHealRequest,
     NotebookHealResponse,
@@ -18,6 +21,12 @@ from schemas.notebook_schema import (
     NotebookShareResponse,
     PublicGalleryItemResponse,
     SharedNotebookResponse,
+)
+from services.execution_service import (
+    SandboxUnavailableError,
+    SandboxValidationError,
+    execute_cell_async,
+    get_execution_status,
 )
 from services.notebook_service import NotebookService, notebook_to_python_script
 from utils.auth import AuthenticatedUser, get_current_user
@@ -32,6 +41,7 @@ from utils.storage import (
 router = APIRouter(prefix="/notebook", tags=["notebook"])
 _notebook_generate_rate_limit = rate_limit_dependency("notebook_generate", rate=10, per=60)
 _notebook_heal_rate_limit = rate_limit_dependency("notebook_heal", rate=20, per=60)
+_notebook_exec_rate_limit = rate_limit_dependency("notebook_exec", rate=10, per=60)
 
 
 async def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Response:
@@ -207,6 +217,53 @@ async def revoke_notebook_share(
 ) -> Response:
     await NotebookService(session).revoke_share_link(notebook_id, current_user.user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/execution/status", response_model=ExecutionStatusResponse)
+async def notebook_execution_status(
+    _current_user: AuthenticatedUser = Depends(get_current_user),
+) -> ExecutionStatusResponse:
+    return ExecutionStatusResponse(**get_execution_status())
+
+
+@router.post(
+    "/{notebook_id}/execute-cell",
+    response_model=NotebookExecuteCellResponse,
+    dependencies=[Depends(_notebook_exec_rate_limit)],
+)
+async def execute_notebook_cell(
+    notebook_id: UUID,
+    payload: NotebookExecuteCellRequest,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> NotebookExecuteCellResponse:
+    # Verify notebook ownership before attempting execution.
+    await NotebookService(session).get_notebook_by_id_for_download(
+        notebook_id, current_user.user_id
+    )
+    try:
+        output = await execute_cell_async(payload.source)
+    except SandboxUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail=str(exc),
+        ) from exc
+    except SandboxValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return NotebookExecuteCellResponse(
+        cell_index=payload.cell_index,
+        sandbox_mode=output.sandbox_mode,
+        stdout=output.stdout,
+        stderr=output.stderr,
+        images=output.images,
+        error=output.error,
+        duration_ms=output.duration_ms,
+        timed_out=output.timed_out,
+    )
 
 
 @router.post(

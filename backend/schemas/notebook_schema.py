@@ -72,6 +72,30 @@ class NotebookHealResponse(BaseModel):
     explanation: str
 
 
+class NotebookExecuteCellRequest(BaseModel):
+    cell_index: int = Field(ge=0)
+    source: str = Field(min_length=1, max_length=20000)
+
+
+class NotebookExecuteCellResponse(BaseModel):
+    cell_index: int
+    sandbox_mode: str
+    stdout: str = ""
+    stderr: str = ""
+    images: list[str] = Field(default_factory=list)
+    error: str | None = None
+    duration_ms: int = 0
+    timed_out: bool = False
+
+
+class ExecutionStatusResponse(BaseModel):
+    enabled: bool
+    mode: str
+    timeout_seconds: int
+    max_memory_mb: int
+    rate_limit_per_min: int
+
+
 class NotebookDownloadUrlResponse(BaseModel):
     download_url: str | None = None
     filename: str

@@ -72,6 +72,14 @@ class Settings(BaseSettings):
     embedding_model: str = Field(default="text-embedding-004", alias="EMBEDDING_MODEL")
     embedding_api_url: str | None = Field(default=None, alias="EMBEDDING_API_URL")
 
+    # Safe server-side cell execution (disabled by default on Render; prefer E2B microVMs)
+    execution_sandbox_mode: str = Field(default="disabled", alias="EXECUTION_SANDBOX_MODE")
+    e2b_api_key: str | None = Field(default=None, alias="E2B_API_KEY")
+    e2b_api_url: str = Field(default="https://api.e2b.dev", alias="E2B_API_URL")
+    cell_exec_timeout_seconds: int = Field(default=15, alias="CELL_EXEC_TIMEOUT_SECONDS")
+    cell_exec_max_memory_mb: int = Field(default=512, alias="CELL_EXEC_MAX_MEMORY_MB")
+    cell_exec_rate_limit_per_min: int = Field(default=10, alias="CELL_EXEC_RATE_LIMIT_PER_MIN")
+
     @property
     def is_redis_configured(self) -> bool:
         return bool(self.redis_url and self.redis_url.strip())

@@ -555,7 +555,7 @@ export function DatasetSpreadsheet({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
       {/* Spontaneous AI Missing Data Suggestion Bar */}
       {missingSummary.length > 0 && !saveBanner && (
         <div className="flex flex-col gap-2 border-b bg-amber-50/70 px-3 py-2.5 sm:px-4 dark:bg-amber-950/20">

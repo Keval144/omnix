@@ -363,7 +363,7 @@ export function ChatPageView() {
   const colCount = datasetSummary?.summary?.columns;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 py-2 pt-4 lg:flex-row lg:gap-0">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-hidden py-2 pt-4 lg:flex-row lg:gap-0">
       <ProjectSidebar
         project={project}
         sessionInfo={sessionInfo}
@@ -383,7 +383,7 @@ export function ChatPageView() {
         fileInputRef={fileInputRef}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-background shadow-sm">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-background shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="rounded-full bg-primary/10 p-1.5 text-primary">
@@ -476,7 +476,7 @@ export function ChatPageView() {
 
         <div
           ref={workspaceBodyRef}
-          className="flex min-h-0 flex-1 flex-col lg:flex-row"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row"
         >
           {(activeTab === "chat" || splitView) && (
             <div
