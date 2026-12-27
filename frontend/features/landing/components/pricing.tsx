@@ -14,7 +14,7 @@ export function FreePricing() {
   return (
     <section
       id="pricing"
-      className="scroll-mt-20 border-y border-border/60 bg-muted/30 px-4 py-20 sm:px-6 md:py-24"
+      className="scroll-mt-20 border-y border-border/60 bg-[#FBFDFB] px-4 py-20 dark:bg-muted/30 sm:px-6 md:py-24"
     >
       <div className="mx-auto max-w-5xl text-center">
         <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">

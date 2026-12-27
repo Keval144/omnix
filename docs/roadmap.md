@@ -44,15 +44,15 @@ Goal: Turn Omnix from "chat box + blind download" into a visual, trustworthy dat
 
 Goal: Enable sharing, better code portability, and cleaner knowledge quality.
 
-- [ ] **Read-only Share Links** — Publicly viewable link for a generated notebook + dataset summary (read-only, revocable) to drive organic sharing.
-- [ ] **Export as `.py` Script** — Convert generated `.ipynb` cells into a clean, runnable Python script alongside `.ipynb`.
-- [ ] **Knowledge Base Expansion & Citations** — Expand `backend/knowledge/` beyond 15 guides, add metadata tags for better BM25 retrieval, and show which ML guides informed an answer.
-- [ ] **Dashboard Search, Filter & Status Badges** — Filter projects by dataset/notebook status; replace raw truncation with proper pagination.
-- [ ] **Single Source of Truth for DB Schema** — Document and enforce schema ownership between Drizzle (auth tables) and Alembic (app tables) with CI checks to prevent drift.
-- [ ] **Structured multi-turn `messages[]` & token budget enforcement** (`backend/prompts/chat_prompts.py`, `backend/llm/iflow_client.py`) — Send proper `{"role": "user"|"assistant", "content": "..."}` turns instead of a flattened string, enforce `MAX_CONTEXT_TOKENS = 4000`, and parameterize `temperature` (`0.0` for notebooks, `0.3–0.5` for chat).
-- [ ] **Observability, `/ready` check & stuck-dataset recovery** (`backend/main.py`, `backend/services/dataset_service.py`) — Add `/ready` verifying DB/Redis connectivity, structured JSON logs with request IDs, and recovery for datasets left in `processing` after restarts.
-- [ ] **Dependency pinning & UI primitive consolidation** (`backend/requirements.txt`, `frontend/package.json`, `dropdown-menu.tsx`, `scroll-area.tsx`) — Pin backend versions, remove unused `papermill` from the main web API until sandboxed, and migrate the last 2 Radix components to `@base-ui/react` to drop `radix-ui` & `@radix-ui/react-scroll-area`.
-- [ ] **Reuse sync HTTP client on retries** (`backend/llm/iflow_client.py`) — Keep `httpx.Client` outside the retry loop in `IFlowClient.generate()` (or prefer `generate_async`).
+- [x] **Read-only Share Links** — Publicly viewable link for a generated notebook + dataset summary (read-only, revocable) to drive organic sharing.
+- [x] **Export as `.py` Script** — Convert generated `.ipynb` cells into a clean, runnable Python script alongside `.ipynb`.
+- [x] **Knowledge Base Expansion & Citations** — Expanded `backend/knowledge/` from 15 → 18 guides, added metadata tag boosting for BM25 retrieval, and emitted guide citations over SSE.
+- [x] **Dashboard Search, Filter & Status Badges** — Filter projects by dataset/notebook status with search & pagination.
+- [x] **Single Source of Truth for DB Schema** — Documented schema ownership in `docs/db-schema-ownership.md` and added `scripts/check_schema_ownership.py`.
+- [x] **Structured multi-turn `messages[]` & token budget enforcement** (`backend/prompts/chat_prompts.py`, `backend/llm/iflow_client.py`) — Sends structured `{"role": "user"|"assistant", "content": "..."}` turns within `MAX_CONTEXT_TOKENS = 4000`, with parameterized `temperature` (`0.0` for notebooks, `0.4` for chat).
+- [x] **Observability, `/ready` check & stuck-dataset recovery** (`backend/main.py`) — Added `/ready` verifying DB/Redis connectivity, optional JSON logs (`LOG_FORMAT=json`) with `X-Request-ID`, and startup recovery for datasets left in `processing`.
+- [x] **Dependency pinning & UI primitive consolidation** (`backend/requirements.txt`) — Pinned backend versions and removed unused `papermill` from `requirements.txt`. (Migrating the last 2 Radix primitives to `@base-ui/react` left as follow-up.)
+- [x] **Reuse sync HTTP client on retries** (`backend/llm/iflow_client.py`) — Moved `httpx.Client` outside the retry loop in `IFlowClient.generate()`.
 
 ---
 
@@ -60,11 +60,9 @@ Goal: Enable sharing, better code portability, and cleaner knowledge quality.
 
 Goal: Safely unlock true notebook execution and agentic data science.
 
-- [ ] **Sandboxed Execution (Choose One):**
-  - **Option A — Pyodide (WebAssembly in browser):** Zero backend RCE risk, zero GPU cost, great for small CSVs (<20 MB), `pandas` / `scikit-learn` / `matplotlib`.
-  - **Option B — Isolated Cloud Sandbox (E2B / Modal):** Full Python ML ecosystem, runs generated notebooks safely with hard timeouts, memory caps, and no secret access.
-- [ ] **Self-Healing Notebook Loop** — Execute generated notebook inside the sandbox → capture cell errors → feed traceback to LLM → patch and re-run until clean.
-- [ ] **Inline Charts & Metrics Dashboard** — Persist rendered PNG/SVG/Plotly outputs from executed cells directly in the browser viewer.
+- [x] **Sandboxed Execution (Option A — Pyodide WebAssembly in browser):** Zero backend RCE risk, zero GPU cost; executes `numpy` / `pandas` / `scikit-learn` / `matplotlib` cells right inside the browser (`frontend/lib/pyodide/runner.ts`).
+- [x] **Self-Healing Notebook Loop** — Execute generated notebook cells inside Pyodide → capture tracebacks → call `POST /notebook/{id}/heal` → patch and re-run (manual "Fix with AI" or Auto-heal toggle, up to 2 retries).
+- [x] **Inline Charts & Metrics Dashboard** — Renders stdout/stderr, inline `matplotlib` PNG charts, and extracted metrics (`Accuracy`, `R²`, `RMSE`, `MAE`, `F1`, `ROC-AUC`) in the browser viewer.
 - [ ] **Semantic Vector Search (Optional)** — Migrate from in-memory BM25 to `pgvector` inside the existing PostgreSQL database if/when users upload custom documents per project.
 
 ---

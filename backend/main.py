@@ -1,22 +1,58 @@
 import asyncio
+import json
 import logging
+import os
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text, update
 
 from config import BASE_DIR, get_settings
+from db.session import SessionLocal
 from llm.iflow_client import close_async_http_client
+from models.dataset import Dataset, DatasetStatus
 from routers.chat_routes import router as chat_router
 from routers.dataset_routes import router as dataset_router
 from routers.notebook_routes import router as notebook_router
 from routers.project_routes import router as project_router
+from utils.chat_cache import get_redis_client
 from utils.session_cache import init_session_cache, shutdown_session_cache
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+
+class _JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        req_id = getattr(record, "request_id", None)
+        if req_id:
+            payload["request_id"] = req_id
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
+
+
+def _configure_logging() -> None:
+    log_format = os.getenv("LOG_FORMAT", "text").lower()
+    handler = logging.StreamHandler()
+    if log_format == "json":
+        handler.setFormatter(_JsonFormatter())
+    else:
+        handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+
+_configure_logging()
 
 
 def _init_knowledge_sync() -> None:
@@ -41,12 +77,38 @@ def _init_knowledge_sync() -> None:
     logger.info("Knowledge base initialized")
 
 
+async def recover_stuck_datasets() -> int:
+    """Mark datasets stranded in 'processing' across a server restart as failed."""
+    logger = logging.getLogger(__name__)
+    try:
+        async with SessionLocal() as session:
+            result = await session.execute(
+                update(Dataset)
+                .where(Dataset.status == DatasetStatus.PROCESSING)
+                .values(
+                    status=DatasetStatus.FAILED,
+                    summary={
+                        "error": "Dataset processing was interrupted by a server restart. Please re-upload."
+                    },
+                )
+            )
+            await session.commit()
+            count = result.rowcount or 0
+            if count:
+                logger.warning(f"Recovered {count} stuck dataset(s) left in processing state")
+            return count
+    except Exception as exc:
+        logger.warning(f"Could not run stuck-dataset recovery: {exc}")
+        return 0
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger = logging.getLogger(__name__)
     logger.info("Starting up Omnix Backend...")
 
     await init_session_cache()
+    await recover_stuck_datasets()
 
     try:
         await asyncio.to_thread(_init_knowledge_sync)
@@ -73,6 +135,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def attach_request_id(request: Request, call_next) -> Response:
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request.state.request_id = request_id
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    return response
+
+
 app.include_router(project_router, prefix=settings.api_v1_prefix)
 app.include_router(dataset_router, prefix=settings.api_v1_prefix)
 app.include_router(notebook_router, prefix=settings.api_v1_prefix)
@@ -83,3 +155,31 @@ app.include_router(chat_router, prefix=settings.api_v1_prefix)
 @app.get("/")
 async def root() -> dict[str, str]:
     return {"message": "Backend is running"}
+
+
+@app.get("/ready")
+async def readiness() -> JSONResponse:
+    checks: dict[str, str] = {"database": "ok", "redis": "ok"}
+    healthy = True
+
+    try:
+        async with SessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+    except Exception as exc:
+        checks["database"] = f"error: {type(exc).__name__}"
+        healthy = False
+
+    redis_client = await get_redis_client()
+    if redis_client is not None:
+        try:
+            await redis_client.ping()
+        except Exception as exc:
+            checks["redis"] = f"degraded: {type(exc).__name__}"
+    else:
+        checks["redis"] = "in_memory"
+
+    status_code = 200 if healthy else 503
+    return JSONResponse(
+        status_code=status_code,
+        content={"status": "ready" if healthy else "degraded", "checks": checks},
+    )

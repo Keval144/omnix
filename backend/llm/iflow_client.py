@@ -33,14 +33,24 @@ def _build_headers() -> dict[str, str]:
     }
 
 
-def _build_payload(prompt: str, system_prompt: str, stream: bool = False) -> dict:
-    payload: dict = {
-        "model": get_settings().iflow_model,
-        "messages": [
+def _build_payload(
+    prompt: str = "",
+    system_prompt: str = "You are a helpful assistant.",
+    stream: bool = False,
+    temperature: float = 0.0,
+    messages: list[dict[str, str]] | None = None,
+) -> dict:
+    if messages is not None:
+        api_messages = [{"role": "system", "content": system_prompt}, *messages]
+    else:
+        api_messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
-        ],
-        "temperature": 0.0,
+        ]
+    payload: dict = {
+        "model": get_settings().iflow_model,
+        "messages": api_messages,
+        "temperature": temperature,
     }
     if stream:
         payload["stream"] = True
@@ -82,52 +92,63 @@ async def close_async_http_client() -> None:
 
 class IFlowClient:
     @staticmethod
-    def generate(prompt: str, system_prompt: str = "You are a helpful assistant.") -> str:
+    def generate(
+        prompt: str = "",
+        system_prompt: str = "You are a helpful assistant.",
+        temperature: float = 0.0,
+        messages: list[dict[str, str]] | None = None,
+    ) -> str:
         headers = _build_headers()
-        payload = _build_payload(prompt, system_prompt, stream=False)
+        payload = _build_payload(
+            prompt,
+            system_prompt,
+            stream=False,
+            temperature=temperature,
+            messages=messages,
+        )
 
         last_error: Exception | None = None
-        for attempt in range(MAX_RETRIES):
-            try:
-                with httpx.Client(timeout=_LLM_TIMEOUT, trust_env=_use_env_proxy()) as client:
+        with httpx.Client(timeout=_LLM_TIMEOUT, trust_env=_use_env_proxy()) as client:
+            for attempt in range(MAX_RETRIES):
+                try:
                     response = client.post(get_settings().iflow_api_url, headers=headers, json=payload)
 
-                if response.status_code in RETRYABLE_STATUS_CODES:
-                    raise _RetryableLLMError(
-                        f"LLM transient status {response.status_code}: {response.text[:300]}"
-                    )
-                if response.status_code != 200:
-                    raise RuntimeError(f"LLM request failed ({response.status_code}): {response.text}")
+                    if response.status_code in RETRYABLE_STATUS_CODES:
+                        raise _RetryableLLMError(
+                            f"LLM transient status {response.status_code}: {response.text[:300]}"
+                        )
+                    if response.status_code != 200:
+                        raise RuntimeError(f"LLM request failed ({response.status_code}): {response.text}")
 
-                try:
-                    result = response.json()
+                    try:
+                        result = response.json()
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"LLM returned a non-JSON response with status {response.status_code}"
+                        ) from exc
+
+                    if isinstance(result, dict) and "choices" not in result:
+                        error_message = result.get("msg") or result.get("message") or response.text
+                        raise RuntimeError(f"LLM provider error: {error_message}")
+
+                    try:
+                        message = result["choices"][0]["message"]
+                        return message.get("content") or ""
+                    except (KeyError, IndexError, TypeError) as exc:
+                        raise RuntimeError("LLM response did not contain a valid message") from exc
+
+                except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                    last_error = exc
+                    if attempt < MAX_RETRIES - 1:
+                        delay = RETRY_DELAYS[attempt]
+                        logger.warning(
+                            f"LLM request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {type(exc).__name__}: {exc}"
+                        )
+                        time.sleep(delay)
+                        continue
                 except Exception as exc:
-                    raise RuntimeError(
-                        f"LLM returned a non-JSON response with status {response.status_code}"
-                    ) from exc
-
-                if isinstance(result, dict) and "choices" not in result:
-                    error_message = result.get("msg") or result.get("message") or response.text
-                    raise RuntimeError(f"LLM provider error: {error_message}")
-
-                try:
-                    message = result["choices"][0]["message"]
-                    return message.get("content") or ""
-                except (KeyError, IndexError, TypeError) as exc:
-                    raise RuntimeError("LLM response did not contain a valid message") from exc
-
-            except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
-                last_error = exc
-                if attempt < MAX_RETRIES - 1:
-                    delay = RETRY_DELAYS[attempt]
-                    logger.warning(
-                        f"LLM request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {type(exc).__name__}: {exc}"
-                    )
-                    time.sleep(delay)
-                    continue
-            except Exception as exc:
-                last_error = exc
-                break
+                    last_error = exc
+                    break
 
         raise RuntimeError(
             f"LLM request failed after {MAX_RETRIES} retries: {type(last_error).__name__}: {last_error}"
@@ -135,19 +156,34 @@ class IFlowClient:
 
     @staticmethod
     async def generate_async(
-        prompt: str,
+        prompt: str = "",
         system_prompt: str = "You are a helpful assistant.",
+        temperature: float = 0.0,
+        messages: list[dict[str, str]] | None = None,
     ) -> str:
-        content, _ = await IFlowClient.generate_with_usage_async(prompt, system_prompt)
+        content, _ = await IFlowClient.generate_with_usage_async(
+            prompt,
+            system_prompt,
+            temperature=temperature,
+            messages=messages,
+        )
         return content
 
     @staticmethod
     async def generate_with_usage_async(
-        prompt: str,
+        prompt: str = "",
         system_prompt: str = "You are a helpful assistant.",
+        temperature: float = 0.0,
+        messages: list[dict[str, str]] | None = None,
     ) -> tuple[str, dict | None]:
         headers = _build_headers()
-        payload = _build_payload(prompt, system_prompt, stream=False)
+        payload = _build_payload(
+            prompt,
+            system_prompt,
+            stream=False,
+            temperature=temperature,
+            messages=messages,
+        )
         client = await get_async_http_client()
 
         last_error: Exception | None = None
@@ -190,12 +226,20 @@ class IFlowClient:
 
     @staticmethod
     async def generate_stream_async(
-        prompt: str,
+        prompt: str = "",
         system_prompt: str = "You are a helpful assistant.",
         usage_out: dict | None = None,
+        temperature: float = 0.0,
+        messages: list[dict[str, str]] | None = None,
     ):
         headers = _build_headers()
-        payload = _build_payload(prompt, system_prompt, stream=True)
+        payload = _build_payload(
+            prompt,
+            system_prompt,
+            stream=True,
+            temperature=temperature,
+            messages=messages,
+        )
         client = await get_async_http_client()
 
         last_error: Exception | None = None

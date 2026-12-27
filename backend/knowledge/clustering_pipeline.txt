@@ -1,0 +1,25 @@
+Title: Clustering & Segmentation Pipeline
+Tags: clustering, segmentation, unsupervised, kmeans, dbscan, agglomerative, pca, silhouette, tabular
+
+# Clustering & Segmentation Pipeline Guide
+
+## 1. Problem Framing
+Clustering discovers natural groups inside unlabeled data (customer segmentation, behavior grouping, document topics). Always confirm how segments will be interpreted and acted upon before choosing `k`.
+
+## 2. Preprocessing Best Practices
+- Remove identifiers, timestamps (unless engineered into recency/frequency features), and target-like leakage columns.
+- Apply `StandardScaler` or `RobustScaler` so distance metrics are not dominated by large-scale columns.
+- Reduce extreme skew with `np.log1p` or `PowerTransformer` before Euclidean clustering.
+- Consider `PCA` for visualization (2D/3D) and noise reduction on high-dimensional datasets.
+
+## 3. Core Algorithms (scikit-learn)
+- **KMeans / MiniBatchKMeans**: Fast baseline for spherical, similarly sized clusters. Use `n_init="auto"` and sweep `k` from 2..10.
+- **DBSCAN / HDBSCAN**: Finds arbitrarily shaped clusters and labels noise as `-1`; tune `eps` via k-distance plot.
+- **AgglomerativeClustering**: Hierarchical; produces interpretable dendrograms on small/medium datasets.
+- **GaussianMixture**: Soft probabilistic cluster assignments using BIC/AIC to select components.
+
+## 4. Evaluation Metrics
+- **Silhouette Score** (`-1` to `1`, higher is better) — measures cohesion vs separation.
+- **Davies-Bouldin Index** (lower is better).
+- **Calinski-Harabasz Score** (higher is better).
+- Always profile cluster centroids (mean/median per feature) to validate business meaning.

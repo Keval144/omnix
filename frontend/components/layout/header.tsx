@@ -21,7 +21,7 @@ export function Header() {
   return (
     <header
       className={cn(
-        "sticky top-0 z-50 mx-auto mt-1.5 w-full border-b border-transparent px-2 sm:px-4 md:max-w-5xl md:px-0 md:rounded-md md:border md:transition-all md:ease-out",
+        "sticky top-0 z-50 mx-auto mt-1.5 w-full border-b border-transparent bg-background px-2 sm:px-4 md:max-w-5xl md:px-0 md:rounded-md md:border md:transition-all md:ease-out",
         {
           "border-border bg-background/95 backdrop-blur-sm supports-backdrop-filter:bg-background/50 md:top-2 md:max-w-3xl md:shadow":
             scrolled,

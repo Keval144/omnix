@@ -56,7 +56,7 @@ function AnimatedNumber({
 
 export function StatsSection() {
   return (
-    <section className="scroll-mt-20 border-y border-border/60 bg-muted/30">
+    <section className="scroll-mt-20 border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30">
       <div className="mx-auto grid max-w-5xl grid-cols-1 gap-8 px-4 py-12 text-center sm:px-6 md:grid-cols-3">
         {stats.map((stat) => (
           <div key={stat.label}>

@@ -102,7 +102,7 @@ export function HowItWorksView() {
       {/* Band 2: How We Implemented RAG (light green) */}
       <section
         id="rag"
-        className="scroll-mt-20 border-y border-border/60 bg-muted/30"
+        className="scroll-mt-20 border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30"
       >
         <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 md:py-24">
           <div className="max-w-2xl">
@@ -406,7 +406,7 @@ for doc_id, tf_map in _doc_tokens.items():
       {/* Band 4: How We Store Data (light green) */}
       <section
         id="storage"
-        className="scroll-mt-20 border-y border-border/60 bg-muted/30"
+        className="scroll-mt-20 border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30"
       >
         <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 md:py-24">
           <div className="mb-10 max-w-2xl">
@@ -505,7 +505,7 @@ for doc_id, tf_map in _doc_tokens.items():
       </section>
 
       {/* Band 6: Bottom CTA (light green) */}
-      <section className="border-y border-border/60 bg-muted/30">
+      <section className="border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30">
         <div className="mx-auto flex max-w-5xl flex-col items-start justify-between gap-6 px-4 py-14 sm:flex-row sm:items-center sm:px-6 md:py-16">
           <div>
             <h2 className="text-2xl font-medium tracking-tight">

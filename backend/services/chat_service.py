@@ -16,7 +16,8 @@ from models.chat import ChatMessage, ChatMessageStatus, ChatRole, ChatSession
 from models.dataset import Dataset
 from models.project import Project
 from models.token import TokenRequestType
-from prompts.chat_prompts import build_chat_prompt
+from prompts.chat_prompts import build_chat_messages, build_chat_prompt
+from services.rag_service import search_guide_citations
 from services.project_service import ProjectService
 from services.summary_service import build_conversation_history, summarize_messages
 from services.token_service import TokenService
@@ -277,9 +278,16 @@ class ChatService:
 
         yield f"data: {json.dumps(user_event_payload)}\n\n"
 
-        full_prompt, system_prompt = build_chat_prompt(
-            content, context, conversation_history, earlier_summary
+        citations = search_guide_citations(content, k=3)
+        chat_messages, system_prompt = build_chat_messages(
+            content,
+            context,
+            conversation_history,
+            earlier_summary,
+            rag_citations=citations,
         )
+        if citations:
+            yield f"data: {json.dumps({'type': 'sources', 'sources': citations})}\n\n"
 
         # Phase 2: stream from LLM with zero DB connections held open.
         accumulated_content = ""
@@ -288,7 +296,10 @@ class ChatService:
         usage_out: dict = {}
         try:
             async for chunk in IFlowClient.generate_stream_async(
-                full_prompt, system_prompt, usage_out=usage_out
+                system_prompt=system_prompt,
+                usage_out=usage_out,
+                temperature=0.4,
+                messages=chat_messages,
             ):
                 accumulated_content += chunk
                 yield f"data: {json.dumps({'type': 'delta', 'text': chunk})}\n\n"
@@ -318,7 +329,8 @@ class ChatService:
                         + summary_tokens
                     )
                 else:
-                    prompt_tokens = await asyncio.to_thread(count_tokens, full_prompt + system_prompt)
+                    prompt_text = system_prompt + "\n" + "\n".join(m["content"] for m in chat_messages)
+                    prompt_tokens = await asyncio.to_thread(count_tokens, prompt_text)
                     response_tokens = (
                         await asyncio.to_thread(count_tokens, accumulated_content)
                         if accumulated_content
@@ -467,17 +479,27 @@ class ChatService:
         try:
             context = self._build_context_from_dataset(dataset) if (dataset and dataset.summary) else None
 
-            full_prompt, system_prompt = build_chat_prompt(
-                prompt, context, conversation_history, earlier_summary
+            citations = search_guide_citations(prompt, k=3)
+            chat_messages, system_prompt = build_chat_messages(
+                prompt,
+                context,
+                conversation_history,
+                earlier_summary,
+                rag_citations=citations,
             )
 
-            response, usage = await IFlowClient.generate_with_usage_async(full_prompt, system_prompt)
+            response, usage = await IFlowClient.generate_with_usage_async(
+                system_prompt=system_prompt,
+                temperature=0.4,
+                messages=chat_messages,
+            )
             if usage and usage.get("total_tokens"):
                 total_tokens = int(usage["total_tokens"])
             elif usage and (usage.get("prompt_tokens") or usage.get("completion_tokens")):
                 total_tokens = int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))
             else:
-                prompt_tokens = await asyncio.to_thread(count_tokens, full_prompt + system_prompt)
+                prompt_text = system_prompt + "\n" + "\n".join(m["content"] for m in chat_messages)
+                prompt_tokens = await asyncio.to_thread(count_tokens, prompt_text)
                 response_tokens = await asyncio.to_thread(count_tokens, response)
                 total_tokens = prompt_tokens + response_tokens
 

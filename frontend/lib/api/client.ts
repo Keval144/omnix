@@ -8,8 +8,11 @@ import type {
   NotebookDetailResponse,
   NotebookDownloadUrlResponse,
   NotebookGenerateOptions,
+  NotebookHealResponse,
   NotebookResponse,
+  NotebookShareResponse,
   SampleDatasetInfo,
+  SharedNotebookResponse,
 } from "./types";
 
 const TOKEN_REFRESH_BUFFER_MS = 30_000;
@@ -243,6 +246,59 @@ export async function downloadNotebook(notebookPath: string): Promise<Blob> {
     },
   );
   return response.blob();
+}
+
+export async function exportNotebookPython(notebookId: string): Promise<Blob> {
+  const response = await authenticatedFetch(
+    `/notebook/${notebookId}/export-py`,
+    { method: "GET" },
+  );
+  return response.blob();
+}
+
+export async function shareNotebook(
+  notebookId: string,
+): Promise<NotebookShareResponse> {
+  return authenticatedJsonFetch<NotebookShareResponse>(
+    `/notebook/${notebookId}/share`,
+    { method: "POST" },
+  );
+}
+
+export async function revokeNotebookShare(notebookId: string): Promise<void> {
+  await authenticatedFetch(`/notebook/${notebookId}/share`, {
+    method: "DELETE",
+  });
+}
+
+export async function getSharedNotebook(
+  shareToken: string,
+): Promise<SharedNotebookResponse> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const response = await fetch(
+    `${baseUrl.replace(/\/$/, "")}/notebook/shared/${encodeURIComponent(shareToken)}`,
+    { method: "GET", cache: "no-store" },
+  );
+  if (!response.ok) {
+    throw new ApiClientError(
+      "Shared notebook not found or link has been revoked",
+      response,
+    );
+  }
+  return response.json() as Promise<SharedNotebookResponse>;
+}
+
+export async function healNotebookCell(
+  notebookId: string,
+  payload: { cell_index: number; source: string; traceback: string },
+): Promise<NotebookHealResponse> {
+  return authenticatedJsonFetch<NotebookHealResponse>(
+    `/notebook/${notebookId}/heal`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export async function uploadDatasetFile(

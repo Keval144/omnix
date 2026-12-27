@@ -287,7 +287,7 @@ async def test_bounded_session_cache_eviction():
 
 @pytest.mark.asyncio
 async def test_chat_stream_releases_db_session_and_persists_message(db_session_factory, seeded_project):
-    async def fake_stream(prompt, system_prompt, usage_out=None):
+    async def fake_stream(prompt="", system_prompt="", usage_out=None, **kwargs):
         yield "Hello "
         await asyncio.sleep(0.01)
         yield "world"
@@ -325,7 +325,7 @@ async def test_chat_stream_releases_db_session_and_persists_message(db_session_f
 
 @pytest.mark.asyncio
 async def test_chat_stream_preserves_partial_content_on_error(db_session_factory, seeded_project):
-    async def failing_stream(prompt, system_prompt, usage_out=None):
+    async def failing_stream(prompt="", system_prompt="", usage_out=None, **kwargs):
         yield "Partial "
         raise RuntimeError("Upstream disconnected")
 
@@ -882,7 +882,7 @@ async def test_p0_sse_json_delta_idempotency_and_error_billing(db_session_factor
 
     calls = {"count": 0}
 
-    async def markdown_stream(prompt, system_prompt, usage_out=None):
+    async def markdown_stream(prompt="", system_prompt="", usage_out=None, **kwargs):
         calls["count"] += 1
         if usage_out is not None:
             usage_out.update({"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20})
@@ -907,10 +907,11 @@ async def test_p0_sse_json_delta_idempotency_and_error_billing(db_session_factor
             ]
 
     meta_event = json.loads(events[0].removeprefix("data: ").strip())
-    delta_events = [
+    parsed_middle = [
         json.loads(e.removeprefix("data: ").strip())
         for e in events[1:-1]
     ]
+    delta_events = [ev for ev in parsed_middle if ev.get("type") == "delta"]
     assert meta_event["type"] == "meta"
     assert delta_events == [
         {"type": "delta", "text": "Line 1\n\n"},
@@ -1029,3 +1030,108 @@ async def test_p1_versioned_chat_cache_invalidation():
         # Non-standard page size (17) is invalidated cleanly by bumping the version key
         await invalidate_chat_cache(session_id=sid)
         assert await get_cached_session_messages(sid, 17) is None
+
+
+@pytest.mark.asyncio
+async def test_p2_p3_share_export_heal_rag_and_ready(db_session_factory, seeded_project):
+    from prompts.chat_prompts import build_chat_messages
+    from rag.vector_store import reset_vector_store, search_documents_with_metadata
+    from services.notebook_service import notebook_to_python_script
+
+    # 1. Knowledge base expanded (>= 18 guides) with tag-boosted metadata search
+    reset_vector_store()
+    hits = search_documents_with_metadata("isolation_forest anomaly detection", k=3)
+    assert len(hits) == 3
+    assert hits[0]["doc_id"] == "anomaly_detection_pipeline.txt"
+    assert hits[0]["score"] > 0
+
+    # 2. Structured multi-turn messages[] with token budget trimming
+    history = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"turn {i} " * 40} for i in range(10)]
+    msgs, sys_prompt = build_chat_messages("latest question", context="col1, col2", conversation_history=history, max_context_tokens=500)
+    assert msgs[-1] == {"role": "user", "content": "latest question"}
+    assert "Dataset Information:" in sys_prompt
+    assert len(msgs) < len(history) + 1
+
+    # 3. Export .ipynb dict as runnable .py script
+    nb_content = {
+        "cells": [
+            {"cell_type": "markdown", "source": ["# Title\n", "Description"]},
+            {"cell_type": "code", "source": ["%matplotlib inline\n", "x = 1\n", "print(x)"]},
+        ],
+        "metadata": {},
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+    py_script = notebook_to_python_script(nb_content, title="Demo")
+    assert "# # Title" in py_script
+    assert "# %matplotlib inline" in py_script
+    assert "print(x)" in py_script
+
+    # 4. Seed a notebook and test share / public read / revoke / export-py / heal / ready
+    async with db_session_factory() as session:
+        nb = Notebook(
+            project_id=seeded_project.project_id,
+            notebook_path="/notebooks/user-1/cosmic-ocean-falcon/notebook_v1.ipynb",
+            version=1,
+            notebook_metadata={"source_dataset": "sample.csv", "problem_type": "classification"},
+            content=nb_content,
+        )
+        session.add(nb)
+        await session.commit()
+        await session.refresh(nb)
+        nb_id = nb.notebook_id
+
+    async def _override_db():
+        async with db_session_factory() as s:
+            yield s
+
+    async def _override_user():
+        return AuthenticatedUser(user_id=seeded_project.user_id, email="u1@example.com", claims={})
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # /ready + X-Request-ID
+            ready_res = await client.get("/ready")
+            assert ready_res.status_code in (200, 503)
+            assert "X-Request-ID" in ready_res.headers
+
+            # Export .py
+            py_res = await client.get(f"/notebook/{nb_id}/export-py")
+            assert py_res.status_code == 200
+            assert "text/x-python" in py_res.headers["content-type"]
+            assert "print(x)" in py_res.text
+
+            # Share -> public read -> revoke -> 404
+            share_res = await client.post(f"/notebook/{nb_id}/share")
+            assert share_res.status_code == 200
+            token = share_res.json()["share_token"]
+            assert token
+
+            app.dependency_overrides.pop(get_current_user, None)
+            public_res = await client.get(f"/notebook/shared/{token}")
+            assert public_res.status_code == 200
+            assert public_res.json()["project_slug"] == "cosmic-ocean-falcon"
+            assert public_res.json()["content"]["cells"][1]["cell_type"] == "code"
+
+            app.dependency_overrides[get_current_user] = _override_user
+            revoke_res = await client.delete(f"/notebook/{nb_id}/share")
+            assert revoke_res.status_code == 204
+
+            after_revoke = await client.get(f"/notebook/shared/{token}")
+            assert after_revoke.status_code == 404
+
+            # Heal endpoint
+            with patch(
+                "services.notebook_service.IFlowClient.generate_async",
+                new=AsyncMock(return_value='{"patched_source": "x = 2\\nprint(x)", "explanation": "Fixed value."}'),
+            ):
+                heal_res = await client.post(
+                    f"/notebook/{nb_id}/heal",
+                    json={"cell_index": 1, "source": "print(undefined_var)", "traceback": "NameError: undefined_var"},
+                )
+            assert heal_res.status_code == 200
+            assert heal_res.json()["patched_source"] == "x = 2\nprint(x)"
+    finally:
+        app.dependency_overrides.clear()

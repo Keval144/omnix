@@ -1,0 +1,24 @@
+Title: Hyperparameter Tuning & Experimentation
+Tags: hyperparameter, tuning, grid_search, randomized_search, cross_validation, optuna, regularization, pipeline
+
+# Hyperparameter Tuning Guide
+
+## 1. Workflow Discipline
+- Always establish a simple baseline model first and record its cross-validation score.
+- Wrap all preprocessing (`SimpleImputer`, scalers, encoders) inside a scikit-learn `Pipeline` / `ColumnTransformer` so tuning never leaks validation data.
+- Split a final hold-out test set before running any search, and touch it only once at the end.
+
+## 2. Search Strategies
+- **RandomizedSearchCV**: Best default for 3+ hyperparameters; samples wide distributions efficiently with fixed compute budget (`n_iter=20–50`).
+- **GridSearchCV**: Use only for small, focused grids once the promising region is narrowed.
+- **HalvingRandomSearchCV / Optuna**: Efficient successive halving or Bayesian optimization for expensive models.
+
+## 3. Key Parameters by Family
+- **LogisticRegression / Linear**: `C` (log scale `1e-3..1e2`), `penalty`, `class_weight`.
+- **RandomForest**: `n_estimators`, `max_depth`, `min_samples_leaf`, `max_features`.
+- **GradientBoosting / HistGradientBoosting**: `learning_rate` (`0.01..0.2`), `max_depth` / `max_leaf_nodes`, `l2_regularization`, early stopping.
+- **Ridge / Lasso / ElasticNet**: `alpha` (log scale `1e-4..1e2`), `l1_ratio`.
+
+## 4. Guarding Against Overfitting
+- Use `StratifiedKFold` for classification, `KFold` for regression, and `TimeSeriesSplit` for temporal data.
+- Compare train vs CV scores; if the gap widens substantially, increase regularization or reduce tree depth.

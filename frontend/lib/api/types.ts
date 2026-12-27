@@ -44,11 +44,37 @@ export type NotebookResponse = {
   notebook_path: string;
   version: number;
   notebook_metadata?: NotebookMetadata | null;
+  share_token?: string | null;
+  is_public?: boolean;
   created_at: string;
 };
 
 export type NotebookDetailResponse = NotebookResponse & {
   content: NotebookContent;
+};
+
+export type NotebookShareResponse = {
+  notebook_id: string;
+  share_token: string;
+  is_public: boolean;
+};
+
+export type SharedNotebookResponse = {
+  notebook_id: string;
+  project_slug: string;
+  project_name?: string | null;
+  version: number;
+  notebook_metadata?: NotebookMetadata | null;
+  dataset_file_name?: string | null;
+  dataset_summary?: DatasetSummaryData | null;
+  created_at: string;
+  content: NotebookContent;
+};
+
+export type NotebookHealResponse = {
+  cell_index: number;
+  patched_source: string;
+  explanation: string;
 };
 
 export type NotebookDownloadUrlResponse = {

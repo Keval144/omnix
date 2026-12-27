@@ -19,11 +19,43 @@ class NotebookResponse(BaseModel):
     notebook_path: str
     version: int
     notebook_metadata: dict | None = None
+    share_token: str | None = None
+    is_public: bool = False
     created_at: datetime
 
 
 class NotebookDetailResponse(NotebookResponse):
     content: dict
+
+
+class NotebookShareResponse(BaseModel):
+    notebook_id: UUID
+    share_token: str
+    is_public: bool
+
+
+class SharedNotebookResponse(BaseModel):
+    notebook_id: UUID
+    project_slug: str
+    project_name: str | None = None
+    version: int
+    notebook_metadata: dict | None = None
+    dataset_file_name: str | None = None
+    dataset_summary: dict | None = None
+    created_at: datetime
+    content: dict
+
+
+class NotebookHealRequest(BaseModel):
+    cell_index: int = Field(ge=0)
+    source: str = Field(min_length=1, max_length=20000)
+    traceback: str = Field(min_length=1, max_length=10000)
+
+
+class NotebookHealResponse(BaseModel):
+    cell_index: int
+    patched_source: str
+    explanation: str
 
 
 class NotebookDownloadUrlResponse(BaseModel):

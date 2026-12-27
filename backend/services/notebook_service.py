@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+import secrets
 from pathlib import Path
 from uuid import UUID
 
@@ -46,6 +47,43 @@ def _parse_llm_sections(raw_response: str) -> dict:
     if not isinstance(parsed, dict):
         raise ValueError("LLM notebook response must be a JSON object")
     return parsed
+
+
+def notebook_to_python_script(content: dict, title: str = "Generated ML Pipeline") -> str:
+    """Convert an .ipynb JSON dict into a clean, runnable Python script."""
+    lines: list[str] = [
+        f'"""',
+        f"{title}",
+        "Exported from Omnix as a standalone Python script.",
+        '"""',
+        "",
+    ]
+    cells = content.get("cells") or []
+    code_idx = 0
+    for cell in cells:
+        cell_type = cell.get("cell_type")
+        raw_source = cell.get("source", "")
+        source = "".join(raw_source) if isinstance(raw_source, list) else str(raw_source)
+        source = source.strip("\n")
+        if not source.strip():
+            continue
+
+        if cell_type == "markdown":
+            lines.append("# " + "=" * 70)
+            for md_line in source.splitlines():
+                lines.append(f"# {md_line}" if md_line.strip() else "#")
+            lines.append("")
+        elif cell_type == "code":
+            code_idx += 1
+            lines.append(f"# %% [Cell {code_idx}]")
+            for code_line in source.splitlines():
+                # Comment out Jupyter magics so the script remains valid Python.
+                if code_line.lstrip().startswith(("%", "!")):
+                    lines.append(f"# {code_line}")
+                else:
+                    lines.append(code_line)
+            lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 class NotebookService:
@@ -270,6 +308,121 @@ class NotebookService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook content not found")
         raw_text = await asyncio.to_thread(path_obj.read_text, encoding="utf-8")
         return notebook, json.loads(raw_text)
+
+    async def create_share_link(self, notebook_id: UUID, user_id: str) -> Notebook:
+        notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
+        if not notebook.share_token:
+            notebook.share_token = secrets.token_urlsafe(24)
+        notebook.is_public = True
+        await self.session.commit()
+        await self.session.refresh(notebook)
+        return notebook
+
+    async def revoke_share_link(self, notebook_id: UUID, user_id: str) -> None:
+        notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
+        notebook.share_token = None
+        notebook.is_public = False
+        await self.session.commit()
+
+    async def get_shared_notebook(self, share_token: str) -> dict:
+        notebook = await self.session.scalar(
+            select(Notebook)
+            .options(undefer(Notebook.content))
+            .where(Notebook.share_token == share_token, Notebook.is_public.is_(True))
+        )
+        if not notebook:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Shared notebook not found or link has been revoked",
+            )
+
+        project = await self.session.scalar(
+            select(Project).where(Project.project_id == notebook.project_id)
+        )
+        if not project:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+        dataset = await self.session.scalar(
+            select(Dataset)
+            .where(Dataset.project_id == project.project_id)
+            .order_by(Dataset.uploaded_at.desc())
+            .limit(1)
+        )
+
+        if notebook.content is not None:
+            content = notebook.content
+        elif is_s3_path(notebook.notebook_path) and is_s3_configured():
+            raw_bytes = await asyncio.to_thread(
+                lambda: b"".join(stream_s3_object(notebook.notebook_path))
+            )
+            content = json.loads(raw_bytes.decode("utf-8"))
+        else:
+            resolved_path = resolve_storage_path(notebook.notebook_path, allowed_user_id=project.user_id)
+            path_obj = Path(resolved_path)
+            if not path_obj.exists():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook content not found")
+            raw_text = await asyncio.to_thread(path_obj.read_text, encoding="utf-8")
+            content = json.loads(raw_text)
+
+        project_name = (project.metadata_json or {}).get("name") if isinstance(project.metadata_json, dict) else None
+        return {
+            "notebook_id": notebook.notebook_id,
+            "project_slug": project.project_slug,
+            "project_name": project_name,
+            "version": notebook.version,
+            "notebook_metadata": notebook.notebook_metadata,
+            "dataset_file_name": dataset.file_name if dataset else project.dataset_file_name,
+            "dataset_summary": dataset.summary if dataset else None,
+            "created_at": notebook.created_at,
+            "content": content,
+        }
+
+    async def heal_notebook_cell(
+        self,
+        notebook_id: UUID,
+        user_id: str,
+        cell_index: int,
+        source: str,
+        traceback: str,
+    ) -> dict:
+        notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
+        dataset = await self.session.scalar(
+            select(Dataset)
+            .where(Dataset.project_id == notebook.project_id)
+            .order_by(Dataset.uploaded_at.desc())
+            .limit(1)
+        )
+        dataset_ctx = ""
+        if dataset and dataset.summary:
+            cols = dataset.summary.get("column_names", [])
+            dataset_ctx = f"\nDataset: {dataset.file_name}\nColumns: {cols[:50]}\n"
+
+        system_prompt = (
+            "You are an expert Python data science debugger. Fix the failing Jupyter notebook cell "
+            "so it runs cleanly in Pyodide / standard pandas + scikit-learn + matplotlib. "
+            'Return ONLY valid JSON: {"patched_source": "...", "explanation": "one short sentence"}.'
+        )
+        user_prompt = (
+            f"Notebook cell #{cell_index} failed during execution.{dataset_ctx}\n"
+            f"Original code:\n```python\n{source}\n```\n\n"
+            f"Error traceback:\n```\n{traceback[-4000:]}\n```\n\n"
+            "Return the minimal fixed Python code in JSON format."
+        )
+        raw = await IFlowClient.generate_async(
+            user_prompt,
+            system_prompt=system_prompt,
+            temperature=0.0,
+        )
+        parsed = _parse_llm_sections(raw)
+        patched_source = str(parsed.get("patched_source") or "").strip()
+        explanation = str(parsed.get("explanation") or "Fixed the reported runtime error.").strip()
+        if not patched_source:
+            raise ValueError("LLM returned an empty patched cell")
+        return {
+            "cell_index": cell_index,
+            "patched_source": patched_source,
+            "explanation": explanation,
+        }
 
     @staticmethod
     async def _build_notebook_async(

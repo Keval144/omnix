@@ -12,9 +12,13 @@ from schemas.notebook_schema import (
     NotebookDetailResponse,
     NotebookDownloadUrlResponse,
     NotebookGenerateRequest,
+    NotebookHealRequest,
+    NotebookHealResponse,
     NotebookResponse,
+    NotebookShareResponse,
+    SharedNotebookResponse,
 )
-from services.notebook_service import NotebookService
+from services.notebook_service import NotebookService, notebook_to_python_script
 from utils.auth import AuthenticatedUser, get_current_user
 from utils.rate_limiter import rate_limit_dependency
 from utils.storage import (
@@ -26,6 +30,7 @@ from utils.storage import (
 
 router = APIRouter(prefix="/notebook", tags=["notebook"])
 _notebook_generate_rate_limit = rate_limit_dependency("notebook_generate", rate=10, per=60)
+_notebook_heal_rate_limit = rate_limit_dependency("notebook_heal", rate=20, per=60)
 
 
 async def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Response:
@@ -112,6 +117,15 @@ async def download_notebook(
     return await _build_notebook_download_response(notebook, current_user.user_id)
 
 
+@router.get("/shared/{share_token}", response_model=SharedNotebookResponse)
+async def get_shared_notebook(
+    share_token: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> SharedNotebookResponse:
+    data = await NotebookService(session).get_shared_notebook(share_token)
+    return SharedNotebookResponse(**data)
+
+
 @router.get("/{notebook_id}", response_model=NotebookDetailResponse)
 async def get_notebook_detail(
     notebook_id: UUID,
@@ -125,6 +139,8 @@ async def get_notebook_detail(
         notebook_path=notebook.notebook_path,
         version=notebook.version,
         notebook_metadata=notebook.notebook_metadata,
+        share_token=notebook.share_token,
+        is_public=notebook.is_public,
         created_at=notebook.created_at,
         content=content,
     )
@@ -138,3 +154,65 @@ async def download_notebook_by_id(
 ) -> Response:
     notebook = await NotebookService(session).get_notebook_by_id_for_download(notebook_id, current_user.user_id)
     return await _build_notebook_download_response(notebook, current_user.user_id)
+
+
+@router.get("/{notebook_id}/export-py")
+async def export_notebook_python(
+    notebook_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    notebook, content = await NotebookService(session).get_notebook_detail(notebook_id, current_user.user_id)
+    base_name = (Path(notebook.notebook_path).stem or f"notebook_v{notebook.version}").replace('"', "")
+    filename = f"{base_name}.py"
+    script = notebook_to_python_script(content, title=base_name)
+    return Response(
+        content=script,
+        media_type="text/x-python; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/{notebook_id}/share", response_model=NotebookShareResponse)
+async def share_notebook(
+    notebook_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> NotebookShareResponse:
+    notebook = await NotebookService(session).create_share_link(notebook_id, current_user.user_id)
+    return NotebookShareResponse(
+        notebook_id=notebook.notebook_id,
+        share_token=notebook.share_token or "",
+        is_public=notebook.is_public,
+    )
+
+
+@router.delete("/{notebook_id}/share", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_notebook_share(
+    notebook_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    await NotebookService(session).revoke_share_link(notebook_id, current_user.user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{notebook_id}/heal",
+    response_model=NotebookHealResponse,
+    dependencies=[Depends(_notebook_heal_rate_limit)],
+)
+async def heal_notebook_cell(
+    notebook_id: UUID,
+    payload: NotebookHealRequest,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> NotebookHealResponse:
+    result = await NotebookService(session).heal_notebook_cell(
+        notebook_id,
+        current_user.user_id,
+        cell_index=payload.cell_index,
+        source=payload.source,
+        traceback=payload.traceback,
+    )
+    return NotebookHealResponse(**result)

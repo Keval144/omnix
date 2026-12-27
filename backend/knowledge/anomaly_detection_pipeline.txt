@@ -1,0 +1,27 @@
+Title: Anomaly Detection Pipeline
+Tags: anomaly_detection, outlier, isolation_forest, local_outlier_factor, fraud, tabular, unsupervised
+
+# Anomaly Detection Pipeline Guide
+
+## 1. Problem Framing
+Anomaly detection identifies rare observations that deviate significantly from normal patterns (e.g., fraud, equipment failure, sensor drift, data quality bugs). Labels are typically scarce or severely imbalanced (<1–5% anomalies).
+
+## 2. Preprocessing Best Practices
+- Impute missing numeric values with median and add missingness indicator flags (missingness itself can signal anomalies).
+- Scale features using `RobustScaler` so extreme outliers do not distort scaling parameters.
+- Encode low-cardinality categoricals with `OneHotEncoder(handle_unknown="ignore")`.
+- Drop high-cardinality IDs and constant columns.
+
+## 3. Core Algorithms (scikit-learn)
+- **IsolationForest**: Fast, tree-based, works well on high-dimensional tabular data. Tune `contamination` to expected anomaly rate.
+- **LocalOutlierFactor (LOF)**: Density-based; great for local cluster anomalies. Use `novelty=True` when scoring unseen test sets.
+- **OneClassSVM**: Effective on small/medium clean datasets after scaling, but sensitive to `nu` and `gamma`.
+- **Statistical Baselines**: Z-score / IQR fences per feature as an interpretable baseline.
+
+## 4. Evaluation
+- When ground-truth labels exist: **PR-AUC (Average Precision)**, **Precision@K**, **Recall@K**, and **F1** (never rely on accuracy).
+- When unsupervised: inspect anomaly score distributions, top-N flagged rows, domain plausibility, and stability across seeds.
+
+## 5. Production Notes
+- Fit scalers, imputers, and detectors strictly on training data (normal-only when semi-supervised).
+- Log anomaly score thresholds and monitor score drift over time.
