@@ -173,6 +173,7 @@ export function ChatPageView() {
     if (!input.trim()) return;
     const msg = input.trim();
     setInput("");
+    trackEvent("chat_message_sent", { has_dataset: hasDataset });
     await sendMessage(msg);
   };
 

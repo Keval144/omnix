@@ -471,6 +471,7 @@ export function NotebookViewer({
   const handleOpenInColab = async () => {
     if (!detail) return;
     await handleDownloadActive();
+    trackEvent("notebook_opened_colab", { version: detail.version });
     window.open(
       "https://colab.research.google.com/#create=true",
       "_blank",
@@ -486,6 +487,7 @@ export function NotebookViewer({
     setIsDownloading(true);
     try {
       await downloadNotebookVersion(detail.notebook_id, detail.version);
+      trackEvent("notebook_downloaded", { version: detail.version });
     } finally {
       setIsDownloading(false);
     }
@@ -536,6 +538,7 @@ export function NotebookViewer({
     setIsSharing(true);
     try {
       await revokeNotebookShare(detail.notebook_id);
+      trackEvent("notebook_share_revoked", { version: detail.version });
       setShareToken(null);
       setIsPublic(false);
       toast.success("Share link revoked");

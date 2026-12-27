@@ -7,6 +7,7 @@ import { ProjectForm } from "@/features/dashboard/components/project-form";
 import { RecentChatsCard } from "@/features/dashboard/components/recent-chats";
 import { StatsGrid } from "@/features/dashboard/components/stats-grid";
 import { MAX_CHATS } from "@/features/dashboard/constants";
+import { trackEvent } from "@/lib/analytics";
 import { handleApiError } from "@/lib/errors";
 import {
   createProject,
@@ -48,6 +49,10 @@ export function DashboardView() {
     setIsSubmitting(true);
     try {
       const project = await createProject(name, description, file);
+      trackEvent("project_created", {
+        source: "dashboard",
+        has_initial_file: true,
+      });
       toast.success("Project created successfully!");
       refresh();
       router.push(`/dashboard/chat?project_id=${project.project_id}`);

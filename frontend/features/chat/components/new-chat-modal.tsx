@@ -18,6 +18,7 @@ import { Input } from "@/components/shadcn-ui/input";
 import { Label } from "@/components/shadcn-ui/label";
 import { Textarea } from "@/components/shadcn-ui/textarea";
 import { MAX_CHATS } from "@/features/dashboard/constants";
+import { trackEvent } from "@/lib/analytics";
 import { createProject, useProjects } from "@/lib/hooks";
 
 export function NewChatModal({
@@ -54,6 +55,10 @@ export function NewChatModal({
         description,
         file ?? undefined,
       );
+      trackEvent("project_created", {
+        source: "modal",
+        has_initial_file: Boolean(file),
+      });
 
       toast.success("Chat created successfully!");
       setOpen(false);
