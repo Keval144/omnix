@@ -1,5 +1,12 @@
 import type { NextConfig } from "next";
 
+const posthogHost = (
+  process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com"
+).replace(/\/$/, "");
+const posthogAssetsHost = posthogHost.includes("eu.i.posthog.com")
+  ? "https://eu-assets.i.posthog.com"
+  : "https://us-assets.i.posthog.com";
+
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -15,6 +22,8 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // Automatically memoizes components/hooks, removing most manual memoization.
   reactCompiler: true,
+  // Required so PostHog reverse-proxy requests (e.g. /ingest/e/) are not redirected.
+  skipTrailingSlashRedirect: true,
   images: {
     formats: ["image/avif", "image/webp"],
     qualities: [50, 75],
@@ -24,6 +33,22 @@ const nextConfig: NextConfig = {
         hostname: "github.com",
       },
     ],
+  },
+  async rewrites() {
+    return [
+      {
+        source: "/ingest/static/:path*",
+        destination: `${posthogAssetsHost}/static/:path*`,
+      },
+      {
+        source: "/ingest/decide",
+        destination: `${posthogHost}/decide`,
+      },
+      {
+        source: "/ingest/:path*",
+        destination: `${posthogHost}/:path*`,
+      },
+    ];
   },
   async headers() {
     return [

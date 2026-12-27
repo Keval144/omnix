@@ -6,8 +6,11 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { authClient } from "@/lib/auth/client";
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
-const POSTHOG_HOST =
+const POSTHOG_RAW_HOST =
   process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com";
+const POSTHOG_UI_HOST = POSTHOG_RAW_HOST.includes("eu.i.posthog.com")
+  ? "https://eu.posthog.com"
+  : "https://us.posthog.com";
 
 export function PostHogProvider({ children }: { children: ReactNode }) {
   const initializedRef = useRef(false);
@@ -17,7 +20,9 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!POSTHOG_KEY || initializedRef.current) return;
     posthog.init(POSTHOG_KEY, {
-      api_host: POSTHOG_HOST,
+      // Same-origin Next.js rewrite proxy (/ingest) reduces ad-blocker drops (Brave, uBlock, etc.).
+      api_host: "/ingest",
+      ui_host: POSTHOG_UI_HOST,
       person_profiles: "identified_only",
       capture_pageview: true,
       capture_pageleave: true,
@@ -30,6 +35,17 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
         maskTextSelector: "[data-ph-mask]",
       },
     });
+
+    // Register locale/timezone super-properties alongside PostHog's built-in GeoIP country tracking.
+    try {
+      posthog.register({
+        browser_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        browser_language: navigator.language,
+      });
+    } catch {
+      // Intl API unavailable
+    }
+
     initializedRef.current = true;
   }, []);
 
