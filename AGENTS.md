@@ -96,8 +96,8 @@ alembic revision --autogenerate -m "description"
 | --- | --- |
 | `health` | `GET /`, `HEAD /` |
 | `projects` | `POST /projects`, `GET /projects`, `GET /projects/{project_id}`, `PATCH /projects/{project_id}`, `DELETE /projects/{project_id}` |
-| `datasets` | `POST /datasets/presign`, `POST /datasets/confirm`, `POST /datasets/upload`, `GET /datasets/{project_id}/download-url`, `GET /datasets/{project_id}/download` |
-| `notebook` | `POST /notebook/generate`, `GET /notebook/download-url`, `GET /notebook/download`, `GET /notebook/{notebook_id}/download` |
+| `datasets` | `POST /datasets/presign`, `POST /datasets/confirm`, `POST /datasets/upload`, `GET /datasets/samples`, `POST /datasets/use-sample`, `GET /datasets/{project_id}/summary`, `GET /datasets/{project_id}/download-url`, `GET /datasets/{project_id}/download` |
+| `notebook` | `POST /notebook/generate`, `GET /notebook/project/{project_id}`, `GET /notebook/{notebook_id}`, `GET /notebook/download-url`, `GET /notebook/download`, `GET /notebook/{notebook_id}/download` |
 | `chat` | `POST /chat/message`, `POST /chat/message/stream`, `GET /chat/messages`, `GET /chat/session/{session_id}`, `GET /chat/session-info/{session_id}`, `GET /chat/history` |
 
 All non-health routes require a valid Better-auth JWT verified via `BETTER_AUTH_JWKS_URL`.

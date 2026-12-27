@@ -17,6 +17,7 @@ from models.dataset import Dataset, DatasetStatus
 from schemas.dataset_schema import DatasetPresignResponse
 from services.dataset_analyzer import analyze_dataset_async
 from services.project_service import ProjectService
+from services.sample_datasets import get_sample_dataset
 from utils.storage import (
     build_dataset_directory,
     build_public_storage_path,
@@ -25,9 +26,11 @@ from utils.storage import (
     create_presigned_download_url_async,
     create_presigned_upload_url_async,
     delete_storage_object_async,
+    ensure_directory,
     extract_s3_key,
     is_s3_configured,
     is_s3_path,
+    put_bytes_to_s3_async,
     s3_object_exists_async,
     save_upload_file,
     save_upload_to_tempfile,
@@ -360,3 +363,81 @@ class DatasetService:
             )
             return url, dataset.file_name
         return None, dataset.file_name
+
+    async def use_sample_dataset(
+        self,
+        project_id: UUID,
+        user_id: str,
+        sample_id: str,
+    ) -> Dataset:
+        sample = get_sample_dataset(sample_id)
+        if not sample or not sample.file_path.exists():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Sample dataset '{sample_id}' not found",
+            )
+
+        project = await self.project_service.get_project_for_user(project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+        raw_bytes = sample.file_path.read_bytes()
+        file_size = len(raw_bytes)
+        previous_dataset_path = project.dataset_path
+        datasets_prefix = get_settings().datasets_prefix
+        safe_name = f"{uuid4()}_{sample.file_name}"
+        persisted_path: str | None = None
+
+        try:
+            if is_s3_configured():
+                storage_key = build_storage_key(datasets_prefix, user_id, project.project_slug, safe_name)
+                persisted_path = await put_bytes_to_s3_async(
+                    storage_key,
+                    raw_bytes,
+                    content_type="text/csv",
+                )
+                stored_file_path = persisted_path
+            else:
+                target_dir = build_dataset_directory(user_id, project.project_slug)
+                ensure_directory(target_dir)
+                absolute_path = os.path.join(target_dir, safe_name)
+                with open(absolute_path, "wb") as f:
+                    f.write(raw_bytes)
+                persisted_path = absolute_path
+                stored_file_path = build_public_storage_path(
+                    datasets_prefix, user_id, project.project_slug, safe_name
+                )
+
+            summary = await analyze_dataset_async(str(sample.file_path))
+
+            dataset = Dataset(
+                project_id=project.project_id,
+                file_name=sample.file_name,
+                file_path=stored_file_path,
+                file_size=file_size,
+                file_type="csv",
+                status=DatasetStatus.READY,
+                summary=summary,
+            )
+            self.session.add(dataset)
+            project.dataset_path = stored_file_path
+            project.dataset_file_name = sample.file_name
+            await self.session.commit()
+            await self.session.refresh(dataset)
+
+            if previous_dataset_path and previous_dataset_path != stored_file_path:
+                await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
+
+            return dataset
+        except HTTPException:
+            if persisted_path:
+                await delete_storage_object_async(persisted_path, allowed_user_id=user_id)
+            raise
+        except Exception as exc:
+            await self.session.rollback()
+            if persisted_path:
+                await delete_storage_object_async(persisted_path, allowed_user_id=user_id)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to load sample dataset: {exc}",
+            ) from exc

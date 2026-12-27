@@ -12,9 +12,13 @@ from schemas.dataset_schema import (
     DatasetDownloadUrlResponse,
     DatasetPresignRequest,
     DatasetPresignResponse,
+    DatasetSummaryResponse,
     DatasetUploadResponse,
+    SampleDatasetInfo,
+    UseSampleDatasetRequest,
 )
 from services.dataset_service import DatasetService
+from services.sample_datasets import list_sample_datasets
 from utils.auth import AuthenticatedUser, get_current_user
 from utils.storage import is_s3_configured, is_s3_path, resolve_storage_path, stream_s3_object
 
@@ -75,6 +79,48 @@ async def upload_dataset(
         project_id, current_user.user_id, file, background_tasks
     )
     return DatasetUploadResponse.model_validate(dataset)
+
+
+@router.get("/samples", response_model=list[SampleDatasetInfo])
+async def get_sample_datasets(
+    _current_user: AuthenticatedUser = Depends(get_current_user),
+) -> list[SampleDatasetInfo]:
+    return [SampleDatasetInfo(**sample.to_dict()) for sample in list_sample_datasets()]
+
+
+@router.post("/use-sample", response_model=DatasetUploadResponse, status_code=201)
+async def use_sample_dataset(
+    payload: UseSampleDatasetRequest,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetUploadResponse:
+    dataset = await DatasetService(session).use_sample_dataset(
+        payload.project_id,
+        current_user.user_id,
+        payload.sample_id,
+    )
+    return DatasetUploadResponse.model_validate(dataset)
+
+
+@router.get("/{project_id}/summary", response_model=DatasetSummaryResponse)
+async def get_dataset_summary(
+    project_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetSummaryResponse:
+    dataset = await DatasetService(session).get_latest_dataset_for_download(
+        project_id, current_user.user_id
+    )
+    return DatasetSummaryResponse(
+        dataset_id=dataset.dataset_id,
+        project_id=dataset.project_id,
+        file_name=dataset.file_name,
+        file_size=dataset.file_size,
+        file_type=dataset.file_type,
+        status=dataset.status.value if hasattr(dataset.status, "value") else str(dataset.status),
+        uploaded_at=dataset.uploaded_at,
+        summary=dataset.summary,
+    )
 
 
 @router.get("/{project_id}/download-url", response_model=DatasetDownloadUrlResponse)

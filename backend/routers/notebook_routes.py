@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db.session import get_db_session
 from models.notebook import Notebook
 from schemas.notebook_schema import (
+    NotebookDetailResponse,
     NotebookDownloadUrlResponse,
     NotebookGenerateRequest,
     NotebookResponse,
@@ -56,8 +57,24 @@ async def generate_notebook(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> NotebookResponse:
-    notebook = await NotebookService(session).generate_notebook(payload.project_id, current_user.user_id)
+    notebook = await NotebookService(session).generate_notebook(
+        payload.project_id,
+        current_user.user_id,
+        target_column=payload.target_column,
+        problem_type=payload.problem_type,
+        instructions=payload.instructions,
+    )
     return NotebookResponse.model_validate(notebook)
+
+
+@router.get("/project/{project_id}", response_model=list[NotebookResponse])
+async def list_project_notebooks(
+    project_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> list[NotebookResponse]:
+    notebooks = await NotebookService(session).list_notebooks_for_project(project_id, current_user.user_id)
+    return [NotebookResponse.model_validate(nb) for nb in notebooks]
 
 
 @router.get("/download-url", response_model=NotebookDownloadUrlResponse)
@@ -80,6 +97,24 @@ async def download_notebook(
 ) -> Response:
     notebook = await NotebookService(session).get_notebook_for_download(notebook_path, current_user.user_id)
     return _build_notebook_download_response(notebook, current_user.user_id)
+
+
+@router.get("/{notebook_id}", response_model=NotebookDetailResponse)
+async def get_notebook_detail(
+    notebook_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> NotebookDetailResponse:
+    notebook, content = await NotebookService(session).get_notebook_detail(notebook_id, current_user.user_id)
+    return NotebookDetailResponse(
+        notebook_id=notebook.notebook_id,
+        project_id=notebook.project_id,
+        notebook_path=notebook.notebook_path,
+        version=notebook.version,
+        notebook_metadata=notebook.notebook_metadata,
+        created_at=notebook.created_at,
+        content=content,
+    )
 
 
 @router.get("/{notebook_id}/download")

@@ -9,7 +9,7 @@ import {
   FeaturesSection,
   FreePricing,
   Hero,
-  StatsSection,
+  WorkflowSection,
 } from "@/features/landing";
 import { getSession } from "@/lib/get-session";
 
@@ -36,7 +36,7 @@ export default function Home() {
       <Header />
       <main>
         <Hero />
-        <StatsSection />
+        <WorkflowSection />
         <FeaturesSection />
         <FreePricing />
         <CTASection />

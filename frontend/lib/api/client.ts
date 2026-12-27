@@ -3,9 +3,13 @@ import type {
   ChatHistoryResponse,
   ChatSessionInfo,
   DatasetPresignResponse,
+  DatasetSummaryResponse,
   DatasetUploadResponse,
+  NotebookDetailResponse,
   NotebookDownloadUrlResponse,
+  NotebookGenerateOptions,
   NotebookResponse,
+  SampleDatasetInfo,
 } from "./types";
 
 const TOKEN_REFRESH_BUFFER_MS = 30_000;
@@ -145,12 +149,77 @@ export async function authenticatedJsonFetch<T>(
 
 export async function generateNotebook(
   projectId: string,
+  options?: NotebookGenerateOptions,
 ): Promise<NotebookResponse> {
+  const payload: Record<string, string> = { project_id: projectId };
+  if (options?.target_column) payload.target_column = options.target_column;
+  if (options?.problem_type) payload.problem_type = options.problem_type;
+  if (options?.instructions) payload.instructions = options.instructions;
+
   const response = await authenticatedFetch("/notebook/generate", {
     method: "POST",
-    body: JSON.stringify({ project_id: projectId }),
+    body: JSON.stringify(payload),
   });
   return response.json() as Promise<NotebookResponse>;
+}
+
+export async function getProjectNotebooks(
+  projectId: string,
+): Promise<NotebookResponse[]> {
+  return authenticatedJsonFetch<NotebookResponse[]>(
+    `/notebook/project/${projectId}`,
+    {
+      method: "GET",
+    },
+  );
+}
+
+export async function getNotebookDetail(
+  notebookId: string,
+): Promise<NotebookDetailResponse> {
+  return authenticatedJsonFetch<NotebookDetailResponse>(
+    `/notebook/${notebookId}`,
+    {
+      method: "GET",
+    },
+  );
+}
+
+export async function downloadNotebookById(notebookId: string): Promise<Blob> {
+  const response = await authenticatedFetch(
+    `/notebook/${notebookId}/download`,
+    {
+      method: "GET",
+    },
+  );
+  return response.blob();
+}
+
+export async function getDatasetSummary(
+  projectId: string,
+): Promise<DatasetSummaryResponse> {
+  return authenticatedJsonFetch<DatasetSummaryResponse>(
+    `/datasets/${projectId}/summary`,
+    {
+      method: "GET",
+    },
+  );
+}
+
+export async function getSampleDatasets(): Promise<SampleDatasetInfo[]> {
+  return authenticatedJsonFetch<SampleDatasetInfo[]>("/datasets/samples", {
+    method: "GET",
+  });
+}
+
+export async function loadSampleDataset(
+  projectId: string,
+  sampleId: string,
+): Promise<DatasetUploadResponse> {
+  return authenticatedJsonFetch<DatasetUploadResponse>("/datasets/use-sample", {
+    method: "POST",
+    body: JSON.stringify({ project_id: projectId, sample_id: sampleId }),
+  });
 }
 
 export async function getNotebookDownloadUrl(

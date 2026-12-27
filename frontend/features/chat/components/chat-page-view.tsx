@@ -1,20 +1,29 @@
 "use client";
 
-import { Bot } from "lucide-react";
+import { Bot, Database, FileCode2, MessageSquare } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/loading-spinner";
 import { ChatArea } from "@/features/chat/components/chat-area";
+import { DatasetInspector } from "@/features/chat/components/dataset-inspector";
+import { GenerateNotebookDialog } from "@/features/chat/components/generate-notebook-dialog";
+import { NotebookViewer } from "@/features/chat/components/notebook-viewer";
 import { ProjectSidebar } from "@/features/chat/components/project-sidebar";
+import { loadSampleDataset, type NotebookGenerateOptions } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import {
   downloadFile,
   generateNotebookAction,
   useChat,
+  useDatasetSummary,
   useProject,
+  useProjectNotebooks,
+  useSampleDatasets,
   useUploadDataset,
 } from "@/lib/hooks";
+
+type WorkspaceTab = "chat" | "dataset" | "notebook";
 
 export function ChatPageView() {
   const searchParams = useSearchParams();
@@ -32,17 +41,38 @@ export function ChatPageView() {
     hasMore,
     loadMore,
     sendMessage,
+    stopGeneration,
+    retryMessage,
     sessionInfo,
   } = useChat(projectId);
 
+  const hasDataset = !!project?.dataset_path;
+  const {
+    dataset: datasetSummary,
+    isLoading: isLoadingDataset,
+    refresh: refreshDataset,
+  } = useDatasetSummary(projectId, hasDataset);
+  const { samples: sampleDatasets } = useSampleDatasets(!hasDataset);
+  const {
+    notebooks,
+    isLoading: isLoadingNotebooks,
+    refresh: refreshNotebooks,
+  } = useProjectNotebooks(projectId);
+
   const { uploadDataset, isUploading: isUploadingDataset } = useUploadDataset();
 
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
+  const [selectedNotebookId, setSelectedNotebookId] = useState<string | null>(
+    null,
+  );
+  const [isGenerateDialogOpen, setIsGenerateDialogOpen] = useState(false);
+  const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const previousScrollHeightRef = useRef<number | null>(null);
   const lastMessageIdRef = useRef<string | null>(null);
 
@@ -87,25 +117,25 @@ export function ChatPageView() {
   }, [messages]);
 
   useEffect(() => {
-    if (isLoading) {
+    if (isLoading && activeTab === "chat") {
       scrollRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [isLoading]);
+  }, [isLoading, activeTab]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        inputRef.current?.focus();
+        setActiveTab("chat");
+        requestAnimationFrame(() => inputRef.current?.focus());
       }
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && activeTab === "chat") {
         inputRef.current?.blur();
-        setInput("");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [activeTab]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,13 +145,17 @@ export function ChatPageView() {
     await sendMessage(msg);
   };
 
-  const handleGenerateNotebook = async () => {
+  const handleGenerateNotebook = async (options: NotebookGenerateOptions) => {
     if (!projectId) return;
     setIsGenerating(true);
     try {
-      await generateNotebookAction(projectId);
-      toast.success("Notebook generated successfully!");
+      const created = await generateNotebookAction(projectId, options);
+      toast.success(`Notebook v${created.version} generated!`);
+      setIsGenerateDialogOpen(false);
+      setSelectedNotebookId(created.notebook_id);
+      setActiveTab("notebook");
       refreshProject();
+      refreshNotebooks();
     } catch (error) {
       handleApiError(error, "Failed to generate notebook");
     } finally {
@@ -147,10 +181,27 @@ export function ChatPageView() {
       await uploadDataset(projectId, file);
       toast.success("Dataset uploaded successfully!");
       refreshProject();
+      refreshDataset();
     } catch (error) {
       handleApiError(error, "Failed to upload dataset");
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleUseSampleDataset = async (sampleId: string) => {
+    if (!projectId) return;
+    setLoadingSampleId(sampleId);
+    try {
+      const uploaded = await loadSampleDataset(projectId, sampleId);
+      toast.success(`Loaded sample dataset: ${uploaded.file_name}`);
+      refreshProject();
+      refreshDataset();
+      setActiveTab("dataset");
+    } catch (error) {
+      handleApiError(error, "Failed to load sample dataset");
+    } finally {
+      setLoadingSampleId(null);
     }
   };
 
@@ -164,34 +215,158 @@ export function ChatPageView() {
     );
   }
 
+  const colCount = datasetSummary?.summary?.columns;
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 py-2 pt-4 lg:flex-row lg:gap-0">
       <ProjectSidebar
         project={project}
         sessionInfo={sessionInfo}
+        datasetSummary={datasetSummary}
+        sampleDatasets={sampleDatasets}
+        notebookCount={notebooks.length}
         isLoading={isLoadingProject}
         isGenerating={isGenerating}
         isUploading={isUploadingDataset}
-        onGenerateNotebook={handleGenerateNotebook}
+        loadingSampleId={loadingSampleId}
+        onGenerateNotebook={() => setIsGenerateDialogOpen(true)}
         onDownload={handleDownload}
         onUploadDataset={handleUploadDataset}
+        onUseSampleDataset={handleUseSampleDataset}
+        onOpenDatasetTab={() => setActiveTab("dataset")}
+        onOpenNotebookTab={() => setActiveTab("notebook")}
         fileInputRef={fileInputRef}
       />
 
-      <ChatArea
-        input={input}
-        onInputChange={setInput}
-        onSubmit={handleSend}
-        isLoading={isLoading}
-        isLoadingHistory={isLoadingHistory}
-        hasMore={hasMore}
-        messages={messages}
-        hasDataset={!!project?.dataset_path}
-        scrollContainerRef={scrollContainerRef}
-        scrollRef={scrollRef}
-        inputRef={inputRef}
-        onSuggestionClick={setInput}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-background shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="rounded-full bg-primary/10 p-1.5 text-primary">
+              <Bot className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold tracking-tight">
+                {project?.metadata?.name || "Project Workspace"}
+              </h2>
+              <p className="truncate text-[11px] text-muted-foreground">
+                {hasDataset
+                  ? project?.dataset_file_name || "Dataset ready"
+                  : "Upload or pick a sample dataset to begin"}
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Workspace views"
+            className="inline-flex items-center rounded-lg bg-muted p-0.5 text-xs"
+          >
+            <WorkspaceTabButton
+              active={activeTab === "chat"}
+              onClick={() => setActiveTab("chat")}
+              icon={MessageSquare}
+              label="Chat"
+            />
+            <WorkspaceTabButton
+              active={activeTab === "dataset"}
+              onClick={() => setActiveTab("dataset")}
+              icon={Database}
+              label="Dataset"
+              badge={colCount ? `${colCount}` : undefined}
+            />
+            <WorkspaceTabButton
+              active={activeTab === "notebook"}
+              onClick={() => setActiveTab("notebook")}
+              icon={FileCode2}
+              label="Notebook"
+              badge={notebooks.length > 0 ? `${notebooks.length}` : undefined}
+            />
+          </div>
+        </div>
+
+        {activeTab === "chat" && (
+          <ChatArea
+            input={input}
+            onInputChange={setInput}
+            onSubmit={handleSend}
+            isLoading={isLoading}
+            isLoadingHistory={isLoadingHistory}
+            hasMore={hasMore}
+            messages={messages}
+            hasDataset={hasDataset}
+            scrollContainerRef={scrollContainerRef}
+            scrollRef={scrollRef}
+            inputRef={inputRef}
+            onSuggestionClick={setInput}
+            onStop={stopGeneration}
+            onRetry={retryMessage}
+          />
+        )}
+
+        {activeTab === "dataset" && (
+          <DatasetInspector
+            dataset={datasetSummary}
+            isLoading={isLoadingDataset}
+            hasDataset={hasDataset}
+          />
+        )}
+
+        {activeTab === "notebook" && (
+          <NotebookViewer
+            notebooks={notebooks}
+            isLoadingList={isLoadingNotebooks}
+            selectedNotebookId={selectedNotebookId}
+            onSelectNotebook={setSelectedNotebookId}
+            hasDataset={hasDataset}
+            isGenerating={isGenerating}
+            onOpenGenerateDialog={() => setIsGenerateDialogOpen(true)}
+          />
+        )}
+      </div>
+
+      <GenerateNotebookDialog
+        open={isGenerateDialogOpen}
+        onOpenChange={setIsGenerateDialogOpen}
+        dataset={datasetSummary}
+        isGenerating={isGenerating}
+        onGenerate={handleGenerateNotebook}
       />
     </div>
+  );
+}
+
+function WorkspaceTabButton({
+  active,
+  onClick,
+  icon: Icon,
+  label,
+  badge,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  badge?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+        active
+          ? "bg-background text-foreground shadow-xs"
+          : "text-muted-foreground hover:text-foreground"
+      }`}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      <span>{label}</span>
+      {badge && (
+        <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+          {badge}
+        </span>
+      )}
+    </button>
   );
 }

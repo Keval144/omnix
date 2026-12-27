@@ -439,18 +439,34 @@ def get_notebook_sections(problem_type: str, domain: str) -> list[dict]:
     return NOTEBOOK_SECTIONS_TEMPLATES.get(key, NOTEBOOK_SECTIONS_TEMPLATES["default"])
 
 
-def build_notebook_prompt(rag_context: str, dataset_info: dict, file_name: str) -> str:
+def build_notebook_prompt(
+    rag_context: str,
+    dataset_info: dict,
+    file_name: str,
+    target_column: str | None = None,
+    instructions: str | None = None,
+) -> str:
     problem_type = dataset_info.get("problem_type", "classification")
     domain = dataset_info.get("domain", "tabular")
 
     template_key = get_template_key(problem_type, domain)
     prompt_template = PROBLEM_PROMPTS.get(template_key, PROBLEM_PROMPTS["default"])
 
-    return prompt_template.format(
+    prompt = prompt_template.format(
         context=rag_context,
         dataset_info=dataset_info,
         file_name=file_name,
     )
+
+    extra_lines: list[str] = []
+    if target_column:
+        extra_lines.append(f"Selected Target Column: {target_column} (use this exact column as y)")
+    if instructions and instructions.strip():
+        extra_lines.append(f"Additional User Instructions:\n{instructions.strip()}")
+    if extra_lines:
+        prompt = f"{prompt}\n\n" + "\n\n".join(extra_lines)
+
+    return prompt
 
 
 NOTEBOOK_SECTIONS = NOTEBOOK_SECTIONS_TEMPLATES["default"]

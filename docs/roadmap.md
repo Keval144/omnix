@@ -21,13 +21,13 @@ Goal: Stop losing users to broken nav, inaccurate copy, and the 5-project dead e
 
 Goal: Turn Omnix from "chat box + blind download" into a visual, trustworthy data-science workspace **with zero new infra**.
 
-- [ ] **Dataset Inspector Drawer / Tab** — Render the already-computed `dataset.summary` (`rows`, `columns`, `column_types`, `missing_values`, `sample_rows`, `problem_type`, `domain`, `complexity`) inside the chat workspace sidebar/drawer.
-- [ ] **In-Browser Notebook Viewer** — Add `GET /notebook/{notebook_id}` (and list endpoint `GET /notebook/project/{project_id}`) and render `.ipynb` markdown + syntax-highlighted code cells with one-click copy per cell.
-- [ ] **Notebook Version History UI** — Surface the up to 10 stored versions per project so users can compare or re-download older generations.
-- [ ] **Target Column & Generation Options** — Let users pick the target column, problem type override, and optional instructions before generating a notebook (instead of blindly guessing `df.columns[-1]`).
-- [ ] **Chat UX Polish** — Auto-growing `<Textarea>`, platform-aware shortcut hint (`Ctrl+K` / `⌘K`), Stop Generation (AbortController), Copy Message / Copy Code Block buttons, and Retry on error.
-- [ ] **Landing Page Upgrade** — Add a framed product preview / sample notebook showcase in the hero and a 3-step visual workflow (*Upload → Chat → Inspect & Export*).
-- [ ] **1-Click Sample Datasets** — Seed 2–3 public datasets (e.g., Titanic, Housing Prices, Customer Churn) so new users hit the "aha!" moment without uploading a file first.
+- [x] **Dataset Inspector Drawer / Tab** — Render the already-computed `dataset.summary` (`rows`, `columns`, `column_types`, `missing_values`, `sample_rows`, `problem_type`, `domain`, `complexity`) inside the chat workspace sidebar/drawer.
+- [x] **In-Browser Notebook Viewer** — Add `GET /notebook/{notebook_id}` (and list endpoint `GET /notebook/project/{project_id}`) and render `.ipynb` markdown + syntax-highlighted code cells with one-click copy per cell.
+- [x] **Notebook Version History UI** — Surface the up to 10 stored versions per project so users can compare or re-download older generations.
+- [x] **Target Column & Generation Options** — Let users pick the target column, problem type override, and optional instructions before generating a notebook (instead of blindly guessing `df.columns[-1]`).
+- [x] **Chat UX Polish** — Auto-growing `<Textarea>`, platform-aware shortcut hint (`Ctrl+K` / `⌘K`), Stop Generation (AbortController), Copy Message / Copy Code Block buttons, and Retry on error.
+- [x] **Landing Page Upgrade** — Add a framed product preview / sample notebook showcase in the hero and a 3-step visual workflow (*Upload → Chat → Inspect & Export*).
+- [x] **1-Click Sample Datasets** — Seed 2–3 public datasets (e.g., Titanic, Housing Prices, Customer Churn) so new users hit the "aha!" moment without uploading a file first.
 
 ---
 

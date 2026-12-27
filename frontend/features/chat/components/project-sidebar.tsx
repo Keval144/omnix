@@ -1,10 +1,13 @@
 "use client";
 
 import {
+  Database,
   Download,
+  Eye,
   FileCode,
   FileSpreadsheet,
   Loader2,
+  Sparkles,
   Upload,
 } from "lucide-react";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
@@ -21,29 +24,48 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/shadcn-ui/card";
-import type { ChatSessionInfo, Project } from "@/lib/api";
+import type {
+  ChatSessionInfo,
+  DatasetSummaryResponse,
+  Project,
+  SampleDatasetInfo,
+} from "@/lib/api";
 
 type ProjectSidebarProps = {
   project?: Project | null;
   sessionInfo: ChatSessionInfo | null;
+  datasetSummary?: DatasetSummaryResponse | null;
+  sampleDatasets: SampleDatasetInfo[];
+  notebookCount: number;
   isLoading: boolean;
   isGenerating: boolean;
   isUploading: boolean;
+  loadingSampleId: string | null;
   onGenerateNotebook: () => void;
   onDownload: (path: string) => void;
   onUploadDataset: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onUseSampleDataset: (sampleId: string) => void;
+  onOpenDatasetTab: () => void;
+  onOpenNotebookTab: () => void;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
 };
 
 export function ProjectSidebar({
   project,
   sessionInfo,
+  datasetSummary,
+  sampleDatasets,
+  notebookCount,
   isLoading,
   isGenerating,
   isUploading,
+  loadingSampleId,
   onGenerateNotebook,
   onDownload,
   onUploadDataset,
+  onUseSampleDataset,
+  onOpenDatasetTab,
+  onOpenNotebookTab,
   fileInputRef,
 }: ProjectSidebarProps) {
   if (isLoading) {
@@ -69,11 +91,18 @@ export function ProjectSidebar({
   const detailsProps = {
     project,
     sessionInfo,
+    datasetSummary,
+    sampleDatasets,
+    notebookCount,
     isGenerating,
     isUploading,
+    loadingSampleId,
     onGenerateNotebook,
     onDownload,
     onUploadDataset,
+    onUseSampleDataset,
+    onOpenDatasetTab,
+    onOpenNotebookTab,
     fileInputRef,
   };
 
@@ -92,7 +121,7 @@ export function ProjectSidebar({
         </Accordion>
       </Card>
 
-      <Card className="hidden lg:block h-full border">
+      <Card className="hidden lg:block h-full border overflow-y-auto">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Project Info</CardTitle>
         </CardHeader>
@@ -107,13 +136,22 @@ export function ProjectSidebar({
 function ProjectDetails({
   project,
   sessionInfo,
+  datasetSummary,
+  sampleDatasets,
+  notebookCount,
   isGenerating,
   isUploading,
+  loadingSampleId,
   onGenerateNotebook,
   onDownload,
   onUploadDataset,
+  onUseSampleDataset,
+  onOpenDatasetTab,
+  onOpenNotebookTab,
   fileInputRef,
 }: Omit<ProjectSidebarProps, "isLoading" | "project"> & { project: Project }) {
+  const summary = datasetSummary?.summary;
+
   return (
     <>
       <div className="space-y-2">
@@ -142,23 +180,38 @@ function ProjectDetails({
       <div className="space-y-2">
         <p className="text-xs font-medium text-muted-foreground">Dataset</p>
         {project.dataset_path ? (
-          <div className="flex flex-col gap-1 text-xs text-green-600">
-            <div className="flex items-center gap-2">
-              <FileSpreadsheet className="h-3 w-3 shrink-0" />
-              <span>Uploaded</span>
+          <div className="space-y-2">
+            <div className="flex flex-col gap-1 rounded-md border bg-muted/30 p-2.5 text-xs">
+              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+                <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-medium">Ready</span>
+              </div>
+              {project.dataset_file_name && (
+                <span
+                  className="truncate text-muted-foreground"
+                  title={project.dataset_file_name}
+                >
+                  {project.dataset_file_name}
+                </span>
+              )}
+              {summary && (
+                <span className="text-[11px] text-muted-foreground">
+                  {summary.rows.toLocaleString()} rows · {summary.columns} cols
+                </span>
+              )}
             </div>
-            {project.dataset_file_name && (
-              <span
-                className="text-muted-foreground truncate"
-                title={project.dataset_file_name}
-              >
-                {project.dataset_file_name}
-              </span>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full cursor-pointer justify-start gap-2 text-xs"
+              onClick={onOpenDatasetTab}
+            >
+              <Database className="h-3.5 w-3.5" />
+              Inspect Dataset
+            </Button>
           </div>
         ) : (
-          <>
-            <p className="text-xs text-muted-foreground">No dataset</p>
+          <div className="space-y-3">
             <input
               type="file"
               accept=".csv,.xls,.xlsx"
@@ -169,55 +222,115 @@ function ProjectDetails({
             <Button
               variant="outline"
               size="sm"
-              className="w-full justify-start gap-2 text-xs cursor-pointer"
-              disabled={isUploading}
+              className="w-full cursor-pointer justify-start gap-2 text-xs"
+              disabled={isUploading || !!loadingSampleId}
               onClick={() => fileInputRef.current?.click()}
             >
               {isUploading ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Upload className="h-3 w-3" />
+                <Upload className="h-3.5 w-3.5" />
               )}
-              Upload Dataset
+              Upload CSV / Excel
             </Button>
-          </>
+
+            {sampleDatasets.length > 0 && (
+              <div className="space-y-1.5 border-t pt-2.5">
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  Or try a sample dataset
+                </p>
+                <div className="space-y-1.5">
+                  {sampleDatasets.map((sample) => {
+                    const isThisLoading = loadingSampleId === sample.id;
+                    return (
+                      <button
+                        key={sample.id}
+                        type="button"
+                        disabled={isUploading || !!loadingSampleId}
+                        onClick={() => onUseSampleDataset(sample.id)}
+                        className="flex w-full cursor-pointer flex-col items-start rounded-md border bg-background px-2.5 py-2 text-left transition-colors hover:border-primary/50 hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="text-xs font-medium">
+                            {sample.name}
+                          </span>
+                          {isThisLoading ? (
+                            <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                          ) : (
+                            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground">
+                              {sample.problem_type}
+                            </span>
+                          )}
+                        </div>
+                        <span className="mt-0.5 text-[10px] text-muted-foreground">
+                          {sample.rows} rows · {sample.columns} cols · target:{" "}
+                          <span className="font-mono">
+                            {sample.target_column}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
-      <div className="space-y-2">
-        <p className="text-xs font-medium text-muted-foreground">Notebook</p>
-        {project.notebook_path ? (
-          (() => {
-            const notebookPath = project.notebook_path;
-            return (
+      <div className="space-y-2 border-t pt-3">
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-medium text-muted-foreground">Notebook</p>
+          {notebookCount > 0 && (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+              {notebookCount} {notebookCount === 1 ? "version" : "versions"}
+            </span>
+          )}
+        </div>
+        {project.dataset_path ? (
+          <div className="space-y-1.5">
+            <Button
+              variant="default"
+              size="sm"
+              className="w-full cursor-pointer justify-start gap-2 text-xs"
+              disabled={isGenerating}
+              onClick={onGenerateNotebook}
+            >
+              {isGenerating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {notebookCount > 0 ? "Generate New Version" : "Generate Notebook"}
+            </Button>
+            {notebookCount > 0 && (
               <Button
                 variant="outline"
                 size="sm"
-                className="w-full justify-start gap-2 text-xs cursor-pointer"
-                onClick={() => onDownload(notebookPath)}
+                className="w-full cursor-pointer justify-start gap-2 text-xs"
+                onClick={onOpenNotebookTab}
               >
-                <Download className="h-3 w-3" />
-                Download Notebook
+                <Eye className="h-3.5 w-3.5" />
+                View Notebook & History
               </Button>
-            );
-          })()
-        ) : project.dataset_path ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full justify-start gap-2 text-xs cursor-pointer"
-            disabled={isGenerating}
-            onClick={onGenerateNotebook}
-          >
-            {isGenerating ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <FileCode className="h-3 w-3" />
             )}
-            Generate Notebook
-          </Button>
+            {project.notebook_path && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full cursor-pointer justify-start gap-2 text-xs"
+                onClick={() => onDownload(project.notebook_path as string)}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Latest (.ipynb)
+              </Button>
+            )}
+          </div>
         ) : (
-          <p className="text-xs text-muted-foreground">Upload dataset first</p>
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <FileCode className="h-3.5 w-3.5 shrink-0" />
+            Upload or load a dataset first
+          </p>
         )}
       </div>
 

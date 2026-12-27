@@ -2,7 +2,15 @@ import useSWR, { mutate } from "swr";
 import {
   authenticatedFetch,
   authenticatedJsonFetch,
+  type DatasetSummaryResponse,
+  generateNotebook,
+  getDatasetSummary,
+  getProjectNotebooks,
+  getSampleDatasets,
+  type NotebookGenerateOptions,
+  type NotebookResponse,
   type Project,
+  type SampleDatasetInfo,
   uploadDatasetFile,
 } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
@@ -152,15 +160,58 @@ export async function deleteProject(projectId: string) {
   }
 }
 
-export async function generateNotebookAction(projectId: string) {
+export function useDatasetSummary(projectId: string | null, enabled = true) {
+  const { data, isLoading, error } = useSWR<DatasetSummaryResponse | null>(
+    projectId && enabled ? `dataset-summary-${projectId}` : null,
+    () => (projectId ? getDatasetSummary(projectId) : null),
+    { revalidateOnFocus: false, dedupingInterval: 15000 },
+  );
+
+  return {
+    dataset: data ?? null,
+    isLoading,
+    error,
+    refresh: () => projectId && mutate(`dataset-summary-${projectId}`),
+  };
+}
+
+export function useSampleDatasets(enabled = true) {
+  const { data, isLoading, error } = useSWR<SampleDatasetInfo[]>(
+    enabled ? "sample-datasets" : null,
+    getSampleDatasets,
+    { revalidateOnFocus: false, dedupingInterval: 300000 },
+  );
+
+  return {
+    samples: data ?? [],
+    isLoading,
+    error,
+  };
+}
+
+export function useProjectNotebooks(projectId: string | null) {
+  const { data, isLoading, error } = useSWR<NotebookResponse[]>(
+    projectId ? `project-notebooks-${projectId}` : null,
+    () => (projectId ? getProjectNotebooks(projectId) : []),
+    { revalidateOnFocus: false, dedupingInterval: 10000 },
+  );
+
+  return {
+    notebooks: data ?? [],
+    isLoading,
+    error,
+    refresh: () => projectId && mutate(`project-notebooks-${projectId}`),
+  };
+}
+
+export async function generateNotebookAction(
+  projectId: string,
+  options?: NotebookGenerateOptions,
+) {
   try {
-    const response = await authenticatedJsonFetch<{
-      notebook_id: string;
-      notebook_path: string;
-    }>("/notebook/generate", {
-      method: "POST",
-      body: JSON.stringify({ project_id: projectId }),
-    });
+    const response = await generateNotebook(projectId, options);
+    mutate(`project-notebooks-${projectId}`);
+    mutate(`project-${projectId}`);
     return response;
   } catch (error) {
     throw new Error(handleApiError(error, "Failed to generate notebook"));

@@ -710,3 +710,158 @@ async def test_project_limit_is_ten(db_session_factory, seeded_project):
             assert "10" in overflow.json()["detail"]
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_p1_notebook_list_detail_and_generation_options(db_session_factory, seeded_project):
+    async def override_db():
+        async with db_session_factory() as s:
+            yield s
+
+    active_user = {"id": seeded_project.user_id}
+
+    async def override_user():
+        return AuthenticatedUser(user_id=active_user["id"], claims={"sub": active_user["id"]})
+
+    app.dependency_overrides[get_db_session] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            pid = str(seeded_project.project_id)
+
+            # Generate v1 with explicit target_column, problem_type, and instructions
+            # Force fallback template by raising in LLM so we verify fallback honors target_column
+            with patch(
+                "services.notebook_service.IFlowClient.generate_async",
+                side_effect=RuntimeError("mock llm unavailable"),
+            ):
+                gen_res = await client.post(
+                    "/notebook/generate",
+                    json={
+                        "project_id": pid,
+                        "target_column": "feature",
+                        "problem_type": "regression",
+                        "instructions": "Include RMSE and residual analysis.",
+                    },
+                )
+            assert gen_res.status_code == 201
+            nb1 = gen_res.json()
+            assert nb1["version"] == 1
+            assert nb1["notebook_metadata"]["target_column"] == "feature"
+            assert nb1["notebook_metadata"]["problem_type"] == "regression"
+            assert nb1["notebook_metadata"]["instructions"] == "Include RMSE and residual analysis."
+
+            # Invalid target column rejected with 400
+            bad_target = await client.post(
+                "/notebook/generate",
+                json={"project_id": pid, "target_column": "does_not_exist"},
+            )
+            assert bad_target.status_code == 400
+
+            # Generate v2
+            with patch(
+                "services.notebook_service.IFlowClient.generate_async",
+                new=AsyncMock(return_value='{"imports": "import pandas as pd"}'),
+            ):
+                gen_res2 = await client.post("/notebook/generate", json={"project_id": pid})
+            assert gen_res2.status_code == 201
+            nb2 = gen_res2.json()
+            assert nb2["version"] == 2
+
+            # List versions ordered newest first
+            list_res = await client.get(f"/notebook/project/{pid}")
+            assert list_res.status_code == 200
+            versions = list_res.json()
+            assert [v["version"] for v in versions] == [2, 1]
+            assert "content" not in versions[0]
+
+            # Fetch notebook detail JSON for v1
+            detail_res = await client.get(f"/notebook/{nb1['notebook_id']}")
+            assert detail_res.status_code == 200
+            detail = detail_res.json()
+            assert detail["content"]["nbformat"] == 4
+            joined_code = "\n".join(
+                "".join(c.get("source", [])) for c in detail["content"]["cells"] if c["cell_type"] == "code"
+            )
+            assert "target_column = 'feature'" in joined_code
+            assert "problem_type = 'regression'" in joined_code
+
+            # Other user cannot list or inspect notebooks
+            active_user["id"] = seeded_project.other_user_id
+            assert (await client.get(f"/notebook/project/{pid}")).status_code == 404
+            assert (await client.get(f"/notebook/{nb1['notebook_id']}")).status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_p1_dataset_summary_and_sample_datasets(db_session_factory, seeded_project, tmp_path, monkeypatch):
+    from config import get_settings
+
+    monkeypatch.setenv("STORAGE_ROOT", str(tmp_path / "storage"))
+    get_settings.cache_clear()
+
+    async def override_db():
+        async with db_session_factory() as s:
+            yield s
+
+    active_user = {"id": seeded_project.user_id}
+
+    async def override_user():
+        return AuthenticatedUser(user_id=active_user["id"], claims={"sub": active_user["id"]})
+
+    app.dependency_overrides[get_db_session] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            pid = str(seeded_project.project_id)
+
+            # Dataset summary endpoint returns existing profile
+            sum_res = await client.get(f"/datasets/{pid}/summary")
+            assert sum_res.status_code == 200
+            sum_body = sum_res.json()
+            assert sum_body["file_name"] == "sample.csv"
+            assert sum_body["summary"]["rows"] == 10
+            assert sum_body["summary"]["column_names"] == ["feature", "target"]
+
+            # Sample datasets listing
+            samples_res = await client.get("/datasets/samples")
+            assert samples_res.status_code == 200
+            samples = samples_res.json()
+            sample_ids = {s["id"] for s in samples}
+            assert {"titanic", "housing_prices", "customer_churn"}.issubset(sample_ids)
+
+            # Use a sample dataset (titanic)
+            use_res = await client.post(
+                "/datasets/use-sample",
+                json={"project_id": pid, "sample_id": "titanic"},
+            )
+            assert use_res.status_code == 201
+            uploaded = use_res.json()
+            assert uploaded["file_name"] == "titanic.csv"
+            assert uploaded["summary"]["rows"] == 50
+            assert "Survived" in uploaded["summary"]["column_names"]
+
+            # Summary now reflects the loaded sample dataset
+            sum_res2 = await client.get(f"/datasets/{pid}/summary")
+            assert sum_res2.status_code == 200
+            assert sum_res2.json()["file_name"] == "titanic.csv"
+
+            # Unknown sample returns 404
+            missing_res = await client.post(
+                "/datasets/use-sample",
+                json={"project_id": pid, "sample_id": "nonexistent"},
+            )
+            assert missing_res.status_code == 404
+
+            # Other user blocked from reading summary or loading sample into owner's project
+            active_user["id"] = seeded_project.other_user_id
+            assert (await client.get(f"/datasets/{pid}/summary")).status_code == 404
+            assert (
+                await client.post("/datasets/use-sample", json={"project_id": pid, "sample_id": "titanic"})
+            ).status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()

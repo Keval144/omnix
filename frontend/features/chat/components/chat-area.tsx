@@ -24,6 +24,8 @@ export function ChatArea({
   scrollRef,
   inputRef,
   onSuggestionClick,
+  onStop,
+  onRetry,
 }: {
   input: string;
   onInputChange: (v: string) => void;
@@ -35,13 +37,13 @@ export function ChatArea({
   hasDataset: boolean;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   scrollRef: React.RefObject<HTMLDivElement | null>;
-  inputRef: React.RefObject<HTMLInputElement | null>;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
   onSuggestionClick?: (suggestion: string) => void;
+  onStop?: () => void;
+  onRetry?: (messageId: string) => void;
 }) {
   return (
-    <div className="flex flex-1 min-h-0 flex-col rounded-lg border bg-background shadow-sm">
-      <ChatHeader />
-
+    <div className="flex flex-1 min-h-0 flex-col">
       <ScrollArea
         className="min-h-0 flex-1 px-4 py-4 sm:px-5"
         viewportRef={scrollContainerRef}
@@ -60,7 +62,11 @@ export function ChatArea({
                 <LoadingSpinner size="sm" text="Loading older messages..." />
               )}
               {messages.map((message) => (
-                <ChatMessage key={message.message_id} message={message} />
+                <ChatMessage
+                  key={message.message_id}
+                  message={message}
+                  onRetry={onRetry}
+                />
               ))}
               {isLoading && (
                 <div className="flex gap-3">
@@ -93,26 +99,10 @@ export function ChatArea({
         onChange={onInputChange}
         onSubmit={onSubmit}
         disabled={isLoading}
+        isStreaming={isLoading}
+        onStop={onStop}
         inputRef={inputRef}
       />
-    </div>
-  );
-}
-
-function ChatHeader() {
-  return (
-    <div className="border-b px-4 py-4 sm:px-6">
-      <div className="flex items-center gap-3">
-        <div className="rounded-full bg-primary/10 p-2 text-primary">
-          <Bot className="h-5 w-5" />
-        </div>
-        <div className="min-w-0">
-          <h2 className="font-semibold tracking-tight">Project Assistant</h2>
-          <p className="text-xs text-muted-foreground">
-            Ask anything about your dataset
-          </p>
-        </div>
-      </div>
     </div>
   );
 }

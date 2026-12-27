@@ -74,6 +74,11 @@ export function useChat(projectId: string | null) {
   const [hasMore, setHasMore] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const isInitialLoad = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const stopGeneration = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
 
   const loadHistory = useCallback(
     async (cursorToLoad?: string, limit = 20) => {
@@ -189,6 +194,8 @@ export function useChat(projectId: string | null) {
       let activeUserId = tempUserId;
       let activeAssistantId = tempAssistantId;
       let activeSessionId = sessionId;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       try {
         const payload: Record<string, string> = {
@@ -201,6 +208,7 @@ export function useChat(projectId: string | null) {
         const response = await authenticatedFetch("/chat/message/stream", {
           method: "POST",
           body: JSON.stringify(payload),
+          signal: controller.signal,
         });
 
         if (!response.ok || !response.body) {
@@ -317,20 +325,56 @@ export function useChat(projectId: string | null) {
           }
         }
       } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.message_id === activeAssistantId
+                ? { ...m, status: "CANCELLED" }
+                : m,
+            ),
+          );
+          if (activeSessionId) {
+            fetchSessionInfo(activeSessionId);
+          }
+          return;
+        }
         console.error("Send message error:", error);
         handleApiError(error, "Failed to send message");
         setMessages((prev) =>
-          prev.filter(
-            (m) =>
-              m.message_id !== activeAssistantId &&
-              m.message_id !== activeUserId,
+          prev.map((m) =>
+            m.message_id === activeAssistantId
+              ? {
+                  ...m,
+                  status: "FAILED",
+                  content: m.content || "Failed to generate response.",
+                }
+              : m,
           ),
         );
       } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
         setIsLoading(false);
       }
     },
     [projectId, sessionId, fetchSessionInfo],
+  );
+
+  const retryMessage = useCallback(
+    async (failedAssistantMessageId: string) => {
+      const idx = messages.findIndex(
+        (m) => m.message_id === failedAssistantMessageId,
+      );
+      if (idx === -1) return;
+      const previousUser = [...messages]
+        .slice(0, idx)
+        .reverse()
+        .find((m) => m.role === "user");
+      if (!previousUser) return;
+      await sendMessage(previousUser.content);
+    },
+    [messages, sendMessage],
   );
 
   return {
@@ -342,5 +386,7 @@ export function useChat(projectId: string | null) {
     hasMore,
     loadMore,
     sendMessage,
+    stopGeneration,
+    retryMessage,
   };
 }

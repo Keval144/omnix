@@ -28,6 +28,7 @@ from utils.storage import (
     is_s3_path,
     put_bytes_to_s3_async,
     resolve_storage_path,
+    stream_s3_object,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,14 @@ class NotebookService:
         self.session = session
         self.project_service = ProjectService(session)
 
-    async def generate_notebook(self, project_id: UUID, user_id: str) -> Notebook:
+    async def generate_notebook(
+        self,
+        project_id: UUID,
+        user_id: str,
+        target_column: str | None = None,
+        problem_type: str | None = None,
+        instructions: str | None = None,
+    ) -> Notebook:
         project = await self.project_service.get_project_for_user(project_id, user_id)
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
@@ -90,11 +98,18 @@ class NotebookService:
             or 0
         ) + 1
 
-        notebook_node = await self._build_notebook_async(
+        clean_target = target_column.strip() if target_column and target_column.strip() else None
+        clean_problem_type = problem_type.strip() if problem_type and problem_type.strip() else None
+        clean_instructions = instructions.strip() if instructions and instructions.strip() else None
+
+        notebook_node, effective_target, effective_problem_type = await self._build_notebook_async(
             latest_dataset.file_path,
             latest_dataset.file_name,
             latest_dataset.summary,
             allowed_user_id=user_id,
+            target_column=clean_target,
+            problem_type_override=clean_problem_type,
+            instructions=clean_instructions,
         )
         notebook_json_text = nbformat.writes(notebook_node)
         filename = f"notebook_v{next_version}.ipynb"
@@ -115,11 +130,20 @@ class NotebookService:
             stored_path = f"/{notebooks_prefix}/{project.project_slug}/{filename}"
             notebook_content = json.loads(notebook_json_text)
 
+        metadata: dict = {
+            "source_dataset": latest_dataset.file_name,
+            "problem_type": effective_problem_type,
+        }
+        if effective_target:
+            metadata["target_column"] = effective_target
+        if clean_instructions:
+            metadata["instructions"] = clean_instructions
+
         notebook_record = Notebook(
             project_id=project.project_id,
             notebook_path=stored_path,
             version=next_version,
-            notebook_metadata={"source_dataset": latest_dataset.file_name},
+            notebook_metadata=metadata,
             content=notebook_content,
         )
 
@@ -215,38 +239,97 @@ class NotebookService:
             return url, filename
         return None, filename
 
+    async def list_notebooks_for_project(self, project_id: UUID, user_id: str) -> list[Notebook]:
+        project = await self.project_service.get_project_for_user(project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+        stmt = (
+            select(Notebook)
+            .where(Notebook.project_id == project.project_id)
+            .order_by(Notebook.version.desc())
+            .limit(MAX_NOTEBOOK_VERSIONS_PER_PROJECT)
+        )
+        return list((await self.session.scalars(stmt)).all())
+
+    async def get_notebook_detail(self, notebook_id: UUID, user_id: str) -> tuple[Notebook, dict]:
+        notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
+
+        if notebook.content is not None:
+            return notebook, notebook.content
+
+        if is_s3_path(notebook.notebook_path) and is_s3_configured():
+            raw_bytes = await asyncio.to_thread(
+                lambda: b"".join(stream_s3_object(notebook.notebook_path))
+            )
+            return notebook, json.loads(raw_bytes.decode("utf-8"))
+
+        resolved_path = resolve_storage_path(notebook.notebook_path, allowed_user_id=user_id)
+        path_obj = Path(resolved_path)
+        if not path_obj.exists():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook content not found")
+        raw_text = await asyncio.to_thread(path_obj.read_text, encoding="utf-8")
+        return notebook, json.loads(raw_text)
+
     @staticmethod
     async def _build_notebook_async(
         dataset_path: str,
         display_file_name: str,
         cached_summary: dict | None = None,
         allowed_user_id: str | None = None,
-    ) -> nbformat.NotebookNode:
+        target_column: str | None = None,
+        problem_type_override: str | None = None,
+        instructions: str | None = None,
+    ) -> tuple[nbformat.NotebookNode, str | None, str]:
         if cached_summary and cached_summary.get("column_names"):
-            dataset_info = cached_summary
+            dataset_info = dict(cached_summary)
             file_name = display_file_name or Path(dataset_path).name
         elif is_s3_path(dataset_path):
-            dataset_info = await analyze_dataset_async(dataset_path)
+            dataset_info = dict(await analyze_dataset_async(dataset_path))
             file_name = display_file_name or Path(dataset_path).name
         else:
             resolved_dataset_path = resolve_storage_path(dataset_path, allowed_user_id=allowed_user_id)
-            dataset_info = await analyze_dataset_async(resolved_dataset_path)
+            dataset_info = dict(await analyze_dataset_async(resolved_dataset_path))
             file_name = display_file_name or Path(resolved_dataset_path).name
 
-        rag_context = await asyncio.to_thread(retrieve_ml_context, dataset_info)
-        prompt = build_notebook_prompt(rag_context, dataset_info, file_name)
+        column_names = dataset_info.get("column_names", [])
+        if target_column:
+            if column_names and target_column not in column_names:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Target column '{target_column}' not found in dataset columns",
+                )
+            effective_target = target_column
+        else:
+            effective_target = column_names[-1] if column_names else None
 
+        if problem_type_override:
+            dataset_info["problem_type"] = problem_type_override
         problem_type = dataset_info.get("problem_type", "classification")
         domain = dataset_info.get("domain", "tabular")
+
+        rag_context = await asyncio.to_thread(retrieve_ml_context, dataset_info)
+        prompt = build_notebook_prompt(
+            rag_context,
+            dataset_info,
+            file_name,
+            target_column=effective_target,
+            instructions=instructions,
+        )
 
         try:
             response = await IFlowClient.generate_async(prompt)
             sections = _parse_llm_sections(response)
         except Exception as exc:
             logger.warning(f"Falling back to deterministic notebook template: {exc}")
-            sections = NotebookService._build_fallback_sections(file_name, dataset_info)
+            sections = NotebookService._build_fallback_sections(
+                file_name,
+                dataset_info,
+                target_column=effective_target,
+            )
 
-        return NotebookService._build_notebook_cells(file_name, sections, problem_type, domain)
+        notebook_node = NotebookService._build_notebook_cells(file_name, sections, problem_type, domain)
+        return notebook_node, effective_target, problem_type
 
     @staticmethod
     def _build_notebook_cells(file_name: str, sections: dict, problem_type: str, domain: str) -> nbformat.NotebookNode:
@@ -263,8 +346,14 @@ class NotebookService:
         return notebook
 
     @staticmethod
-    def _build_fallback_sections(file_name: str, dataset_info: dict) -> dict[str, str]:
-        target_column = dataset_info["column_names"][-1] if dataset_info.get("column_names") else None
+    def _build_fallback_sections(
+        file_name: str,
+        dataset_info: dict,
+        target_column: str | None = None,
+    ) -> dict[str, str]:
+        resolved_target = target_column or (
+            dataset_info["column_names"][-1] if dataset_info.get("column_names") else None
+        )
         extension = Path(file_name).suffix.lower()
         reader = "pd.read_csv" if extension == ".csv" else "pd.read_excel"
 
@@ -273,10 +362,10 @@ class NotebookService:
             for column, dtype in dataset_info.get("column_types", {}).items()
             if any(token in dtype.lower() for token in ("int", "float"))
         ]
-        feature_columns = [column for column in dataset_info.get("column_names", []) if column != target_column]
+        feature_columns = [column for column in dataset_info.get("column_names", []) if column != resolved_target]
         safe_feature_columns = repr(feature_columns)
         safe_numeric_columns = repr(numeric_columns)
-        safe_target = repr(target_column) if target_column else "None"
+        safe_target = repr(resolved_target) if resolved_target else "None"
 
         return {
             "imports": "\n".join(

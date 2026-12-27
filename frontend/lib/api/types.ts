@@ -9,18 +9,86 @@ export type Project = {
   updated_at: string;
 };
 
+export type NotebookMetadata = {
+  source_dataset?: string;
+  target_column?: string;
+  problem_type?: string;
+  instructions?: string;
+  [key: string]: unknown;
+};
+
+export type NotebookCell = {
+  cell_type: "markdown" | "code" | "raw" | string;
+  source: string | string[];
+  metadata?: Record<string, unknown>;
+  outputs?: unknown[];
+  execution_count?: number | null;
+};
+
+export type NotebookContent = {
+  nbformat: number;
+  nbformat_minor?: number;
+  metadata?: Record<string, unknown>;
+  cells: NotebookCell[];
+};
+
+export type NotebookGenerateOptions = {
+  target_column?: string | null;
+  problem_type?: string | null;
+  instructions?: string | null;
+};
+
 export type NotebookResponse = {
   notebook_id: string;
   project_id: string;
   notebook_path: string;
   version: number;
+  notebook_metadata?: NotebookMetadata | null;
   created_at: string;
+};
+
+export type NotebookDetailResponse = NotebookResponse & {
+  content: NotebookContent;
 };
 
 export type NotebookDownloadUrlResponse = {
   download_url: string | null;
   filename: string;
   expires_in: number;
+};
+
+export type DatasetSummaryData = {
+  rows: number;
+  columns: number;
+  column_names: string[];
+  column_types: Record<string, string>;
+  missing_values: Record<string, number>;
+  sample_rows: Record<string, string | number | boolean | null>[];
+  problem_type?: string;
+  domain?: string;
+  complexity?: string;
+};
+
+export type DatasetSummaryResponse = {
+  dataset_id: string;
+  project_id: string;
+  file_name: string;
+  file_size: number;
+  file_type: string;
+  status: string;
+  uploaded_at: string;
+  summary: DatasetSummaryData | null;
+};
+
+export type SampleDatasetInfo = {
+  id: string;
+  name: string;
+  description: string;
+  file_name: string;
+  rows: number;
+  columns: number;
+  problem_type: string;
+  target_column: string;
 };
 
 export type DatasetUploadResponse = {
