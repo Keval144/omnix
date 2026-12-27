@@ -91,6 +91,40 @@ CHAT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "set_project_task",
+            "description": (
+                "Update the project's target column and/or ML problem type in Project Details. "
+                "Call this whenever the user asks to switch/change the task type (e.g., 'switch to regression', "
+                "'make this a classification problem', 'treat as time series') or change the target column "
+                "(e.g., 'set target column to weight', 'predict @ap_hi instead')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target_column": {
+                        "type": "string",
+                        "description": "Exact dataset column name to predict (strip leading @).",
+                    },
+                    "problem_type": {
+                        "type": "string",
+                        "enum": [
+                            "classification",
+                            "regression",
+                            "time_series_forecasting",
+                            "clustering",
+                            "nlp",
+                            "deep_learning",
+                            "computer_vision",
+                        ],
+                        "description": "ML problem type for this project.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "propose_notebook_generation",
             "description": (
                 "Display an inline 'Generate Notebook v{N}' action box in the chat UI so the user can "
@@ -135,6 +169,8 @@ TOOL_ROUTER_SYSTEM_PROMPT = (
     "(e.g., 'remember recall matters most', 'add BMI feature', 'don't include testing in v3', 'use XGBoost', 'include SHAP') "
     "-> call save_notebook_preference (and also call propose_notebook_generation if it changes the next notebook version).\n"
     "- If the user asks to forget/undo/revert a previously saved preference -> call remove_notebook_preference.\n"
+    "- If the user asks to switch/change the ML problem type (e.g., 'switch to regression', 'make this classification', 'change to time series') "
+    "or set/change the target column (e.g., 'set target to weight', 'predict salary instead') -> call set_project_task.\n"
     "- If the user asks to generate/regenerate/create a new notebook version -> call propose_notebook_generation.\n"
     "- For general conceptual/educational questions or greetings, call NO tools.\n"
     "You may call multiple tools in one turn. Keep arguments concise and accurate."
@@ -245,6 +281,77 @@ _TRIVIAL_GREETING_RE = re.compile(
     r"^\s*(?:hi+|hello+|hey+|yo+|thanks?|thank\s+you|ok(?:ay)?|cool|nice|good\s+(?:morning|afternoon|evening)|bye+|gm|gn)[\s!.,?]*$",
     re.I,
 )
+
+
+_ALLOWED_PROBLEM_TYPES = frozenset(
+    {
+        "classification",
+        "regression",
+        "time_series_forecasting",
+        "clustering",
+        "nlp",
+        "deep_learning",
+        "computer_vision",
+    }
+)
+
+_TASK_SWITCH_RE = re.compile(
+    r"\b(?:switch|change|set|make|treat|convert|use)\b.{0,30}\b(regression|classification|time[\s_-]*series(?:\s+forecasting)?|clustering|nlp|deep\s+learning|computer\s+vision)\b",
+    re.I,
+)
+_TARGET_SWITCH_RE = re.compile(
+    r"\b(?:target(?:\s+column)?|predict|label)\s*(?:to|as|is|=|:)?\s+@?([A-Za-z_][A-Za-z0-9_.-]*)",
+    re.I,
+)
+
+
+def normalize_problem_type(raw: str | None) -> str | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    slug = raw.strip().lower().replace("-", "_").replace(" ", "_")
+    if slug == "time_series":
+        slug = "time_series_forecasting"
+    return slug if slug in _ALLOWED_PROBLEM_TYPES else None
+
+
+def detect_fallback_project_task(
+    prompt: str,
+    available_columns: list[str] | None = None,
+) -> dict[str, str]:
+    """Deterministically detect requests like 'switch to regression' or 'set target to weight'."""
+    updates: dict[str, str] = {}
+    if not prompt:
+        return updates
+
+    task_match = _TASK_SWITCH_RE.search(prompt)
+    if task_match:
+        normalized = normalize_problem_type(task_match.group(1))
+        if normalized:
+            updates["problem_type"] = normalized
+
+    if available_columns:
+        col_lookup = {c.lower(): c for c in available_columns if isinstance(c, str)}
+        for m in _TARGET_SWITCH_RE.finditer(prompt):
+            candidate = m.group(1).strip().strip(".,;:\"'").lower()
+            if candidate in col_lookup:
+                updates["target_column"] = col_lookup[candidate]
+                break
+
+    return updates
+
+
+def format_project_task_for_prompt(
+    target_column: str | None,
+    problem_type: str | None,
+) -> str:
+    parts: list[str] = []
+    if problem_type:
+        parts.append(f"Problem type: {problem_type}")
+    if target_column:
+        parts.append(f"Target column: {target_column}")
+    if not parts:
+        return ""
+    return "Active Project Settings (treat these as authoritative over auto-detection):\n- " + "\n- ".join(parts)
 
 
 def should_run_tool_router(prompt: str) -> bool:

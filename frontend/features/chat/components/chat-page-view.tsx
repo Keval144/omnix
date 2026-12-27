@@ -39,6 +39,7 @@ import {
   enableProjectShare,
   loadSampleDataset,
   type NotebookGenerateOptions,
+  updateProjectMetadata,
 } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import {
@@ -108,7 +109,11 @@ export function ChatPageView() {
     stopGeneration,
     retryMessage,
     sessionInfo,
-  } = useChat(projectId);
+  } = useChat(projectId, {
+    onProjectTaskUpdated: () => {
+      refreshProject();
+    },
+  });
 
   const hasDataset = !!project?.dataset_path;
   const {
@@ -259,6 +264,7 @@ export function ChatPageView() {
     };
   }, []);
 
+  const MAX_QUEUED_PROMPTS = 2;
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
 
   // Auto-send the next queued prompt as soon as streaming finishes.
@@ -279,14 +285,39 @@ export function ChatPageView() {
     e.preventDefault();
     if (!input.trim()) return;
     const msg = input.trim();
-    setInput("");
     if (isLoading) {
+      if (queuedPrompts.length >= MAX_QUEUED_PROMPTS) {
+        toast.warning(
+          `Queue is full (max ${MAX_QUEUED_PROMPTS}). Edit or cancel one, or use Ctrl+Enter to interrupt.`,
+        );
+        return;
+      }
+      setInput("");
       setQueuedPrompts((prev) => [...prev, msg]);
       toast.success("Prompt queued — will send automatically when ready.");
       return;
     }
+    setInput("");
     trackEvent("chat_message_sent", { has_dataset: hasDataset });
     await sendMessage(msg);
+  };
+
+  const handleInterruptSend = (content: string) => {
+    const trimmed = content.trim();
+    if (!trimmed) return;
+    setInput("");
+    // Place at front of queue and abort current stream; auto-send effect fires cleanly when stopped.
+    setQueuedPrompts((prev) => [trimmed, ...prev]);
+    stopGeneration();
+    toast.info("Interrupting current response and sending now...");
+  };
+
+  const handleEditQueued = (idx: number) => {
+    const target = queuedPrompts[idx];
+    if (target === undefined) return;
+    setQueuedPrompts((prev) => prev.filter((_, i) => i !== idx));
+    setInput(target);
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const handleGenerateNotebook = async (options: NotebookGenerateOptions) => {
@@ -502,6 +533,16 @@ export function ChatPageView() {
         onUseSampleDataset={handleUseSampleDataset}
         onOpenDatasetTab={() => setActiveTab("dataset")}
         onOpenNotebookTab={() => setActiveTab("notebook")}
+        onUpdateProjectTask={async (updates) => {
+          if (!projectId) return;
+          try {
+            await updateProjectMetadata(projectId, updates);
+            await refreshProject();
+            toast.success("Updated project task settings");
+          } catch (error) {
+            handleApiError(error, "Failed to update task settings");
+          }
+        }}
         fileInputRef={fileInputRef}
       />
 
@@ -625,13 +666,20 @@ export function ChatPageView() {
                 inputRef={inputRef}
                 onSuggestionClick={setInput}
                 onStop={stopGeneration}
+                onInterruptSend={handleInterruptSend}
                 onRetry={retryMessage}
+                onEditMessage={(content) => {
+                  setInput(content);
+                  requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+                projectName={project?.metadata?.name}
                 columns={datasetSummary?.summary?.column_names ?? []}
                 columnTypes={datasetSummary?.summary?.column_types ?? {}}
                 queuedPrompts={queuedPrompts}
                 onRemoveQueued={(idx) =>
                   setQueuedPrompts((prev) => prev.filter((_, i) => i !== idx))
                 }
+                onEditQueued={handleEditQueued}
                 onGenerateNotebookAction={(action: NotebookAction) => {
                   setPrefilledNotebookOptions({
                     target_column: action.target_column || null,

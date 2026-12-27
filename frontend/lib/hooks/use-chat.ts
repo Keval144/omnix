@@ -18,6 +18,17 @@ export type NotebookAction = {
   problem_type?: string | null;
 };
 
+export type MessageSource = {
+  doc_id: string;
+  title: string;
+  score?: number;
+};
+
+export type MessagePreferenceUpdate = {
+  added: string[];
+  removed: string[];
+};
+
 export type Message = {
   message_id: string;
   session_id: string;
@@ -28,6 +39,9 @@ export type Message = {
   content: string;
   created_at: string;
   notebookAction?: NotebookAction;
+  sources?: MessageSource[];
+  preferenceUpdate?: MessagePreferenceUpdate;
+  runningExperiments?: string[];
 };
 
 export type { ChatSessionInfo };
@@ -75,6 +89,11 @@ type StreamMetaPayload = {
   text?: string;
   sources?: StreamSource[];
   action?: NotebookAction;
+  status?: string;
+  experiments?: string[];
+  preferences?: string[];
+  removed?: string[];
+  all_preferences?: string[];
   message_id?: string;
   assistant_message_id?: string;
   session_id?: string;
@@ -85,7 +104,12 @@ type StreamMetaPayload = {
   error?: string;
 };
 
-export function useChat(projectId: string | null) {
+export function useChat(
+  projectId: string | null,
+  options?: { onProjectTaskUpdated?: () => void },
+) {
+  const onProjectTaskUpdatedRef = useRef(options?.onProjectTaskUpdated);
+  onProjectTaskUpdatedRef.current = options?.onProjectTaskUpdated;
   const [messages, setMessages] = useState<Message[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessionInfo, setSessionInfo] = useState<ChatSessionInfo | null>(null);
@@ -322,13 +346,100 @@ export function useChat(projectId: string | null) {
                     enqueueDelta(parsed.text);
                     continue;
                   }
+                  if (parsed.type === "project_task_updated") {
+                    onProjectTaskUpdatedRef.current?.();
+                    continue;
+                  }
                   if (
-                    parsed.type === "sources" ||
-                    parsed.type === "experiment_status" ||
-                    parsed.type === "experiment_results" ||
-                    parsed.type === "experiment_result" ||
-                    parsed.type === "preference_saved"
+                    parsed.type === "sources" &&
+                    Array.isArray(parsed.sources)
                   ) {
+                    const cleanSources: MessageSource[] = parsed.sources
+                      .filter(
+                        (
+                          s,
+                        ): s is {
+                          doc_id: string;
+                          title: string;
+                          score?: number;
+                        } =>
+                          typeof s?.doc_id === "string" &&
+                          typeof s?.title === "string",
+                      )
+                      .map((s) => ({
+                        doc_id: s.doc_id,
+                        title: s.title,
+                        score:
+                          typeof s.score === "number" ? s.score : undefined,
+                      }));
+                    if (cleanSources.length > 0) {
+                      setMessages((prev) =>
+                        prev.map((m) =>
+                          m.message_id === activeAssistantId
+                            ? { ...m, sources: cleanSources }
+                            : m,
+                        ),
+                      );
+                    }
+                    continue;
+                  }
+                  if (parsed.type === "experiment_status") {
+                    const running =
+                      parsed.status === "running" &&
+                      Array.isArray(parsed.experiments)
+                        ? parsed.experiments.filter(
+                            (e): e is string => typeof e === "string",
+                          )
+                        : [];
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m.message_id === activeAssistantId
+                          ? {
+                              ...m,
+                              runningExperiments:
+                                running.length > 0 ? running : undefined,
+                            }
+                          : m,
+                      ),
+                    );
+                    continue;
+                  }
+                  if (
+                    parsed.type === "experiment_results" ||
+                    parsed.type === "experiment_result"
+                  ) {
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m.message_id === activeAssistantId
+                          ? { ...m, runningExperiments: undefined }
+                          : m,
+                      ),
+                    );
+                    continue;
+                  }
+                  if (parsed.type === "preference_saved") {
+                    const added = Array.isArray(parsed.preferences)
+                      ? parsed.preferences.filter(
+                          (p): p is string => typeof p === "string",
+                        )
+                      : [];
+                    const removed = Array.isArray(parsed.removed)
+                      ? parsed.removed.filter(
+                          (p): p is string => typeof p === "string",
+                        )
+                      : [];
+                    if (added.length > 0 || removed.length > 0) {
+                      setMessages((prev) =>
+                        prev.map((m) =>
+                          m.message_id === activeAssistantId
+                            ? {
+                                ...m,
+                                preferenceUpdate: { added, removed },
+                              }
+                            : m,
+                        ),
+                      );
+                    }
                     continue;
                   }
                   if (parsed.type === "notebook_action" && parsed.action) {
@@ -430,7 +541,11 @@ export function useChat(projectId: string | null) {
           setMessages((prev) =>
             prev.map((m) =>
               m.message_id === activeAssistantId
-                ? { ...m, status: "COMPLETED" }
+                ? {
+                    ...m,
+                    status: "COMPLETED",
+                    runningExperiments: undefined,
+                  }
                 : m,
             ),
           );

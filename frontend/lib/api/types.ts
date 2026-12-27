@@ -9,6 +9,8 @@ export type Project = {
     description?: string;
     tags?: string[];
     notebook_preferences?: string[];
+    target_column?: string | null;
+    problem_type?: string | null;
   };
   share_token?: string | null;
   is_public?: boolean;

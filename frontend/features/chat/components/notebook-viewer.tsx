@@ -3,8 +3,11 @@
 import {
   Activity,
   Check,
+  CheckCircle2,
+  Clock,
   Copy,
   Download,
+  Eraser,
   ExternalLink,
   FileCode2,
   FileSpreadsheet,
@@ -15,7 +18,10 @@ import {
   Pencil,
   Play,
   Sparkles,
+  Square,
+  Table2,
   Wand2,
+  XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -43,6 +49,7 @@ import { handleApiError } from "@/lib/errors";
 import { downloadNotebookVersion } from "@/lib/hooks";
 import {
   type CellExecutionResult,
+  type CellTable,
   type ExtractedMetric,
   mountDatasetInPyodide,
   runNotebookCell,
@@ -58,12 +65,196 @@ function cellSourceToString(source: NotebookCell["source"]): string {
   return typeof source === "string" ? source : "";
 }
 
+function formatCellValue(value: string | number | boolean | null): string {
+  if (value === null) return "NaN";
+  if (typeof value === "boolean") return value ? "True" : "False";
+  if (typeof value === "number") {
+    if (Number.isInteger(value)) return value.toLocaleString();
+    return Number(value.toFixed(4)).toString();
+  }
+  return value;
+}
+
+function formatTableAsMarkdown(table: CellTable): string {
+  const indexHeader = table.indexName || "#";
+  const headers = [indexHeader, ...table.columns];
+  const separator = headers.map(() => "---");
+  const lines = [
+    `| ${headers.join(" | ")} |`,
+    `| ${separator.join(" | ")} |`,
+    ...table.rows.map((row, rIdx) => {
+      const cells = [
+        table.index[rIdx] ?? String(rIdx),
+        ...row.map((val) => formatCellValue(val)),
+      ];
+      return `| ${cells.join(" | ")} |`;
+    }),
+  ];
+  if (table.truncated) {
+    lines.push(
+      `_(Showing ${table.rows.length} of ${table.totalRows.toLocaleString()} rows × ${table.totalCols.toLocaleString()} cols)_`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function formatCellOutputForCopy(result: CellExecutionResult): string {
+  const parts: string[] = [];
+  if (result.stdout?.trim()) {
+    parts.push(result.stdout.trimEnd());
+  }
+  if (result.tables && result.tables.length > 0) {
+    for (const table of result.tables) {
+      parts.push(formatTableAsMarkdown(table));
+    }
+  }
+  if (result.stderr?.trim()) {
+    parts.push(`[stderr]\n${result.stderr.trimEnd()}`);
+  }
+  if (result.error?.trim()) {
+    parts.push(`[error]\n${result.error.trimEnd()}`);
+  }
+  return parts.join("\n\n");
+}
+
+function NotebookDataTable({ table }: { table: CellTable }) {
+  const [copiedTsv, setCopiedTsv] = useState(false);
+
+  const handleCopyTsv = async () => {
+    const header = [table.indexName ?? "", ...table.columns].join("\t");
+    const body = table.rows.map((row, rIdx) =>
+      [
+        table.index[rIdx] ?? "",
+        ...row.map((cell) => (cell === null ? "" : String(cell))),
+      ].join("\t"),
+    );
+    try {
+      await navigator.clipboard.writeText([header, ...body].join("\n"));
+      setCopiedTsv(true);
+      setTimeout(() => setCopiedTsv(false), 1500);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-border/80 bg-card shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/50 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+          <Table2 className="h-3.5 w-3.5 text-primary" />
+          <span className="capitalize">{table.kind}</span>
+          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-normal text-muted-foreground">
+            {table.totalRows.toLocaleString()} rows ×{" "}
+            {table.totalCols.toLocaleString()} cols
+          </span>
+        </span>
+        <div className="flex items-center gap-2">
+          {table.truncated && (
+            <span className="text-[10.5px] text-muted-foreground">
+              Showing {table.rows.length} of {table.totalRows.toLocaleString()}{" "}
+              rows
+              {table.totalCols > table.columns.length
+                ? ` · ${table.columns.length}/${table.totalCols} cols`
+                : ""}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleCopyTsv}
+            aria-label="Copy table as TSV"
+            title="Copy table for Excel or Google Sheets"
+            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          >
+            {copiedTsv ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-500" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                Copy
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <div className="max-h-80 overflow-auto">
+        <table className="w-full border-collapse text-left text-[11.5px]">
+          <thead className="sticky top-0 z-10 border-b border-border/80 bg-muted/95 text-[11px] font-semibold text-foreground backdrop-blur">
+            <tr>
+              <th className="sticky left-0 z-20 border-r border-border/60 bg-muted/95 px-2.5 py-1.5 font-mono text-[10.5px] font-medium text-muted-foreground whitespace-nowrap">
+                {table.indexName || "#"}
+              </th>
+              {table.columns.map((col, cIdx) => {
+                const sampleVal = table.rows.find((r) => r[cIdx] !== null)?.[
+                  cIdx
+                ];
+                const isNumeric = typeof sampleVal === "number";
+                return (
+                  <th
+                    key={col}
+                    className={`px-3 py-1.5 whitespace-nowrap ${
+                      isNumeric ? "text-right" : "text-left"
+                    }`}
+                  >
+                    {col}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/50">
+            {table.rows.map((row, rIdx) => {
+              const rowKey = table.index[rIdx] ?? `row-${rIdx}`;
+              return (
+                <tr
+                  key={rowKey}
+                  className="transition-colors odd:bg-background even:bg-muted/25 hover:bg-primary/5"
+                >
+                  <td className="sticky left-0 border-r border-border/50 bg-muted/60 px-2.5 py-1.5 font-mono text-[10.5px] font-medium text-muted-foreground whitespace-nowrap">
+                    {table.index[rIdx] ?? rIdx}
+                  </td>
+                  {row.map((val, cIdx) => {
+                    const isNumeric = typeof val === "number";
+                    const isNull = val === null;
+                    const colKey = table.columns[cIdx] ?? `col-${cIdx}`;
+                    return (
+                      <td
+                        key={`${rowKey}:${colKey}`}
+                        className={`max-w-[260px] truncate px-3 py-1.5 whitespace-nowrap ${
+                          isNumeric ? "text-right font-mono tabular-nums" : ""
+                        }`}
+                        title={isNull ? "Missing (NaN)" : String(val)}
+                      >
+                        {isNull ? (
+                          <span className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground/80 italic">
+                            NaN
+                          </span>
+                        ) : (
+                          formatCellValue(val)
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function NotebookCodeCell({
   code,
   index,
   result,
   isRunning,
   isHealing,
+  isQueued,
   healNote,
   preHealCode,
   onRun,
@@ -75,6 +266,7 @@ function NotebookCodeCell({
   result?: CellExecutionResult;
   isRunning: boolean;
   isHealing: boolean;
+  isQueued?: boolean;
   healNote?: string;
   preHealCode?: string;
   onRun: () => void;
@@ -82,13 +274,21 @@ function NotebookCodeCell({
   onCodeChange: (nextCode: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [copiedStdout, setCopiedStdout] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(code);
   const [showHealDiff, setShowHealDiff] = useState(false);
+  const cellRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isEditing) setDraft(code);
   }, [code, isEditing]);
+
+  useEffect(() => {
+    if (isRunning) {
+      cellRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [isRunning]);
 
   const handleCopy = async () => {
     try {
@@ -100,18 +300,107 @@ function NotebookCodeCell({
     }
   };
 
+  const handleCopyStdout = async () => {
+    if (!result) return;
+    const text = formatCellOutputForCopy(result);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedStdout(true);
+      toast.success(`Copied Out [${index}]`);
+      setTimeout(() => setCopiedStdout(false), 1500);
+    } catch {
+      toast.error("Unable to copy output");
+    }
+  };
+
   const commitEdit = () => {
     onCodeChange(draft);
     setIsEditing(false);
   };
 
+  const hasError = Boolean(result?.error);
+  const hasCopyableOutput = Boolean(
+    result &&
+      (result.stdout?.trim() ||
+        result.stderr?.trim() ||
+        result.tables.length > 0 ||
+        result.error?.trim()),
+  );
+  const hasOutput = Boolean(
+    result &&
+      (result.stdout ||
+        result.stderr ||
+        result.tables.length > 0 ||
+        result.images.length > 0 ||
+        result.error),
+  );
+
+  const wrapperClass = isRunning
+    ? "border-primary border-l-4 border-l-primary bg-primary/[0.03] shadow-sm ring-2 ring-primary/20"
+    : isHealing
+      ? "border-amber-500/70 border-l-4 border-l-amber-500 bg-amber-500/[0.03] shadow-sm ring-2 ring-amber-500/20"
+      : hasError
+        ? "border-destructive/50 border-l-4 border-l-destructive bg-muted/30"
+        : result
+          ? "border-border border-l-4 border-l-emerald-500/80 bg-muted/30"
+          : isQueued
+            ? "border-border border-l-4 border-l-primary/40 bg-muted/20"
+            : "border-border bg-muted/30";
+
   return (
-    <div className="overflow-hidden rounded-lg border bg-muted/30 focus-within:ring-2 focus-within:ring-primary/40">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5 text-[11px] text-muted-foreground">
-        <span className="font-mono">
-          In [{index}] · python
-          {result ? ` · ${result.durationMs}ms` : ""}
-        </span>
+    <div
+      ref={cellRef}
+      data-cell-index={index}
+      className={`overflow-hidden rounded-lg border transition-all duration-150 focus-within:ring-2 focus-within:ring-primary/40 ${wrapperClass}`}
+    >
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] ${
+          isRunning
+            ? "bg-primary/10 text-foreground"
+            : isHealing
+              ? "bg-amber-500/10 text-foreground"
+              : "bg-muted/50 text-muted-foreground"
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono font-medium">
+            In [{isRunning ? "*" : index}]
+          </span>
+          <span className="text-muted-foreground/60">·</span>
+          <span className="font-mono text-[10.5px] opacity-80">python</span>
+
+          {isRunning && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              Running...
+            </span>
+          )}
+          {!isRunning && isHealing && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-semibold text-white">
+              <Wand2 className="h-2.5 w-2.5 animate-pulse" />
+              Auto-healing...
+            </span>
+          )}
+          {!isRunning && !isHealing && isQueued && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <Clock className="h-2.5 w-2.5" />
+              Queued
+            </span>
+          )}
+          {!isRunning && !isHealing && !isQueued && result && !hasError && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="h-2.5 w-2.5" />
+              {result.durationMs}ms
+            </span>
+          )}
+          {!isRunning && !isHealing && !isQueued && hasError && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold text-destructive">
+              <XCircle className="h-2.5 w-2.5" />
+              Error
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -150,7 +439,7 @@ function NotebookCodeCell({
               onRun();
             }}
             disabled={isRunning || isHealing}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-emerald-600 transition-colors hover:bg-background disabled:opacity-50 dark:text-emerald-400"
+            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-emerald-600 transition-colors hover:bg-background disabled:opacity-50 dark:text-emerald-400"
             title="Run cell in browser (Pyodide WebAssembly sandbox)"
             aria-label={`Run cell ${index}`}
           >
@@ -159,7 +448,7 @@ function NotebookCodeCell({
             ) : (
               <Play className="h-3 w-3" />
             )}
-            Run
+            {isRunning ? "Running" : "Run"}
           </button>
           <button
             type="button"
@@ -175,7 +464,7 @@ function NotebookCodeCell({
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                Copy cell
+                Copy
               </>
             )}
           </button>
@@ -244,70 +533,105 @@ function NotebookCodeCell({
         </div>
       )}
 
-      {result &&
-        (result.stdout ||
-          result.stderr ||
-          result.images.length > 0 ||
-          result.error) && (
-          <div className="space-y-2 border-t bg-background/80 p-3 text-xs">
-            {result.stdout && (
-              <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[11px] text-foreground">
-                {result.stdout}
-              </pre>
-            )}
-            {result.stderr && (
-              <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[11px] text-amber-600 dark:text-amber-400">
-                {result.stderr}
-              </pre>
-            )}
-            {result.images.length > 0 && (
-              <div className="space-y-2">
-                {result.images.map((src, imgIdx) => (
-                  <figure key={`${index}-${src.slice(-24)}`} className="m-0">
-                    {/* biome-ignore lint/performance/noImgElement: base64 PNG from Pyodide matplotlib */}
-                    <img
-                      src={src}
-                      alt={`Cell ${index} generated matplotlib chart ${imgIdx + 1}${result.stdout ? `: ${result.stdout.slice(0, 120)}` : ""}`}
-                      className="h-auto max-h-96 max-w-full rounded-md border bg-white p-1"
-                    />
-                    <figcaption className="mt-1">
-                      <details className="text-[11px] text-muted-foreground">
-                        <summary className="cursor-pointer hover:text-foreground">
-                          Chart {imgIdx + 1} text alternative
-                        </summary>
-                        <p className="mt-1 rounded border bg-muted/40 p-2 font-mono whitespace-pre-wrap">
-                          {result.stdout?.trim() ||
-                            `Matplotlib plot generated by Python cell ${index}. Review the cell code above for plotted series and axis labels.`}
-                        </p>
-                      </details>
-                    </figcaption>
-                  </figure>
-                ))}
-              </div>
-            )}
-            {result.error && (
-              <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-2.5">
-                <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[11px] text-destructive">
-                  {result.error}
-                </pre>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 cursor-pointer gap-1.5 text-[11px]"
-                  onClick={onHeal}
-                  disabled={isHealing || isRunning}
-                >
-                  {isHealing ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Wand2 className="h-3 w-3" />
-                  )}
-                  Fix with AI & Re-run
-                </Button>
-              </div>
+      {hasOutput && result && (
+        <div className="space-y-2.5 border-t bg-background/90 p-3 text-xs">
+          <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-muted-foreground">
+            <span>Out [{index}]</span>
+            {hasCopyableOutput && (
+              <button
+                type="button"
+                onClick={handleCopyStdout}
+                aria-label={`Copy output for cell ${index}`}
+                title="Copy stdout, tables, stderr, and errors"
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10.5px] transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {copiedStdout ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-500" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copy output
+                  </>
+                )}
+              </button>
             )}
           </div>
-        )}
+
+          {result.stdout && (
+            <pre className="max-h-72 overflow-auto rounded-md border border-border/60 bg-muted/35 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground">
+              {result.stdout}
+            </pre>
+          )}
+
+          {result.tables && result.tables.length > 0 && (
+            <div className="space-y-2.5">
+              {result.tables.map((table, tIdx) => (
+                <NotebookDataTable
+                  key={`${index}-table-${tIdx}-${table.totalRows}`}
+                  table={table}
+                />
+              ))}
+            </div>
+          )}
+
+          {result.stderr && (
+            <pre className="max-h-48 overflow-auto rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-amber-700 dark:text-amber-300">
+              {result.stderr}
+            </pre>
+          )}
+
+          {result.images.length > 0 && (
+            <div className="space-y-2">
+              {result.images.map((src, imgIdx) => (
+                <figure key={`${index}-${src.slice(-24)}`} className="m-0">
+                  {/* biome-ignore lint/performance/noImgElement: base64 PNG from Pyodide matplotlib */}
+                  <img
+                    src={src}
+                    alt={`Cell ${index} generated matplotlib chart ${imgIdx + 1}${result.stdout ? `: ${result.stdout.slice(0, 120)}` : ""}`}
+                    className="h-auto max-h-96 max-w-full rounded-md border bg-white p-1"
+                  />
+                  <figcaption className="mt-1">
+                    <details className="text-[11px] text-muted-foreground">
+                      <summary className="cursor-pointer hover:text-foreground">
+                        Chart {imgIdx + 1} text alternative
+                      </summary>
+                      <p className="mt-1 rounded border bg-muted/40 p-2 font-mono whitespace-pre-wrap">
+                        {result.stdout?.trim() ||
+                          `Matplotlib plot generated by Python cell ${index}. Review the cell code above for plotted series and axis labels.`}
+                      </p>
+                    </details>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          )}
+
+          {result.error && (
+            <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-2.5">
+              <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[11px] text-destructive">
+                {result.error}
+              </pre>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 cursor-pointer gap-1.5 text-[11px]"
+                onClick={onHeal}
+                disabled={isHealing || isRunning}
+              >
+                {isHealing ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3 w-3" />
+                )}
+                Fix with AI &amp; Re-run
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -410,6 +734,12 @@ export function NotebookViewer({
   const [runningCellIdx, setRunningCellIdx] = useState<number | null>(null);
   const [healingCellIdx, setHealingCellIdx] = useState<number | null>(null);
   const [isRunningAll, setIsRunningAll] = useState(false);
+  const [queuedCells, setQueuedCells] = useState<number[]>([]);
+  const [runAllProgress, setRunAllProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const stopRunAllRef = useRef(false);
   const [autoHeal, setAutoHeal] = useState(true);
   const [sandboxStatus, setSandboxStatus] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -721,19 +1051,86 @@ export function NotebookViewer({
 
   const handleRunAll = async () => {
     if (!detail) return;
+    const codeIndices: number[] = [];
+    let cIdx = 0;
+    for (const cell of detail.content?.cells || []) {
+      if (cell.cell_type !== "code") continue;
+      cIdx += 1;
+      codeIndices.push(cIdx);
+    }
+    if (codeIndices.length === 0) return;
+
+    stopRunAllRef.current = false;
     setIsRunningAll(true);
+    setQueuedCells(codeIndices);
+    setRunAllProgress({ done: 0, total: codeIndices.length });
+
     try {
-      let cIdx = 0;
-      for (const cell of detail.content?.cells || []) {
-        if (cell.cell_type !== "code") continue;
-        cIdx += 1;
-        const code = cellCodes[cIdx] ?? cellSourceToString(cell.source);
-        await executeSingleCell(cIdx, code, autoHeal);
+      let completed = 0;
+      for (const idx of codeIndices) {
+        if (stopRunAllRef.current) {
+          setLiveAnnouncement("Stopped Run All.");
+          toast.info("Stopped remaining cells.");
+          break;
+        }
+        setQueuedCells((prev) => prev.filter((item) => item !== idx));
+        const code =
+          cellCodes[idx] ??
+          cellSourceToString(
+            (detail.content?.cells || []).filter((c) => c.cell_type === "code")[
+              idx - 1
+            ]?.source ?? "",
+          );
+        await executeSingleCell(idx, code, autoHeal);
+        completed += 1;
+        setRunAllProgress({ done: completed, total: codeIndices.length });
       }
     } finally {
       setIsRunningAll(false);
+      setQueuedCells([]);
+      setRunAllProgress(null);
+      stopRunAllRef.current = false;
     }
   };
+
+  const handleStopRunAll = () => {
+    stopRunAllRef.current = true;
+    setQueuedCells([]);
+  };
+
+  const handleClearOutputs = () => {
+    setCellResults({});
+    setHealNotes({});
+    toast.success("Cleared all cell outputs.");
+  };
+
+  const handleCopyAllOutputs = async () => {
+    const entries = Object.entries(cellResults)
+      .map(([idx, res]) => [Number(idx), res] as const)
+      .sort(([a], [b]) => a - b);
+
+    const sections: string[] = [];
+    for (const [idx, res] of entries) {
+      const formatted = formatCellOutputForCopy(res);
+      if (formatted) {
+        sections.push(`### Out [${idx}]\n\n${formatted}`);
+      }
+    }
+    if (sections.length === 0) {
+      toast.info("No text or table outputs to copy.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(sections.join("\n\n---\n\n"));
+      toast.success(
+        `Copied outputs from ${sections.length} ${sections.length === 1 ? "cell" : "cells"}.`,
+      );
+    } catch {
+      toast.error("Unable to copy outputs");
+    }
+  };
+
+  const hasAnyResults = Object.keys(cellResults).length > 0;
 
   if (isLoadingList) {
     return (
@@ -937,21 +1334,55 @@ export function NotebookViewer({
               />
               Auto-heal
             </label>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 cursor-pointer gap-1.5 text-xs text-emerald-600 dark:text-emerald-400"
-              disabled={!detail || isRunningAll || runningCellIdx !== null}
-              onClick={handleRunAll}
-              title="Execute all code cells in browser via Pyodide WebAssembly"
-            >
-              {isRunningAll ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
+            {isRunningAll ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 cursor-pointer gap-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={handleStopRunAll}
+                title="Stop after the currently running cell finishes"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 cursor-pointer gap-1.5 text-xs text-emerald-600 dark:text-emerald-400"
+                disabled={!detail || runningCellIdx !== null}
+                onClick={handleRunAll}
+                title="Execute all code cells in browser via Pyodide WebAssembly"
+              >
                 <Play className="h-3.5 w-3.5" />
-              )}
-              Run All
-            </Button>
+                Run All
+              </Button>
+            )}
+            {hasAnyResults && !isRunningAll && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 cursor-pointer gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={handleCopyAllOutputs}
+                  title="Copy all cell outputs (stdout, tables, stderr, errors) as Markdown"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy Outputs
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 cursor-pointer gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  disabled={runningCellIdx !== null}
+                  onClick={handleClearOutputs}
+                  title="Clear all cell outputs"
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                  Clear
+                </Button>
+              </>
+            )}
             {previousNotebook && (
               <Button
                 variant="outline"
@@ -1037,10 +1468,41 @@ export function NotebookViewer({
           {liveAnnouncement}
         </output>
 
-        {sandboxStatus && (
-          <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-[11px] text-muted-foreground">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            {sandboxStatus}
+        {(sandboxStatus || (isRunningAll && runAllProgress)) && (
+          <div className="space-y-1.5 border-b bg-primary/5 px-4 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                {runningCellIdx !== null
+                  ? `Running cell ${runningCellIdx}${runAllProgress ? ` of ${runAllProgress.total}` : ""}`
+                  : sandboxStatus}
+                {runningCellIdx !== null && sandboxStatus && (
+                  <span className="font-normal text-muted-foreground">
+                    · {sandboxStatus}
+                  </span>
+                )}
+              </span>
+              {runAllProgress && (
+                <span className="font-mono text-[10.5px] text-muted-foreground">
+                  {runAllProgress.done}/{runAllProgress.total} completed
+                </span>
+              )}
+            </div>
+            {runAllProgress && runAllProgress.total > 0 && (
+              <div className="h-1 w-full overflow-hidden rounded-full bg-primary/15">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-300"
+                  style={{
+                    width: `${Math.round(
+                      ((runAllProgress.done +
+                        (runningCellIdx !== null ? 0.5 : 0)) /
+                        runAllProgress.total) *
+                        100,
+                    )}%`,
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -1114,6 +1576,7 @@ export function NotebookViewer({
                       result={cellResults[currentIdx]}
                       isRunning={runningCellIdx === currentIdx}
                       isHealing={healingCellIdx === currentIdx}
+                      isQueued={queuedCells.includes(currentIdx)}
                       healNote={healNotes[currentIdx]}
                       preHealCode={preHealCodes[currentIdx]}
                       onCodeChange={(nextCode) =>

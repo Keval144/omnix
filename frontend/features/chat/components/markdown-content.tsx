@@ -6,6 +6,7 @@ import {
   Copy,
   HelpCircle,
   Sigma,
+  WrapText,
   XCircle,
 } from "lucide-react";
 import { isValidElement, type ReactNode, useState } from "react";
@@ -190,6 +191,7 @@ function CodeBlock({
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const [wrapped, setWrapped] = useState(false);
   const langMatch = /language-([^\s]+)/.exec(className || "");
   const language = langMatch?.[1] || "code";
   const rawText = extractTextFromNode(children).replace(/\n$/, "");
@@ -219,26 +221,49 @@ function CodeBlock({
         <span className="font-mono font-medium tracking-wide text-muted-foreground uppercase">
           {language}
         </span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          aria-label={copied ? "Copied code" : "Copy code"}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3 w-3 text-emerald-500" />
-              Copied
-            </>
-          ) : (
-            <>
-              <Copy className="h-3 w-3" />
-              Copy
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setWrapped((prev) => !prev)}
+            aria-pressed={wrapped}
+            aria-label={wrapped ? "Disable word wrap" : "Enable word wrap"}
+            title={wrapped ? "Disable word wrap" : "Enable word wrap"}
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              wrapped
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:bg-background hover:text-foreground"
+            }`}
+          >
+            <WrapText className="h-3 w-3" />
+            Wrap
+          </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label={copied ? "Copied code" : "Copy code"}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-500" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                Copy
+              </>
+            )}
+          </button>
+        </div>
       </div>
-      <pre className="m-0 overflow-x-auto px-4 py-3 font-mono text-[13px] leading-6 whitespace-pre text-foreground">
+      <pre
+        className={`m-0 px-4 py-3 font-mono text-[13px] leading-6 text-foreground ${
+          wrapped
+            ? "overflow-x-hidden whitespace-pre-wrap break-words"
+            : "overflow-x-auto whitespace-pre"
+        }`}
+      >
         <code className={className ? `hljs ${className}` : "hljs"}>
           {typeof children === "string"
             ? children.replace(/\n$/, "")

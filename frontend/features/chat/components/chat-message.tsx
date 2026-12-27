@@ -1,10 +1,16 @@
 "use client";
 
 import {
+  BookmarkCheck,
+  BookOpen,
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   MessageSquare,
+  Pencil,
+  RefreshCw,
   RotateCcw,
   Sparkles,
 } from "lucide-react";
@@ -69,23 +75,35 @@ export function EmptyStateWithSuggestions({
 export const ChatMessage = memo(function ChatMessage({
   message,
   onRetry,
+  onEditMessage,
   onGenerateNotebookAction,
   userImage,
   userLabel = "",
+  isSearchMatch = false,
+  isActiveSearchMatch = false,
 }: {
   message: Message;
   onRetry?: (messageId: string) => void;
+  onEditMessage?: (content: string) => void;
   onGenerateNotebookAction?: (action: NotebookAction) => void;
   userImage?: string;
   userLabel?: string;
+  isSearchMatch?: boolean;
+  isActiveSearchMatch?: boolean;
 }) {
   const isUser = message.role === "user";
   const isStreaming = !isUser && message.status === "STREAMING";
   const isFailed = !isUser && message.status === "FAILED";
   const isCancelled = !isUser && message.status === "CANCELLED";
   const [copied, setCopied] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
 
   const userInitial = userLabel ? userLabel.charAt(0).toUpperCase() : "U";
+  const matchRingClass = isActiveSearchMatch
+    ? "rounded-2xl ring-2 ring-primary/70 ring-offset-2 ring-offset-background"
+    : isSearchMatch
+      ? "rounded-2xl ring-1 ring-primary/35 ring-offset-2 ring-offset-background"
+      : "";
 
   const handleCopyMessage = async () => {
     try {
@@ -99,12 +117,27 @@ export const ChatMessage = memo(function ChatMessage({
 
   if (isUser) {
     return (
-      <div className="group flex justify-end gap-2.5">
+      <div
+        data-message-id={message.message_id}
+        className={`group flex justify-end gap-2.5 transition-shadow ${matchRingClass}`}
+      >
         <div className="flex max-w-[85%] min-w-0 flex-col items-end gap-1 sm:max-w-[75%]">
           <div className="w-fit max-w-full rounded-[20px] rounded-br-md bg-primary px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap wrap-break-word text-primary-foreground shadow-xs">
             {message.content}
           </div>
           <div className="flex items-center gap-2 px-1 text-[10.5px] text-muted-foreground/75">
+            {message.content && onEditMessage && (
+              <button
+                type="button"
+                onClick={() => onEditMessage(message.content)}
+                aria-label="Edit and resend message"
+                title="Load into composer to edit"
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+              >
+                <Pencil className="h-3 w-3" />
+                Edit
+              </button>
+            )}
             {message.content && (
               <button
                 type="button"
@@ -148,7 +181,10 @@ export const ChatMessage = memo(function ChatMessage({
   }
 
   return (
-    <div className="group flex items-start gap-3">
+    <div
+      data-message-id={message.message_id}
+      className={`group flex items-start gap-3 transition-shadow ${matchRingClass}`}
+    >
       <Avatar className="mt-0.5 h-7 w-7 shrink-0 border border-primary/25 bg-primary/10">
         <AvatarFallback className="bg-primary/10 text-primary">
           <Bot className="h-3.5 w-3.5" />
@@ -217,6 +253,70 @@ export const ChatMessage = memo(function ChatMessage({
           </div>
         )}
 
+        {message.preferenceUpdate &&
+          (message.preferenceUpdate.added.length > 0 ||
+            message.preferenceUpdate.removed.length > 0) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {message.preferenceUpdate.added.map((pref) => (
+                <span
+                  key={`add-${pref}`}
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300"
+                >
+                  <BookmarkCheck className="h-3 w-3 shrink-0" />
+                  Saved: {pref}
+                </span>
+              ))}
+              {message.preferenceUpdate.removed.map((pref) => (
+                <span
+                  key={`rm-${pref}`}
+                  className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-muted/70 px-2.5 py-0.5 text-[10.5px] font-medium text-muted-foreground line-through"
+                >
+                  {pref}
+                </span>
+              ))}
+            </div>
+          )}
+
+        {message.sources && message.sources.length > 0 && (
+          <div className="mt-1 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSourcesOpen((prev) => !prev)}
+              aria-expanded={sourcesOpen}
+              className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground"
+            >
+              <BookOpen className="h-3 w-3 text-primary" />
+              <span>
+                {message.sources.length}{" "}
+                {message.sources.length === 1 ? "source" : "sources"}
+              </span>
+              {sourcesOpen ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+            {sourcesOpen && (
+              <div className="flex flex-wrap gap-1.5 pl-0.5">
+                {message.sources.map((source) => (
+                  <span
+                    key={source.doc_id}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 py-1 text-[11px] text-foreground shadow-2xs"
+                  >
+                    <BookOpen className="h-3 w-3 shrink-0 text-primary/80" />
+                    <span className="truncate">{source.title}</span>
+                    {typeof source.score === "number" && (
+                      <span className="rounded bg-muted px-1 py-0.5 font-mono text-[9.5px] text-muted-foreground">
+                        {Math.round(source.score * 100) / 100}
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <div
           className={`flex items-center gap-2 pt-0.5 text-[10.5px] text-muted-foreground/75 transition-opacity ${
             isFailed || isCancelled
@@ -252,6 +352,18 @@ export const ChatMessage = memo(function ChatMessage({
             >
               <RotateCcw className="h-3 w-3" />
               Retry
+            </button>
+          )}
+          {!isFailed && !isStreaming && onRetry && (
+            <button
+              type="button"
+              onClick={() => onRetry(message.message_id)}
+              aria-label="Regenerate response"
+              title="Regenerate response"
+              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Regenerate
             </button>
           )}
           {isCancelled && (

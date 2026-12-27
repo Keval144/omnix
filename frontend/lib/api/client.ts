@@ -362,6 +362,17 @@ export async function enableProjectShare(
   );
 }
 
+export async function updateProjectMetadata(
+  projectId: string,
+  metadata: Record<string, unknown>,
+): Promise<void> {
+  await authenticatedJsonFetch(`/projects/${projectId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ metadata }),
+  });
+}
+
 export async function disableProjectShare(
   projectId: string,
 ): Promise<ProjectShareResponse> {

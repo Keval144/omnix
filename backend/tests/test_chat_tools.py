@@ -15,6 +15,7 @@ def test_chat_tools_schema_contains_expected_tools():
         "run_dataset_experiment",
         "save_notebook_preference",
         "remove_notebook_preference",
+        "set_project_task",
         "propose_notebook_generation",
     }
 

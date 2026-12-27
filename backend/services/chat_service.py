@@ -24,10 +24,13 @@ from services.chat_tools import (
     PREFERENCES_METADATA_KEY,
     TOOL_ROUTER_SYSTEM_PROMPT,
     build_notebook_action_payload,
+    detect_fallback_project_task,
     extract_preferences_from_metadata,
     fallback_detect_notebook_preference,
     format_preferences_for_prompt,
+    format_project_task_for_prompt,
     merge_preferences,
+    normalize_problem_type,
     remove_preferences,
     should_run_tool_router,
 )
@@ -313,6 +316,7 @@ class ChatService:
 
         experiment_context: str | None = None
         new_preferences: list[str] = []
+        task_updates: dict[str, str] = {}
         removed_preferences: list[str] = []
         experiments_to_run: list[str] = []
         notebook_action_args: dict | None = None
@@ -357,10 +361,35 @@ class ChatService:
                 match = tc_args.get("match")
                 if isinstance(match, str) and match.strip():
                     removed_preferences.append(match.strip())
+            elif tc_name == "set_project_task":
+                pt = normalize_problem_type(tc_args.get("problem_type"))
+                if pt:
+                    task_updates["problem_type"] = pt
+                tc_target = tc_args.get("target_column")
+                if isinstance(tc_target, str) and tc_target.strip():
+                    clean_target = tc_target.strip().lstrip("@")
+                    available_cols = (
+                        dataset_summary.get("column_names", [])
+                        if isinstance(dataset_summary, dict)
+                        else []
+                    )
+                    matched_col = next(
+                        (c for c in available_cols if isinstance(c, str) and c.lower() == clean_target.lower()),
+                        None,
+                    )
+                    if matched_col or not available_cols:
+                        task_updates["target_column"] = matched_col or clean_target
             elif tc_name == "propose_notebook_generation":
                 notebook_action_args = tc_args
 
         # Deterministic fallbacks if the LLM didn't emit tool calls (or provider doesn't support tools).
+        if not task_updates:
+            available_cols = (
+                dataset_summary.get("column_names", [])
+                if isinstance(dataset_summary, dict)
+                else []
+            )
+            task_updates = detect_fallback_project_task(content, available_cols)
         if not experiments_to_run:
             experiments_to_run = detect_requested_experiments(content)
         if not new_preferences and notebook_action_args is None:
@@ -371,6 +400,16 @@ class ChatService:
                 notebook_action_args = {
                     "summary": f"Generate v{next_notebook_version} incorporating your latest preference."
                 }
+
+        # Execute set_project_task tool if requested.
+        if task_updates:
+            updated_meta = await self._persist_project_task(project_id_val, task_updates)
+            active_target = updated_meta.get("target_column")
+            active_problem_type = updated_meta.get("problem_type")
+            task_note = format_project_task_for_prompt(active_target, active_problem_type)
+            if task_note:
+                context = f"{context}\n\n{task_note}" if context else task_note
+            yield f"data: {json.dumps({'type': 'project_task_updated', 'target_column': active_target, 'problem_type': active_problem_type})}\n\n"
 
         # Execute save/remove project preference tools if requested.
         if new_preferences or removed_preferences:
@@ -624,6 +663,25 @@ class ChatService:
             proj.metadata_json = existing_meta
             await write_session.commit()
             return merged
+
+    async def _persist_project_task(
+        self,
+        project_id: UUID,
+        updates: dict[str, str],
+    ) -> dict:
+        """Persist target_column and/or problem_type overrides in project.metadata_json."""
+        async with SessionLocal() as write_session:
+            proj = await write_session.scalar(select(Project).where(Project.project_id == project_id))
+            if not proj:
+                return dict(updates)
+            existing_meta = dict(proj.metadata_json) if isinstance(proj.metadata_json, dict) else {}
+            if "target_column" in updates:
+                existing_meta["target_column"] = updates["target_column"]
+            if "problem_type" in updates:
+                existing_meta["problem_type"] = updates["problem_type"]
+            proj.metadata_json = existing_meta
+            await write_session.commit()
+            return existing_meta
 
     async def _get_dataset_context_and_generate(
         self, project_id: UUID, content: str, conversation_history: list[dict], earlier_summary: str | None

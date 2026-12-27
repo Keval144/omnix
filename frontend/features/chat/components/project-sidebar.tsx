@@ -47,8 +47,23 @@ type ProjectSidebarProps = {
   onUseSampleDataset: (sampleId: string) => void;
   onOpenDatasetTab: () => void;
   onOpenNotebookTab: () => void;
+  onUpdateProjectTask?: (updates: {
+    target_column?: string | null;
+    problem_type?: string | null;
+  }) => void;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
 };
+
+const PROBLEM_TYPE_OPTIONS = [
+  { value: "", label: "Auto-detect" },
+  { value: "classification", label: "Classification" },
+  { value: "regression", label: "Regression" },
+  { value: "time_series_forecasting", label: "Time Series" },
+  { value: "clustering", label: "Clustering" },
+  { value: "nlp", label: "NLP" },
+  { value: "deep_learning", label: "Deep Learning" },
+  { value: "computer_vision", label: "Computer Vision" },
+];
 
 export function ProjectSidebar({
   project,
@@ -66,6 +81,7 @@ export function ProjectSidebar({
   onUseSampleDataset,
   onOpenDatasetTab,
   onOpenNotebookTab,
+  onUpdateProjectTask,
   fileInputRef,
 }: ProjectSidebarProps) {
   if (isLoading) {
@@ -103,6 +119,7 @@ export function ProjectSidebar({
     onUseSampleDataset,
     onOpenDatasetTab,
     onOpenNotebookTab,
+    onUpdateProjectTask,
     fileInputRef,
   };
 
@@ -111,10 +128,10 @@ export function ProjectSidebar({
       <Card className="gap-0 rounded-lg border py-0 shadow-xs lg:hidden">
         <Accordion className="w-full">
           <AccordionItem value="project" className="border-b-0">
-            <AccordionTrigger className="px-3 py-2 text-xs font-medium hover:no-underline">
+            <AccordionTrigger className="px-3 py-2 text-xs font-semibold hover:no-underline">
               <div className="flex min-w-0 flex-1 items-center justify-between gap-2 pr-2">
                 <span className="truncate">Project Details</span>
-                <span className="shrink-0 truncate font-mono text-[10px] font-normal text-muted-foreground">
+                <span className="shrink-0 truncate font-mono text-[11px] font-normal tabular-nums text-muted-foreground">
                   {project.dataset_path && datasetSummary?.summary
                     ? `${datasetSummary.summary.rows.toLocaleString()}×${datasetSummary.summary.columns}`
                     : "No dataset"}
@@ -122,18 +139,20 @@ export function ProjectSidebar({
                 </span>
               </div>
             </AccordionTrigger>
-            <AccordionContent className="max-h-[40vh] space-y-3 overflow-y-auto border-t px-3 pt-2.5 pb-3">
+            <AccordionContent className="max-h-[40vh] space-y-4 overflow-y-auto border-t px-3 pt-3 pb-3.5">
               <ProjectDetails {...detailsProps} />
             </AccordionContent>
           </AccordionItem>
         </Accordion>
       </Card>
 
-      <Card className="hidden lg:block h-full border overflow-y-auto">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Project Info</CardTitle>
+      <Card className="hidden h-full overflow-y-auto border lg:block">
+        <CardHeader className="border-b pb-3">
+          <CardTitle className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+            Project Info
+          </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-4 pt-4">
           <ProjectDetails {...detailsProps} />
         </CardContent>
       </Card>
@@ -156,27 +175,33 @@ function ProjectDetails({
   onUseSampleDataset,
   onOpenDatasetTab,
   onOpenNotebookTab,
+  onUpdateProjectTask,
   fileInputRef,
 }: Omit<ProjectSidebarProps, "isLoading" | "project"> & { project: Project }) {
   const summary = datasetSummary?.summary;
+  const availableColumns = summary?.column_names ?? [];
+  const activeTarget =
+    project.metadata?.target_column ?? summary?.suggested_target_column ?? "";
+  const activeProblemType =
+    project.metadata?.problem_type ?? summary?.problem_type ?? "";
 
   return (
     <>
-      <div className="space-y-2">
-        <p className="text-sm font-medium wrap-break-word">
+      <div className="space-y-1.5">
+        <h2 className="text-base leading-snug font-semibold tracking-tight text-foreground wrap-break-word">
           {project.metadata?.name || "Untitled"}
-        </p>
+        </h2>
         {project.metadata?.description && (
-          <p className="text-xs text-muted-foreground wrap-break-word">
+          <p className="text-xs leading-relaxed text-muted-foreground wrap-break-word">
             {project.metadata.description}
           </p>
         )}
         {project.metadata?.tags && project.metadata.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-1 pt-1">
             {project.metadata.tags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-secondary-foreground"
+                className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-secondary-foreground"
               >
                 {tag}
               </span>
@@ -185,25 +210,93 @@ function ProjectDetails({
         )}
       </div>
 
-      <div className="space-y-2">
-        <p className="text-xs font-medium text-muted-foreground">Dataset</p>
+      <div className="space-y-2.5 border-t pt-3.5">
+        <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          Task &amp; Target
+        </h3>
+        <div className="space-y-2.5 rounded-md border bg-muted/25 p-2.5 text-xs">
+          <div className="space-y-1">
+            <label
+              htmlFor="sidebar-problem-type"
+              className="block text-[11px] font-medium text-foreground/80"
+            >
+              Problem Type
+            </label>
+            <select
+              id="sidebar-problem-type"
+              value={activeProblemType}
+              onChange={(e) =>
+                onUpdateProjectTask?.({
+                  problem_type: e.target.value || null,
+                })
+              }
+              disabled={!onUpdateProjectTask}
+              className="h-7 w-full rounded border bg-background px-2 text-xs text-foreground outline-none focus:border-primary disabled:opacity-70"
+            >
+              {PROBLEM_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value || "auto"} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="sidebar-target-col"
+              className="block text-[11px] font-medium text-foreground/80"
+            >
+              Target Column
+            </label>
+            <select
+              id="sidebar-target-col"
+              value={activeTarget}
+              onChange={(e) =>
+                onUpdateProjectTask?.({
+                  target_column: e.target.value || null,
+                })
+              }
+              disabled={!onUpdateProjectTask || availableColumns.length === 0}
+              className="h-7 w-full rounded border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary disabled:opacity-70"
+            >
+              <option value="">
+                {availableColumns.length === 0
+                  ? "Upload dataset first"
+                  : "Auto-detect"}
+              </option>
+              {availableColumns.map((col) => (
+                <option key={col} value={col}>
+                  {col}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="text-[11px] leading-snug text-muted-foreground/80">
+            Or tell chat: &ldquo;switch to regression&rdquo;
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-2.5 border-t pt-3.5">
+        <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          Dataset
+        </h3>
         {project.dataset_path ? (
           <div className="space-y-2">
             <div className="flex flex-col gap-1 rounded-md border bg-muted/30 p-2.5 text-xs">
-              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+              <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                 <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
-                <span className="font-medium">Ready</span>
+                <span className="font-semibold">Ready</span>
               </div>
               {project.dataset_file_name && (
                 <span
-                  className="truncate text-muted-foreground"
+                  className="truncate font-medium text-foreground"
                   title={project.dataset_file_name}
                 >
                   {project.dataset_file_name}
                 </span>
               )}
               {summary && (
-                <span className="text-[11px] text-muted-foreground">
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                   {summary.rows.toLocaleString()} rows · {summary.columns} cols
                 </span>
               )}
@@ -259,20 +352,20 @@ function ProjectDetails({
                         className="flex w-full cursor-pointer flex-col items-start rounded-md border bg-background px-2.5 py-2 text-left transition-colors hover:border-primary/50 hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <div className="flex w-full items-center justify-between gap-2">
-                          <span className="text-xs font-medium">
+                          <span className="text-xs font-semibold text-foreground">
                             {sample.name}
                           </span>
                           {isThisLoading ? (
                             <Loader2 className="h-3 w-3 animate-spin text-primary" />
                           ) : (
-                            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground">
+                            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground">
                               {sample.problem_type}
                             </span>
                           )}
                         </div>
-                        <span className="mt-0.5 text-[10px] text-muted-foreground">
+                        <span className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                           {sample.rows} rows · {sample.columns} cols · target:{" "}
-                          <span className="font-mono">
+                          <span className="font-mono text-foreground/80">
                             {sample.target_column}
                           </span>
                         </span>
@@ -286,11 +379,13 @@ function ProjectDetails({
         )}
       </div>
 
-      <div className="space-y-2 border-t pt-3">
+      <div className="space-y-2.5 border-t pt-3.5">
         <div className="flex items-center justify-between">
-          <p className="text-xs font-medium text-muted-foreground">Notebook</p>
+          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+            Notebook
+          </h3>
           {notebookCount > 0 && (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
               {notebookCount} {notebookCount === 1 ? "version" : "versions"}
             </span>
           )}
@@ -343,13 +438,13 @@ function ProjectDetails({
       </div>
 
       {sessionInfo && (
-        <div className="space-y-2 border-t pt-3">
-          <p className="text-xs font-medium text-muted-foreground">
+        <div className="space-y-2 border-t pt-3.5">
+          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
             Session Stats
-          </p>
+          </h3>
           <div className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">Tokens Used:</span>
-            <span className="font-medium">
+            <span className="text-muted-foreground">Tokens Used</span>
+            <span className="font-mono font-semibold tabular-nums text-foreground">
               {sessionInfo.total_tokens_used.toLocaleString()}
             </span>
           </div>

@@ -8,10 +8,22 @@ export type ExtractedMetric = {
   value: string;
 };
 
+export type CellTable = {
+  columns: string[];
+  index: string[];
+  rows: Array<Array<string | number | boolean | null>>;
+  indexName?: string | null;
+  totalRows: number;
+  totalCols: number;
+  truncated: boolean;
+  kind: "dataframe" | "series";
+};
+
 export type CellExecutionResult = {
   stdout: string;
   stderr: string;
   images: string[]; // base64 PNG data URIs
+  tables: CellTable[];
   error: string | null;
   durationMs: number;
   metrics: ExtractedMetric[];
@@ -284,13 +296,74 @@ export async function runNotebookCell(
   pyodide.globals.set("__omnix_user_code__", cleanedCode);
 
   const rawJson = (await pyodide.runPythonAsync(`
-import ast, io, json, base64, traceback, contextlib
+import ast, io, json, math, base64, traceback, contextlib
 import matplotlib.pyplot as plt
 
 _stdout = io.StringIO()
 _stderr = io.StringIO()
 _error = None
 _images = []
+_tables = []
+
+def _omnix_serialize_val(v):
+    if v is None:
+        return None
+    try:
+        import pandas as _pd
+        if _pd.isna(v):
+            return None
+    except Exception:
+        pass
+    if isinstance(v, bool):
+        return bool(v)
+    if isinstance(v, (int,)):
+        return int(v)
+    if isinstance(v, (float,)):
+        if math.isnan(v) or math.isinf(v):
+            return None
+        return round(float(v), 6)
+    # numpy scalars
+    if hasattr(v, "item"):
+        try:
+            return _omnix_serialize_val(v.item())
+        except Exception:
+            pass
+    return str(v)
+
+def _omnix_extract_table(obj):
+    try:
+        import pandas as _pd
+        is_df = isinstance(obj, _pd.DataFrame)
+        is_series = isinstance(obj, _pd.Series)
+        if not is_df and not is_series:
+            return None
+        kind = "dataframe" if is_df else "series"
+        if is_series:
+            col_name = str(obj.name) if obj.name is not None else "value"
+            df = obj.to_frame(name=col_name)
+        else:
+            df = obj
+        total_rows = int(df.shape[0])
+        total_cols = int(df.shape[1])
+        max_rows = 50
+        max_cols = 20
+        sliced = df.iloc[:max_rows, :max_cols]
+        columns = [str(c) for c in sliced.columns]
+        index = [str(i) for i in sliced.index]
+        rows = [[_omnix_serialize_val(val) for val in row] for row in sliced.values.tolist()]
+        index_name = str(df.index.name) if df.index.name is not None else None
+        return {
+            "columns": columns,
+            "index": index,
+            "rows": rows,
+            "indexName": index_name,
+            "totalRows": total_rows,
+            "totalCols": total_cols,
+            "truncated": total_rows > max_rows or total_cols > max_cols,
+            "kind": kind,
+        }
+    except Exception:
+        return None
 
 plt.close("all")
 try:
@@ -302,7 +375,10 @@ try:
                 exec(compile(_tree, "<cell>", "exec"), globals())
             _result = eval(compile(_last_expr, "<cell>", "eval"), globals())
             if _result is not None:
-                if hasattr(_result, "to_string"):
+                _tbl = _omnix_extract_table(_result)
+                if _tbl is not None:
+                    _tables.append(_tbl)
+                elif hasattr(_result, "to_string"):
                     try:
                         print(_result.to_string(max_rows=20, max_cols=20))
                     except TypeError:
@@ -325,6 +401,7 @@ json.dumps({
     "stdout": _stdout.getvalue(),
     "stderr": _stderr.getvalue(),
     "images": _images,
+    "tables": _tables,
     "error": _error,
 })
 `)) as string;
@@ -333,6 +410,7 @@ json.dumps({
     stdout: string;
     stderr: string;
     images: string[];
+    tables?: CellTable[];
     error: string | null;
   };
 
@@ -340,6 +418,7 @@ json.dumps({
     stdout: parsed.stdout,
     stderr: parsed.stderr,
     images: parsed.images,
+    tables: parsed.tables ?? [],
     error: parsed.error,
     durationMs: Math.round(performance.now() - started),
     metrics: extractMetricsFromOutput(parsed.stdout),
