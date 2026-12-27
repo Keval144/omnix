@@ -47,7 +47,7 @@ export const metadata: Metadata = {
     type: "website",
     images: [
       {
-        url: "/twiitercard.png",
+        url: "/twiitercard.jpg",
         width: 1200,
         height: 630,
         alt: "Omnix - AI Data Science & ML Notebook Platform",
@@ -61,7 +61,7 @@ export const metadata: Metadata = {
     title: "Omnix - AI Data Science & ML Notebook Platform",
     description:
       "Upload datasets, chat with an AI data science assistant, and export structured Jupyter (.ipynb) notebooks.",
-    images: ["/twiitercard.png"],
+    images: ["/twiitercard.jpg"],
   },
   robots: {
     index: true,
