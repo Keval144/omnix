@@ -181,7 +181,7 @@ export const ChatMessage = memo(function ChatMessage({
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                   <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  {message.notebookAction.title}
+                  Generate Notebook v{message.notebookAction.next_version}
                 </p>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {message.notebookAction.summary}
@@ -217,13 +217,19 @@ export const ChatMessage = memo(function ChatMessage({
           </div>
         )}
 
-        <div className="flex items-center gap-2 pt-0.5 text-[10.5px] text-muted-foreground/75">
+        <div
+          className={`flex items-center gap-2 pt-0.5 text-[10.5px] text-muted-foreground/75 transition-opacity ${
+            isFailed || isCancelled
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+          }`}
+        >
           {message.content && (
             <button
               type="button"
               onClick={handleCopyMessage}
               aria-label="Copy response"
-              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground"
             >
               {copied ? (
                 <>

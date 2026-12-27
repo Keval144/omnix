@@ -4,7 +4,12 @@ export type Project = {
   dataset_path: string | null;
   dataset_file_name: string | null;
   notebook_path: string | null;
-  metadata?: { name?: string; description?: string; tags?: string[] };
+  metadata?: {
+    name?: string;
+    description?: string;
+    tags?: string[];
+    notebook_preferences?: string[];
+  };
   share_token?: string | null;
   is_public?: boolean;
   created_at: string;

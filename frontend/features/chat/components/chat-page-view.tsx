@@ -444,6 +444,46 @@ export function ChatPageView() {
 
   const colCount = datasetSummary?.summary?.columns;
 
+  const openGenerateDialogWithPreferences = () => {
+    const projectPrefs = Array.isArray(project?.metadata?.notebook_preferences)
+      ? project.metadata.notebook_preferences
+      : [];
+    const sessionMeta = sessionInfo?.project_metadata as
+      | { notebook_preferences?: string[] }
+      | null
+      | undefined;
+    const sessionPrefs = Array.isArray(sessionMeta?.notebook_preferences)
+      ? sessionMeta.notebook_preferences
+      : [];
+    const latestChatPrefs =
+      [...messages].reverse().find((m) => m.notebookAction?.preferences?.length)
+        ?.notebookAction?.preferences ?? [];
+
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of [...projectPrefs, ...sessionPrefs, ...latestChatPrefs]) {
+      const clean = String(raw || "").trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        merged.push(clean);
+      }
+    }
+
+    setPrefilledNotebookOptions(
+      merged.length > 0
+        ? {
+            target_column: null,
+            problem_type: null,
+            instructions:
+              merged.length === 1
+                ? merged[0]
+                : merged.map((p) => `- ${p}`).join("\n"),
+          }
+        : null,
+    );
+    setIsGenerateDialogOpen(true);
+  };
+
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-hidden py-2 pt-4 lg:flex-row lg:gap-0">
       <ProjectSidebar
@@ -456,7 +496,7 @@ export function ChatPageView() {
         isGenerating={isGenerating}
         isUploading={isUploadingDataset}
         loadingSampleId={loadingSampleId}
-        onGenerateNotebook={() => setIsGenerateDialogOpen(true)}
+        onGenerateNotebook={openGenerateDialogWithPreferences}
         onDownload={handleDownload}
         onUploadDataset={handleUploadDataset}
         onUseSampleDataset={handleUseSampleDataset}
@@ -680,7 +720,7 @@ export function ChatPageView() {
                 hasDataset={hasDataset}
                 datasetSummary={datasetSummary}
                 isGenerating={isGenerating}
-                onOpenGenerateDialog={() => setIsGenerateDialogOpen(true)}
+                onOpenGenerateDialog={openGenerateDialogWithPreferences}
                 onOpenEda={() => setActiveTab("eda")}
               />
             </div>

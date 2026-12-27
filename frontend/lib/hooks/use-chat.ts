@@ -322,7 +322,13 @@ export function useChat(projectId: string | null) {
                     enqueueDelta(parsed.text);
                     continue;
                   }
-                  if (parsed.type === "sources") {
+                  if (
+                    parsed.type === "sources" ||
+                    parsed.type === "experiment_status" ||
+                    parsed.type === "experiment_results" ||
+                    parsed.type === "experiment_result" ||
+                    parsed.type === "preference_saved"
+                  ) {
                     continue;
                   }
                   if (parsed.type === "notebook_action" && parsed.action) {
@@ -383,6 +389,13 @@ export function useChat(projectId: string | null) {
 
                     activeUserId = newUserId;
                     activeAssistantId = newAssistantId;
+                    continue;
+                  }
+                  // Any other typed JSON control frame is metadata, never visible chat text.
+                  if (
+                    typeof parsed.type === "string" &&
+                    parsed.type !== "delta"
+                  ) {
                     continue;
                   }
                 } catch {

@@ -2,10 +2,16 @@
 
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  GraduationCap,
   HelpCircle,
+  RotateCcw,
   ShieldAlert,
   Sigma,
+  Volume2,
+  VolumeX,
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -219,62 +225,234 @@ function buildDatasetQuizzes(eda: DatasetEdaResponse): DatasetQuiz[] {
     });
   }
 
+  // Ensure at least 3 quiz questions are always shown, even without numeric correlations.
+  if (quizzes.length < 3) {
+    const idCol = eda.column_profiles.find((c) => c.semantic_type === "id");
+    quizzes.push(
+      idCol
+        ? {
+            question: `Column "${idCol.name}" looks like a unique ID. What usually happens if you leave it in a tree model?`,
+            options: [
+              "It improves generalization on brand-new users",
+              "The model can memorize row identifiers and overfit",
+              "It automatically scales all other columns",
+              "Nothing — ID columns are ignored by default",
+            ],
+            answerIndex: 1,
+            explanation:
+              "High-cardinality identifiers have no real predictive pattern for unseen data, so models split on them to memorize training rows.",
+          }
+        : {
+            question: `Before trusting a single train/test score on "${eda.file_name}" (${eda.rows.toLocaleString()} rows), what is the strongest validation upgrade?`,
+            options: [
+              "Train and evaluate on the exact same dataset",
+              "Use k-fold cross-validation to measure score variance across splits",
+              "Keep re-splitting random seeds until the highest score appears",
+              "Drop half the features randomly before scoring",
+            ],
+            answerIndex: 1,
+            explanation:
+              "Cross-validation shows both average performance and stability across folds, preventing you from being fooled by one lucky split.",
+          },
+    );
+  }
+
   return quizzes;
 }
 
-function QuizCard({ quiz, index }: { quiz: DatasetQuiz; index: number }) {
-  const [selected, setSelected] = useState<number | null>(null);
+function playQuizFeedbackSound(isCorrect: boolean) {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isCorrect ? "sine" : "triangle";
+    osc.frequency.setValueAtTime(isCorrect ? 523.25 : 220, ctx.currentTime);
+    if (isCorrect) {
+      osc.frequency.exponentialRampToValueAtTime(659.25, ctx.currentTime + 0.1);
+    } else {
+      osc.frequency.exponentialRampToValueAtTime(165, ctx.currentTime + 0.14);
+    }
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.24);
+  } catch {
+    // Web Audio unavailable
+  }
+}
+
+function QuizStepper({ quizzes }: { quizzes: DatasetQuiz[] }) {
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [soundOn, setSoundOn] = useState(true);
+
+  const total = quizzes.length;
+  const safeIdx = Math.min(currentIdx, Math.max(0, total - 1));
+  const quiz = quizzes[safeIdx];
+  if (!quiz) return null;
+
+  const selected = answers[safeIdx] ?? null;
+  const answeredCount = Object.keys(answers).length;
+
+  const handleSelect = (idx: number) => {
+    if (selected !== null) return;
+    setAnswers((prev) => ({ ...prev, [safeIdx]: idx }));
+    if (soundOn) {
+      playQuizFeedbackSound(idx === quiz.answerIndex);
+    }
+  };
 
   return (
-    <div className="rounded-xl border bg-card p-4">
-      <div className="mb-2.5 flex items-start gap-2">
-        <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-        <p className="text-xs font-semibold leading-relaxed text-foreground">
-          Q{index + 1}. {quiz.question}
-        </p>
+    <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-2xs sm:p-6">
+      {/* Header matching Check your understanding layout */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <GraduationCap className="h-5 w-5 text-primary" />
+          <h4 className="text-base font-semibold tracking-tight text-foreground">
+            Check your understanding
+          </h4>
+        </div>
+        <div className="flex items-center gap-2">
+          {answeredCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setAnswers({});
+                setCurrentIdx(0);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Restart
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSoundOn((prev) => !prev)}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            aria-pressed={soundOn}
+          >
+            {soundOn ? (
+              <Volume2 className="h-3.5 w-3.5" />
+            ) : (
+              <VolumeX className="h-3.5 w-3.5" />
+            )}
+            <span>{soundOn ? "Sound on" : "Muted"}</span>
+          </button>
+          <span className="rounded-full border border-border/80 bg-background px-2.5 py-0.5 font-mono text-xs font-medium text-muted-foreground">
+            {safeIdx + 1}/{total}
+          </span>
+        </div>
       </div>
-      <div className="space-y-1.5">
+
+      {/* Segmented progress bar */}
+      <div
+        className="mt-4 grid gap-2"
+        style={{ gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` }}
+      >
+        {quizzes.map((q, i) => {
+          const isCurrent = i === safeIdx;
+          const isAnswered = answers[i] !== undefined;
+          const isRight = isAnswered && answers[i] === q.answerIndex;
+          const segClass = isCurrent
+            ? "bg-primary"
+            : isAnswered
+              ? isRight
+                ? "bg-emerald-500/80"
+                : "bg-destructive/80"
+              : "bg-muted";
+          return (
+            <button
+              key={q.question}
+              type="button"
+              aria-label={`Go to question ${i + 1}`}
+              onClick={() => setCurrentIdx(i)}
+              className={`h-1 cursor-pointer rounded-full transition-colors ${segClass}`}
+            />
+          );
+        })}
+      </div>
+
+      {/* Question */}
+      <p className="mt-5 mb-4 text-sm font-semibold leading-snug text-foreground">
+        <span className="mr-1.5 font-mono text-muted-foreground">
+          {safeIdx + 1}.
+        </span>
+        {quiz.question}
+      </p>
+
+      {/* Options */}
+      <div className="space-y-2.5">
         {quiz.options.map((opt, idx) => {
           const reveal = selected !== null;
           const isCorrect = idx === quiz.answerIndex;
           const isPicked = selected === idx;
           let cls =
-            "border-border/80 bg-background hover:border-primary/40 hover:bg-primary/5";
+            "border-border/80 bg-background text-foreground hover:border-primary/45 hover:bg-primary/5";
           if (reveal && isCorrect) {
             cls =
-              "border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+              "border-emerald-500/70 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
           } else if (reveal && isPicked && !isCorrect) {
-            cls = "border-destructive/60 bg-destructive/10 text-destructive";
+            cls = "border-destructive/70 bg-destructive/10 text-destructive";
           }
           return (
             <button
               key={opt}
               type="button"
-              onClick={() => setSelected(idx)}
-              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${cls}`}
+              disabled={reveal}
+              onClick={() => handleSelect(idx)}
+              className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-xs font-medium transition-colors sm:text-[13px] ${
+                reveal ? "cursor-default" : "cursor-pointer"
+              } ${cls}`}
             >
-              <span>
-                <span className="mr-1.5 font-mono font-semibold opacity-70">
-                  {String.fromCharCode(65 + idx)}.
-                </span>
-                {opt}
-              </span>
+              <span>{opt}</span>
               {reveal && isCorrect && (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
               )}
               {reveal && isPicked && !isCorrect && (
-                <XCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+                <XCircle className="h-4 w-4 shrink-0 text-destructive" />
               )}
             </button>
           );
         })}
       </div>
+
       {selected !== null && (
-        <p className="mt-2.5 rounded-lg bg-muted/60 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
-          <span className="font-semibold text-foreground">Takeaway: </span>
+        <p className="mt-3.5 rounded-xl border border-border/70 bg-muted/40 px-4 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          <span className="font-semibold text-foreground">Why: </span>
           {quiz.explanation}
         </p>
       )}
+
+      {/* Footer Back / Next */}
+      <div className="mt-5 flex items-center justify-between gap-3">
+        <button
+          type="button"
+          disabled={safeIdx === 0}
+          onClick={() => setCurrentIdx((prev) => Math.max(0, prev - 1))}
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-muted/50 px-4 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back
+        </button>
+
+        <button
+          type="button"
+          disabled={safeIdx >= total - 1}
+          onClick={() => setCurrentIdx((prev) => Math.min(total - 1, prev + 1))}
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Next
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
     </div>
   );
 }
@@ -339,11 +517,7 @@ export function EdaMentorPanels({ eda }: { eda: DatasetEdaResponse }) {
             Quick Mentor Check (Based on Your Data)
           </h3>
         </div>
-        <div className="grid gap-3 lg:grid-cols-3">
-          {quizzes.map((quiz, idx) => (
-            <QuizCard key={quiz.question} quiz={quiz} index={idx} />
-          ))}
-        </div>
+        <QuizStepper quizzes={quizzes} />
       </section>
 
       {/* Formula & ML Glossary Peeks (O14) */}

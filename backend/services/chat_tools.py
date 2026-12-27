@@ -210,7 +210,11 @@ def build_notebook_action_payload(
             combined_parts.append(clean_extra)
 
     combined_instructions = "\n".join(f"- {part}" for part in combined_parts) if combined_parts else None
-    resolved_title = (title or f"Generate Notebook v{next_version}").strip()
+    raw_title = (title or "").strip()
+    if raw_title and re.search(r"\bv\d+\b", raw_title, re.I):
+        resolved_title = re.sub(r"\bv\d+\b", f"v{next_version}", raw_title, flags=re.I)
+    else:
+        resolved_title = f"Generate Notebook v{next_version}"
     resolved_summary = (
         summary.strip()
         if summary and summary.strip()

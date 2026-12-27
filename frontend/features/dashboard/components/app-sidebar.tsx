@@ -245,8 +245,9 @@ export function AppSidebar({
                               e.preventDefault();
                               void handleSaveRename(project);
                             }}
-                            className="flex items-center gap-1 rounded-md border border-primary/50 bg-background px-1.5 py-1"
+                            className="flex items-center gap-1.5 rounded-md border border-primary/50 bg-background px-2 py-1"
                           >
+                            <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <Input
                               ref={editInputRef}
                               type="text"

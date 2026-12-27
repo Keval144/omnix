@@ -316,66 +316,76 @@ export function ChatInput({
             className="max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-[14.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/75 disabled:cursor-not-allowed disabled:opacity-60"
           />
 
-          <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
-            <div className="hidden items-center gap-2 text-[11px] text-muted-foreground/75 sm:flex">
-              <span className="inline-flex items-center gap-1">
-                <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                  {shortcutLabel}
-                </kbd>
-                <span>focus</span>
-              </span>
-              <span className="text-border">·</span>
-              <span className="inline-flex items-center gap-1">
-                <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                  /
-                </kbd>
-                <span>commands</span>
-              </span>
-              {columns.length > 0 && (
-                <>
-                  <span className="text-border">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                      @
-                    </kbd>
-                    <span>column</span>
-                  </span>
-                </>
-              )}
-              <span className="text-border">·</span>
-              <span className="inline-flex items-center gap-1">
-                <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                  ⇧↵
-                </kbd>
-                <span>new line</span>
-              </span>
-            </div>
-            <div className="sm:hidden" />
-
-            <div className="flex items-center gap-1.5">
-              {value.length > 0 && (
-                <span className="font-mono text-[10px] text-muted-foreground/60">
-                  {value.length.toLocaleString()}
+          <div className="flex items-center justify-between gap-3 px-3 pt-1 pb-2.5">
+            {value.length === 0 ? (
+              <div className="hidden min-w-0 items-center gap-2 text-[11px] text-muted-foreground/75 sm:flex">
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                    {shortcutLabel}
+                  </kbd>
+                  <span>focus</span>
                 </span>
-              )}
+                <span className="text-border">·</span>
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                    /
+                  </kbd>
+                  <span>commands</span>
+                </span>
+                {columns.length > 0 && (
+                  <>
+                    <span className="text-border">·</span>
+                    <span className="inline-flex shrink-0 items-center gap-1">
+                      <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                        @
+                      </kbd>
+                      <span>column</span>
+                    </span>
+                  </>
+                )}
+                <span className="text-border">·</span>
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  <kbd className="rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                    ⇧↵
+                  </kbd>
+                  <span>new line</span>
+                </span>
+              </div>
+            ) : (
+              <span className="font-mono text-[10.5px] text-muted-foreground/60">
+                {value.length.toLocaleString()} chars
+              </span>
+            )}
+
+            <div className="ml-auto flex shrink-0 items-center gap-2">
               {isStreaming && value.trim() && (
                 <button
                   type="submit"
-                  aria-label="Queue message"
+                  aria-label="Queue next prompt"
                   title="Queue follow-up prompt (Enter)"
-                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground shadow-xs transition-all hover:opacity-90 active:scale-95"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11.5px] font-semibold whitespace-nowrap text-primary-foreground shadow-xs transition-all hover:opacity-90 active:scale-95"
                 >
-                  <Clock className="h-3 w-3" />
-                  Queue
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                  <span>Queue next</span>
                 </button>
+              )}
+              {isStreaming && value.trim() && onStop && (
+                <span
+                  aria-hidden="true"
+                  className="h-4 w-px shrink-0 bg-border"
+                />
               )}
               {isStreaming && onStop ? (
                 <button
                   type="button"
-                  onClick={onStop}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onStop();
+                  }}
                   aria-label="Stop generating"
                   title="Stop generating"
-                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-90 active:scale-95"
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-background text-foreground shadow-2xs transition-all hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive active:scale-95"
                 >
                   <Square className="h-3 w-3 fill-current" />
                 </button>

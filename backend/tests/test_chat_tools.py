@@ -39,6 +39,7 @@ def test_preferences_extract_merge_remove_and_dedupe():
 def test_build_notebook_action_payload_combines_preferences():
     action = build_notebook_action_payload(
         next_version=3,
+        title="Generate Notebook v2",
         preferences=["Do not include testing section", "Use XGBoost"],
         summary="Build v3 without testing using XGBoost.",
         target_column="cardio",

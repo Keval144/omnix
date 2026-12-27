@@ -102,8 +102,13 @@ function QuizBlock({ quiz }: { quiz: QuizPayload }) {
             <button
               key={option}
               type="button"
-              onClick={() => setSelected(idx)}
-              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${stateCls}`}
+              disabled={reveal}
+              onClick={() => {
+                if (!reveal) setSelected(idx);
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                reveal ? "cursor-default" : "cursor-pointer"
+              } ${stateCls}`}
             >
               <span className="flex items-center gap-2">
                 <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-muted/60 font-mono text-[10px]">
