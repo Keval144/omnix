@@ -55,6 +55,7 @@ function createClientMessageId(): string {
 
 type StreamMetaPayload = {
   type?: string;
+  text?: string;
   message_id?: string;
   assistant_message_id?: string;
   session_id?: string;
@@ -81,10 +82,10 @@ export function useChat(projectId: string | null) {
   }, []);
 
   const loadHistory = useCallback(
-    async (cursorToLoad?: string, limit = 20) => {
+    async (cursorToLoad?: string, limit = 20, signal?: AbortSignal) => {
       if (!projectId) return { items: [], next_cursor: null, has_more: false };
 
-      return getChatHistory(projectId, cursorToLoad, limit);
+      return getChatHistory(projectId, cursorToLoad, limit, signal);
     },
     [projectId],
   );
@@ -114,10 +115,17 @@ export function useChat(projectId: string | null) {
     setCursor(null);
     setHasMore(false);
 
+    const historyAbortController = new AbortController();
+
     const fetchHistory = async () => {
       setIsLoadingHistory(true);
       try {
-        const data = await loadHistory(undefined, 20);
+        const data = await loadHistory(
+          undefined,
+          20,
+          historyAbortController.signal,
+        );
+        if (historyAbortController.signal.aborted) return;
         const normalized = sortMessages(
           data.items.map(normalizeMessage).reverse(),
         );
@@ -130,14 +138,26 @@ export function useChat(projectId: string | null) {
           fetchSessionInfo(newSessionId);
         }
       } catch (error) {
+        if (
+          historyAbortController.signal.aborted ||
+          (error instanceof DOMException && error.name === "AbortError")
+        ) {
+          return;
+        }
         console.error("Failed to load chat history:", error);
       } finally {
-        setIsLoadingHistory(false);
-        isInitialLoad.current = false;
+        if (!historyAbortController.signal.aborted) {
+          setIsLoadingHistory(false);
+          isInitialLoad.current = false;
+        }
       }
     };
 
     fetchHistory();
+
+    return () => {
+      historyAbortController.abort();
+    };
   }, [projectId, loadHistory, fetchSessionInfo]);
 
   const loadMore = useCallback(async () => {
@@ -220,87 +240,128 @@ export function useChat(projectId: string | null) {
         let buffer = "";
         let sawMeta = false;
         let receivedError: string | null = null;
+        let pendingDelta = "";
+        let rafId: number | null = null;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const events = buffer.split("\n\n");
-          buffer = events.pop() ?? "";
-
-          for (const rawEvent of events) {
-            const dataLines = rawEvent
-              .split("\n")
-              .filter((line) => line.startsWith("data:"))
-              .map((line) => line.slice(5).replace(/^ /, ""));
-
-            if (dataLines.length === 0) continue;
-            const data = dataLines.join("\n");
-
-            if (data === "[DONE]") {
-              continue;
-            }
-
-            if (data.startsWith("{")) {
-              try {
-                const parsed = JSON.parse(data) as StreamMetaPayload;
-                if (parsed.error) {
-                  receivedError = parsed.error;
-                  continue;
-                }
-                if (!sawMeta && parsed.session_id && parsed.message_id) {
-                  sawMeta = true;
-                  const metaSessionId = parsed.session_id;
-                  activeSessionId = metaSessionId;
-                  const newUserId = parsed.message_id;
-                  const newAssistantId =
-                    parsed.assistant_message_id || activeAssistantId;
-
-                  if (!sessionId) {
-                    setSessionId(metaSessionId);
-                  }
-
-                  setMessages((prev) =>
-                    prev.map((m) => {
-                      if (m.message_id === activeUserId) {
-                        return {
-                          ...m,
-                          message_id: newUserId,
-                          session_id: metaSessionId,
-                          seq_num: parsed.seq_num,
-                          created_at: parsed.created_at || m.created_at,
-                        };
-                      }
-                      if (m.message_id === activeAssistantId) {
-                        return {
-                          ...m,
-                          message_id: newAssistantId,
-                          session_id: metaSessionId,
-                          seq_num: parsed.assistant_seq_num,
-                        };
-                      }
-                      return m;
-                    }),
-                  );
-
-                  activeUserId = newUserId;
-                  activeAssistantId = newAssistantId;
-                  continue;
-                }
-              } catch {
-                // Not JSON metadata; treat as streamed text chunk below.
-              }
-            }
-
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.message_id === activeAssistantId
-                  ? { ...m, content: m.content + data }
-                  : m,
-              ),
-            );
+        const flushPendingDelta = () => {
+          if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
           }
+          if (!pendingDelta) return;
+          const chunkToAppend = pendingDelta;
+          pendingDelta = "";
+          const targetId = activeAssistantId;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.message_id === targetId
+                ? { ...m, content: m.content + chunkToAppend }
+                : m,
+            ),
+          );
+        };
+
+        const enqueueDelta = (text: string) => {
+          pendingDelta += text;
+          if (rafId === null) {
+            rafId = requestAnimationFrame(() => {
+              rafId = null;
+              flushPendingDelta();
+            });
+          }
+        };
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const events = buffer.split("\n\n");
+            buffer = events.pop() ?? "";
+
+            for (const rawEvent of events) {
+              const dataLines = rawEvent
+                .split("\n")
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => line.slice(5).replace(/^ /, ""));
+
+              if (dataLines.length === 0) continue;
+              const data = dataLines.join("\n");
+
+              if (data === "[DONE]") {
+                continue;
+              }
+
+              if (data.startsWith("{")) {
+                try {
+                  const parsed = JSON.parse(data) as StreamMetaPayload;
+                  if (
+                    parsed.type === "delta" &&
+                    typeof parsed.text === "string"
+                  ) {
+                    enqueueDelta(parsed.text);
+                    continue;
+                  }
+                  if (parsed.error) {
+                    receivedError = parsed.error;
+                    continue;
+                  }
+                  if (
+                    !sawMeta &&
+                    (parsed.type === "meta" ||
+                      (parsed.session_id && parsed.message_id)) &&
+                    parsed.session_id &&
+                    parsed.message_id
+                  ) {
+                    sawMeta = true;
+                    const metaSessionId = parsed.session_id;
+                    activeSessionId = metaSessionId;
+                    const newUserId = parsed.message_id;
+                    const newAssistantId =
+                      parsed.assistant_message_id || activeAssistantId;
+
+                    if (!sessionId) {
+                      setSessionId(metaSessionId);
+                    }
+
+                    setMessages((prev) =>
+                      prev.map((m) => {
+                        if (m.message_id === activeUserId) {
+                          return {
+                            ...m,
+                            message_id: newUserId,
+                            session_id: metaSessionId,
+                            seq_num: parsed.seq_num,
+                            created_at: parsed.created_at || m.created_at,
+                          };
+                        }
+                        if (m.message_id === activeAssistantId) {
+                          return {
+                            ...m,
+                            message_id: newAssistantId,
+                            session_id: metaSessionId,
+                            seq_num: parsed.assistant_seq_num,
+                          };
+                        }
+                        return m;
+                      }),
+                    );
+
+                    activeUserId = newUserId;
+                    activeAssistantId = newAssistantId;
+                    continue;
+                  }
+                } catch {
+                  // Not JSON metadata; treat as raw streamed text chunk below.
+                }
+              }
+
+              enqueueDelta(data);
+            }
+          }
+        } finally {
+          flushPendingDelta();
         }
 
         if (receivedError) {

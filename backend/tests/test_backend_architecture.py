@@ -287,7 +287,7 @@ async def test_bounded_session_cache_eviction():
 
 @pytest.mark.asyncio
 async def test_chat_stream_releases_db_session_and_persists_message(db_session_factory, seeded_project):
-    async def fake_stream(prompt, system_prompt):
+    async def fake_stream(prompt, system_prompt, usage_out=None):
         yield "Hello "
         await asyncio.sleep(0.01)
         yield "world"
@@ -325,7 +325,7 @@ async def test_chat_stream_releases_db_session_and_persists_message(db_session_f
 
 @pytest.mark.asyncio
 async def test_chat_stream_preserves_partial_content_on_error(db_session_factory, seeded_project):
-    async def failing_stream(prompt, system_prompt):
+    async def failing_stream(prompt, system_prompt, usage_out=None):
         yield "Partial "
         raise RuntimeError("Upstream disconnected")
 
@@ -356,7 +356,10 @@ async def test_chat_stream_preserves_partial_content_on_error(db_session_factory
 async def test_chat_seq_num_keyset_pagination_and_idempotency(db_session_factory, seeded_project):
     async with db_session_factory() as session:
         chat_svc = ChatService(session)
-        with patch("services.chat_service.IFlowClient.generate_async", new=AsyncMock(return_value="Reply")):
+        with patch(
+            "services.chat_service.IFlowClient.generate_with_usage_async",
+            new=AsyncMock(return_value=("Reply", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})),
+        ):
             s1, u1, a1 = await chat_svc.create_message(
                 seeded_project.project_id,
                 seeded_project.user_id,
@@ -557,6 +560,7 @@ async def test_s3_presign_confirm_notebook_and_cleanup(db_session_factory, seede
         with (
             patch("utils.storage.get_s3_client", return_value=FakeS3Client()),
             patch("db.session.SessionLocal", db_session_factory),
+            patch("utils.rate_limiter.check_rate_limit", new=AsyncMock(return_value=True)),
         ):
             transport = ASGITransport(app=app)
             async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -594,8 +598,8 @@ async def test_s3_presign_confirm_notebook_and_cleanup(db_session_factory, seede
                 assert "fake-tigris.example" in ds_url_res.json()["download_url"]
 
                 ds_dl_res = await client.get(f"/datasets/{seeded_project.project_id}/download")
-                assert ds_dl_res.status_code == 200
-                assert ds_dl_res.content == b"x,y\n1,0\n2,1\n3,0\n"
+                assert ds_dl_res.status_code == 307
+                assert "fake-tigris.example" in ds_dl_res.headers["location"]
 
                 with patch(
                     "services.notebook_service.IFlowClient.generate_async",
@@ -619,8 +623,8 @@ async def test_s3_presign_confirm_notebook_and_cleanup(db_session_factory, seede
                 assert "fake-tigris.example" in nb_url_res.json()["download_url"]
 
                 nb_dl_res = await client.get("/notebook/download", params={"notebook_path": latest_nb_path})
-                assert nb_dl_res.status_code == 200
-                assert nb_dl_res.json()["nbformat"] == 4
+                assert nb_dl_res.status_code == 307
+                assert "fake-tigris.example" in nb_dl_res.headers["location"]
     finally:
         app.dependency_overrides.clear()
         get_settings.cache_clear()
@@ -714,6 +718,10 @@ async def test_project_limit_is_ten(db_session_factory, seeded_project):
 
 @pytest.mark.asyncio
 async def test_p1_notebook_list_detail_and_generation_options(db_session_factory, seeded_project):
+    from utils.rate_limiter import _rate_limiters
+
+    _rate_limiters.clear()
+
     async def override_db():
         async with db_session_factory() as s:
             yield s
@@ -865,3 +873,159 @@ async def test_p1_dataset_summary_and_sample_datasets(db_session_factory, seeded
     finally:
         app.dependency_overrides.clear()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_p0_sse_json_delta_idempotency_and_error_billing(db_session_factory, seeded_project):
+    from uuid import UUID
+    from models.token import UserProjectToken
+
+    calls = {"count": 0}
+
+    async def markdown_stream(prompt, system_prompt, usage_out=None):
+        calls["count"] += 1
+        if usage_out is not None:
+            usage_out.update({"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20})
+        yield "Line 1\n\n"
+        yield '{"not":"meta"}'
+
+    async with db_session_factory() as req_session:
+        chat_svc = ChatService(req_session)
+        with (
+            patch("services.chat_service.SessionLocal", db_session_factory),
+            patch("services.chat_service.IFlowClient.generate_stream_async", side_effect=markdown_stream),
+        ):
+            events = [
+                e
+                async for e in chat_svc.create_message_stream(
+                    seeded_project.project_id,
+                    seeded_project.user_id,
+                    "Tell me something",
+                    None,
+                    client_message_id="stream-idem-1",
+                )
+            ]
+
+    meta_event = json.loads(events[0].removeprefix("data: ").strip())
+    delta_events = [
+        json.loads(e.removeprefix("data: ").strip())
+        for e in events[1:-1]
+    ]
+    assert meta_event["type"] == "meta"
+    assert delta_events == [
+        {"type": "delta", "text": "Line 1\n\n"},
+        {"type": "delta", "text": '{"not":"meta"}'},
+    ]
+    assert calls["count"] == 1
+
+    # Replay with same client_message_id does not re-invoke LLM or duplicate messages
+    async with db_session_factory() as req_session:
+        chat_svc = ChatService(req_session)
+        with (
+            patch("services.chat_service.SessionLocal", db_session_factory),
+            patch("services.chat_service.IFlowClient.generate_stream_async", side_effect=markdown_stream),
+        ):
+            replay_events = [
+                e
+                async for e in chat_svc.create_message_stream(
+                    seeded_project.project_id,
+                    seeded_project.user_id,
+                    "Tell me something",
+                    UUID(meta_event["session_id"]),
+                    client_message_id="stream-idem-1",
+                )
+            ]
+    assert calls["count"] == 1
+    assert any(json.loads(e.removeprefix("data: ").strip()).get("type") == "delta" for e in replay_events[1:-1])
+
+    # Token usage used provider-reported total_tokens (20)
+    async with db_session_factory() as verify_session:
+        tok = await verify_session.scalar(
+            select(UserProjectToken).where(
+                UserProjectToken.user_id == seeded_project.user_id,
+                UserProjectToken.project_id == seeded_project.project_id,
+            )
+        )
+        assert tok is not None
+        assert tok.total_tokens_used == 20
+
+
+@pytest.mark.asyncio
+async def test_p0_error_classifier_and_rate_limiter_cost():
+    from uuid import uuid4
+    from utils.error_handlers import ERROR_MAPPING, ErrorType, classify_error
+    from utils.rate_limiter import check_rate_limit
+
+    assert ERROR_MAPPING[classify_error(RuntimeError("429 Too Many Requests"))][0] == 429
+    assert ERROR_MAPPING[classify_error(RuntimeError("401 Unauthorized API key"))][0] == 401
+    assert ERROR_MAPPING[classify_error(RuntimeError("504 Gateway Timeout"))][0] == 504
+    assert classify_error(RuntimeError("Request timed out")) == ErrorType.LLM_TIMEOUT
+
+    with patch("utils.rate_limiter.get_redis_client", return_value=None):
+        rl_name = f"test_rl_{uuid4()}"
+        assert await check_rate_limit(rl_name, "user-a", rate=3, per=60, cost=1) is True
+        assert await check_rate_limit(rl_name, "user-a", rate=3, per=60, cost=1) is True
+        assert await check_rate_limit(rl_name, "user-a", rate=3, per=60, cost=1) is True
+        assert await check_rate_limit(rl_name, "user-a", rate=3, per=60, cost=1) is False
+        # Separate user key is unaffected
+        assert await check_rate_limit(rl_name, "user-b", rate=3, per=60, cost=1) is True
+
+
+def test_p1_db_sslmode_resolution():
+    from db.session import _build_async_database_url
+
+    url_local, ssl_local = _build_async_database_url("postgresql://user:pass@localhost:5432/omnix")
+    assert url_local.startswith("postgresql+asyncpg://")
+    assert ssl_local is False
+
+    url_disable, ssl_disable = _build_async_database_url(
+        "postgresql://user:pass@db.example.com:5432/omnix?sslmode=disable"
+    )
+    assert "sslmode=" not in url_disable
+    assert ssl_disable is False
+
+    url_req, ssl_req = _build_async_database_url(
+        "postgresql://user:pass@db.example.com:5432/omnix?sslmode=require"
+    )
+    assert "sslmode=" not in url_req
+    assert ssl_req is True
+
+    _, ssl_remote_default = _build_async_database_url("postgresql://user:pass@db.neon.tech:5432/omnix")
+    assert ssl_remote_default is True
+
+
+@pytest.mark.asyncio
+async def test_p1_versioned_chat_cache_invalidation():
+    from uuid import uuid4
+    from utils.chat_cache import (
+        get_cached_session_messages,
+        invalidate_chat_cache,
+        set_cached_session_messages,
+    )
+
+    store: dict[str, str] = {}
+
+    class FakeRedis:
+        async def get(self, key: str):
+            return store.get(key)
+
+        async def set(self, key: str, value: str, ex: int | None = None):
+            store[key] = value
+
+        async def incr(self, key: str):
+            new_val = int(store.get(key, "0")) + 1
+            store[key] = str(new_val)
+            return new_val
+
+        async def delete(self, *keys: str):
+            for k in keys:
+                store.pop(k, None)
+
+    sid = uuid4()
+    with patch("utils.chat_cache.get_redis_client", return_value=FakeRedis()):
+        await set_cached_session_messages(sid, 17, {"items": [], "next_cursor": None, "has_more": False})
+        assert await get_cached_session_messages(sid, 17) is not None
+
+        # Non-standard page size (17) is invalidated cleanly by bumping the version key
+        await invalidate_chat_cache(session_id=sid)
+        assert await get_cached_session_messages(sid, 17) is None

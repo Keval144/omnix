@@ -26,8 +26,8 @@ ERROR_MAPPING: dict[ErrorType, tuple[int, str]] = {
         "LLM service rate limit exceeded. Please try again later.",
     ),
     ErrorType.LLM_AUTH: (
-        status.HTTP_503_SERVICE_UNAVAILABLE,
-        "LLM service authentication failed. Please contact support.",
+        status.HTTP_401_UNAUTHORIZED,
+        "LLM service authentication failed. Please check API credentials.",
     ),
     ErrorType.LLM_INVALID_REQUEST: (
         status.HTTP_400_BAD_REQUEST,
@@ -51,15 +51,15 @@ ERROR_MAPPING: dict[ErrorType, tuple[int, str]] = {
 def classify_error(error: Exception) -> ErrorType:
     error_str = str(error).lower()
 
-    if "timeout" in error_str or "timed out" in error_str:
+    if "timeout" in error_str or "timed out" in error_str or "504" in error_str:
         return ErrorType.LLM_TIMEOUT
-    if "rate limit" in error_str or "too many requests" in error_str:
+    if "rate limit" in error_str or "too many requests" in error_str or "429" in error_str:
         return ErrorType.LLM_RATE_LIMIT
-    if "auth" in error_str or "unauthorized" in error_str or "api key" in error_str:
+    if "auth" in error_str or "unauthorized" in error_str or "api key" in error_str or "401" in error_str:
         return ErrorType.LLM_AUTH
     if "invalid" in error_str or "bad request" in error_str or "400" in error_str:
         return ErrorType.LLM_INVALID_REQUEST
-    if "502" in error_str or "500" in error_str or "server error" in error_str:
+    if "502" in error_str or "503" in error_str or "500" in error_str or "server error" in error_str:
         return ErrorType.LLM_SERVER_ERROR
     if "connection" in error_str or "network" in error_str or "refused" in error_str:
         return ErrorType.NETWORK_ERROR

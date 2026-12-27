@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -381,7 +382,7 @@ class DatasetService:
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-        raw_bytes = sample.file_path.read_bytes()
+        raw_bytes = await asyncio.to_thread(sample.file_path.read_bytes)
         file_size = len(raw_bytes)
         previous_dataset_path = project.dataset_path
         datasets_prefix = get_settings().datasets_prefix
@@ -399,10 +400,14 @@ class DatasetService:
                 stored_file_path = persisted_path
             else:
                 target_dir = build_dataset_directory(user_id, project.project_slug)
-                ensure_directory(target_dir)
                 absolute_path = os.path.join(target_dir, safe_name)
-                with open(absolute_path, "wb") as f:
-                    f.write(raw_bytes)
+
+                def _write_sample_file() -> None:
+                    ensure_directory(target_dir)
+                    with open(absolute_path, "wb") as f:
+                        f.write(raw_bytes)
+
+                await asyncio.to_thread(_write_sample_file)
                 persisted_path = absolute_path
                 stored_file_path = build_public_storage_path(
                     datasets_prefix, user_id, project.project_slug, safe_name

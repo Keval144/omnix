@@ -9,6 +9,7 @@ import {
   ChatMessage,
   EmptyStateWithSuggestions,
 } from "@/features/chat/components/chat-message";
+import { authClient } from "@/lib/auth/client";
 import type { Message } from "@/lib/hooks";
 
 export function ChatArea({
@@ -42,6 +43,16 @@ export function ChatArea({
   onStop?: () => void;
   onRetry?: (messageId: string) => void;
 }) {
+  const { data: session } = authClient.useSession();
+  const userImage = session?.user?.image ?? undefined;
+  const userLabel = session?.user?.name || session?.user?.email || "";
+
+  const lastMessage = messages[messages.length - 1];
+  const hasStreamingTokens =
+    lastMessage?.role === "assistant" &&
+    lastMessage?.status === "STREAMING" &&
+    lastMessage.content.length > 0;
+
   return (
     <div className="flex flex-1 min-h-0 flex-col">
       <ScrollArea
@@ -66,9 +77,11 @@ export function ChatArea({
                   key={message.message_id}
                   message={message}
                   onRetry={onRetry}
+                  userImage={userImage}
+                  userLabel={userLabel}
                 />
               ))}
-              {isLoading && (
+              {isLoading && !hasStreamingTokens && (
                 <div className="flex gap-3">
                   <Avatar className="h-8 w-8 shrink-0">
                     <AvatarFallback>AI</AvatarFallback>

@@ -62,11 +62,17 @@ function CodeBlock({
   );
 }
 
-export function MarkdownContent({ content }: { content: string }) {
+export function MarkdownContent({
+  content,
+  isStreaming = false,
+}: {
+  content: string;
+  isStreaming?: boolean;
+}) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeHighlight]}
+      rehypePlugins={isStreaming ? [] : [rehypeHighlight]}
       components={{
         code({ className, children, ...props }) {
           if (!className) {

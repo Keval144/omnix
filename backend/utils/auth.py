@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -23,7 +24,9 @@ security = HTTPBearer()
 
 _jwks_cache: dict | None = None
 _jwks_cache_time: datetime | None = None
+_jwks_lock = asyncio.Lock()
 JWKS_CACHE_TTL = timedelta(hours=1)
+JWKS_MIN_REFRESH_INTERVAL = timedelta(seconds=60)
 _verified_users_cache = AsyncSafeCache(ttl=300, max_size=2000)
 
 
@@ -32,27 +35,59 @@ class AuthenticatedUser(BaseModel):
     claims: dict[str, Any]
 
 
-async def _get_jwks() -> dict:
+def _is_jwks_cache_fresh() -> bool:
+    return bool(
+        _jwks_cache
+        and _jwks_cache_time
+        and datetime.now() - _jwks_cache_time < JWKS_CACHE_TTL
+    )
+
+
+async def _get_jwks(force_refresh: bool = False) -> dict:
     global _jwks_cache, _jwks_cache_time
 
-    if _jwks_cache and _jwks_cache_time and datetime.now() - _jwks_cache_time < JWKS_CACHE_TTL:
-        return _jwks_cache
+    if not force_refresh and _is_jwks_cache_fresh():
+        return _jwks_cache  # type: ignore[return-value]
 
-    if not settings.better_auth_jwks_url:
+    jwks_url = settings.resolved_jwks_url
+    if not jwks_url:
         return {}
 
-    client = await get_async_http_client()
-    response = await client.get(settings.better_auth_jwks_url, timeout=10.0)
-    response.raise_for_status()
-    _jwks_cache = response.json()
-    _jwks_cache_time = datetime.now()
-    return _jwks_cache
+    async with _jwks_lock:
+        if not force_refresh and _is_jwks_cache_fresh():
+            return _jwks_cache  # type: ignore[return-value]
+        if (
+            force_refresh
+            and _jwks_cache
+            and _jwks_cache_time
+            and datetime.now() - _jwks_cache_time < JWKS_MIN_REFRESH_INTERVAL
+        ):
+            return _jwks_cache
+
+        client = await get_async_http_client()
+        response = await client.get(jwks_url, timeout=10.0)
+        response.raise_for_status()
+        _jwks_cache = response.json()
+        _jwks_cache_time = datetime.now()
+        return _jwks_cache
 
 
 def clear_jwks_cache() -> None:
     global _jwks_cache, _jwks_cache_time
     _jwks_cache = None
     _jwks_cache_time = None
+
+
+def _find_jwk_for_kid(jwks: dict, kid: str) -> tuple[Any, str | None]:
+    for jwk in jwks.get("keys", []):
+        if jwk.get("kid") == kid:
+            kty = jwk.get("kty")
+            if kty == "RSA":
+                return jwt.algorithms.RSAAlgorithm.from_jwk(jwk), "RS256"
+            if kty == "OKP":
+                return jwt.algorithms.OKPAlgorithm.from_jwk(jwk), "EdDSA"
+            return None, None
+    return None, None
 
 
 async def _validate_token(token: str) -> dict[str, Any]:
@@ -69,18 +104,11 @@ async def _validate_token(token: str) -> dict[str, Any]:
     if not kid:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
-    key = None
-    algorithm = None
-    for jwk in jwks.get("keys", []):
-        if jwk.get("kid") == kid:
-            kty = jwk.get("kty")
-            if kty == "RSA":
-                key = jwt.algorithms.RSAAlgorithm.from_jwk(jwk)
-                algorithm = "RS256"
-            elif kty == "OKP":
-                key = jwt.algorithms.OKPAlgorithm.from_jwk(jwk)
-                algorithm = "EdDSA"
-            break
+    key, algorithm = _find_jwk_for_kid(jwks, kid)
+    if not key or not algorithm:
+        # Unknown kid may indicate key rotation; refresh JWKS once (guarded by lock + min interval).
+        jwks = await _get_jwks(force_refresh=True)
+        key, algorithm = _find_jwk_for_kid(jwks, kid)
     if not key or not algorithm:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unsupported key type")
 
@@ -122,7 +150,7 @@ async def _ensure_user(session: AsyncSession, user_id: str, email: str | None = 
         {
             "user_id": user_id,
             "name": name or DEV_USER_NAME,
-            "email": email or DEV_USER_EMAIL,
+            "email": email or f"{user_id}@omnix.local",
         },
     )
     await session.commit()

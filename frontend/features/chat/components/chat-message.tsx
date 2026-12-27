@@ -8,7 +8,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { EmptyState } from "@/components/common/loading-spinner";
 import {
   Avatar,
@@ -17,7 +17,6 @@ import {
 } from "@/components/shadcn-ui/avatar";
 import { Button } from "@/components/shadcn-ui/button";
 import { MarkdownContent } from "@/features/chat/components/markdown-content";
-import { authClient } from "@/lib/auth/client";
 import type { Message } from "@/lib/hooks";
 
 const ML_SUGGESTIONS = [
@@ -65,21 +64,23 @@ export function EmptyStateWithSuggestions({
   );
 }
 
-export function ChatMessage({
+export const ChatMessage = memo(function ChatMessage({
   message,
   onRetry,
+  userImage,
+  userLabel = "",
 }: {
   message: Message;
   onRetry?: (messageId: string) => void;
+  userImage?: string;
+  userLabel?: string;
 }) {
   const isUser = message.role === "user";
+  const isStreaming = !isUser && message.status === "STREAMING";
   const isFailed = !isUser && message.status === "FAILED";
   const isCancelled = !isUser && message.status === "CANCELLED";
   const [copied, setCopied] = useState(false);
 
-  const { data: session } = authClient.useSession();
-  const userImage = session?.user?.image ?? undefined;
-  const userLabel = session?.user?.name || session?.user?.email || "";
   const userInitial = userLabel ? userLabel.charAt(0).toUpperCase() : "U";
 
   const handleCopyMessage = async () => {
@@ -128,7 +129,10 @@ export function ChatMessage({
           {isUser ? (
             message.content
           ) : (
-            <MarkdownContent content={message.content} />
+            <MarkdownContent
+              content={message.content}
+              isStreaming={isStreaming}
+            />
           )}
         </div>
         <div className="flex items-center gap-2 px-1 text-[10px] text-muted-foreground">
@@ -181,4 +185,4 @@ export function ChatMessage({
       </div>
     </div>
   );
-}
+});

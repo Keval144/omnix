@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Index, Integer, String, func
+from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Index, Integer, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,6 +17,7 @@ class TokenRequestType(str, Enum):
 class UserProjectToken(Base):
     __tablename__ = "user_project_tokens"
     __table_args__ = (
+        UniqueConstraint("user_id", "project_id", name="uq_user_project_tokens_user_project"),
         Index("ix_user_project_tokens_user_id", "user_id"),
         Index("ix_user_project_tokens_project_id", "project_id"),
     )

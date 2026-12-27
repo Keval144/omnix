@@ -3,7 +3,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db_session
@@ -16,20 +16,28 @@ from schemas.notebook_schema import (
 )
 from services.notebook_service import NotebookService
 from utils.auth import AuthenticatedUser, get_current_user
-from utils.storage import is_s3_configured, is_s3_path, resolve_storage_path, stream_s3_object
+from utils.rate_limiter import rate_limit_dependency
+from utils.storage import (
+    create_presigned_download_url_async,
+    is_s3_configured,
+    is_s3_path,
+    resolve_storage_path,
+)
 
 router = APIRouter(prefix="/notebook", tags=["notebook"])
+_notebook_generate_rate_limit = rate_limit_dependency("notebook_generate", rate=10, per=60)
 
 
-def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Response:
+async def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Response:
     filename = (Path(notebook.notebook_path).name or f"notebook_v{notebook.version}.ipynb").replace('"', "")
 
     if is_s3_path(notebook.notebook_path) and is_s3_configured():
-        return StreamingResponse(
-            stream_s3_object(notebook.notebook_path),
-            media_type="application/x-ipynb+json",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        url = await create_presigned_download_url_async(
+            notebook.notebook_path,
+            filename=filename,
+            content_type="application/x-ipynb+json",
         )
+        return RedirectResponse(url=url, status_code=307)
 
     if notebook.content is not None:
         return Response(
@@ -51,7 +59,12 @@ def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Respo
     )
 
 
-@router.post("/generate", response_model=NotebookResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/generate",
+    response_model=NotebookResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_notebook_generate_rate_limit)],
+)
 async def generate_notebook(
     payload: NotebookGenerateRequest,
     session: AsyncSession = Depends(get_db_session),
@@ -96,7 +109,7 @@ async def download_notebook(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> Response:
     notebook = await NotebookService(session).get_notebook_for_download(notebook_path, current_user.user_id)
-    return _build_notebook_download_response(notebook, current_user.user_id)
+    return await _build_notebook_download_response(notebook, current_user.user_id)
 
 
 @router.get("/{notebook_id}", response_model=NotebookDetailResponse)
@@ -124,4 +137,4 @@ async def download_notebook_by_id(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> Response:
     notebook = await NotebookService(session).get_notebook_by_id_for_download(notebook_id, current_user.user_id)
-    return _build_notebook_download_response(notebook, current_user.user_id)
+    return await _build_notebook_download_response(notebook, current_user.user_id)

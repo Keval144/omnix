@@ -18,10 +18,10 @@ from utils.auth import AuthenticatedUser, get_current_user
 from utils.chat_cache import (
     get_cached_project_messages,
     get_cached_session_messages,
-    invalidate_chat_cache,
     set_cached_project_messages,
     set_cached_session_messages,
 )
+from utils.rate_limiter import rate_limit_dependency
 from utils.session_cache import (
     delete_session_info_cached,
     get_session_info_cached,
@@ -29,9 +29,14 @@ from utils.session_cache import (
 )
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+_chat_rate_limit = rate_limit_dependency("chat", rate=30, per=60)
 
 
-@router.post("/message", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/message",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_chat_rate_limit)],
+)
 async def post_message(
     payload: ChatMessageCreate,
     session: AsyncSession = Depends(get_db_session),
@@ -46,11 +51,6 @@ async def post_message(
         payload.client_message_id,
     )
     await delete_session_info_cached(f"{chat_session.session_id}:{current_user.user_id}")
-    await invalidate_chat_cache(
-        session_id=chat_session.session_id,
-        project_id=payload.project_id,
-        user_id=current_user.user_id,
-    )
     return {
         "session_id": chat_session.session_id,
         "messages": [
@@ -60,7 +60,10 @@ async def post_message(
     }
 
 
-@router.post("/message/stream")
+@router.post(
+    "/message/stream",
+    dependencies=[Depends(_chat_rate_limit)],
+)
 async def post_message_stream(
     payload: ChatMessageCreate,
     session: AsyncSession = Depends(get_db_session),
@@ -94,8 +97,14 @@ async def get_messages(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ChatMessagePage:
-    # Serve first page from Redis hot cache when available (ownership already encoded by session_id + DB check on miss).
-    # For safety, only read session cache after ownership check via cached session_info or project cache.
+    if cursor is None:
+        # Read from Redis hot cache only after ownership is confirmed via cached session_info.
+        cached_owner_info = await get_session_info_cached(f"{session_id}:{current_user.user_id}")
+        if cached_owner_info is not None:
+            cached_page = await get_cached_session_messages(session_id, limit)
+            if cached_page is not None:
+                return ChatMessagePage(**cached_page)
+
     items, next_cursor, has_more = await ChatService(session).get_messages(
         session_id, current_user.user_id, limit, cursor
     )

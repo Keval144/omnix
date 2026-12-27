@@ -44,6 +44,7 @@ def _build_payload(prompt: str, system_prompt: str, stream: bool = False) -> dic
     }
     if stream:
         payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
     return payload
 
 
@@ -137,6 +138,14 @@ class IFlowClient:
         prompt: str,
         system_prompt: str = "You are a helpful assistant.",
     ) -> str:
+        content, _ = await IFlowClient.generate_with_usage_async(prompt, system_prompt)
+        return content
+
+    @staticmethod
+    async def generate_with_usage_async(
+        prompt: str,
+        system_prompt: str = "You are a helpful assistant.",
+    ) -> tuple[str, dict | None]:
         headers = _build_headers()
         payload = _build_payload(prompt, system_prompt, stream=False)
         client = await get_async_http_client()
@@ -159,7 +168,8 @@ class IFlowClient:
                     raise RuntimeError(f"LLM provider error: {error_message}")
 
                 message = result["choices"][0]["message"]
-                return message.get("content") or ""
+                usage = result.get("usage") if isinstance(result.get("usage"), dict) else None
+                return message.get("content") or "", usage
 
             except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
                 last_error = exc
@@ -182,6 +192,7 @@ class IFlowClient:
     async def generate_stream_async(
         prompt: str,
         system_prompt: str = "You are a helpful assistant.",
+        usage_out: dict | None = None,
     ):
         headers = _build_headers()
         payload = _build_payload(prompt, system_prompt, stream=True)
@@ -210,6 +221,8 @@ class IFlowClient:
                             chunk = json.loads(data)
                         except json.JSONDecodeError:
                             continue
+                        if usage_out is not None and isinstance(chunk.get("usage"), dict):
+                            usage_out.update(chunk["usage"])
                         if "choices" in chunk and chunk["choices"]:
                             delta = chunk["choices"][0].get("delta", {})
                             content = delta.get("content")

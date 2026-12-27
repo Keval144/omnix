@@ -303,6 +303,7 @@ export async function getChatHistory(
   projectId: string,
   cursor?: string,
   limit: number = 20,
+  signal?: AbortSignal,
 ): Promise<ChatHistoryResponse> {
   const params = new URLSearchParams({ project_id: projectId });
   if (cursor) params.set("cursor", cursor);
@@ -310,6 +311,7 @@ export async function getChatHistory(
 
   return authenticatedJsonFetch<ChatHistoryResponse>(
     `/chat/history?${params.toString()}`,
+    { signal },
   );
 }
 

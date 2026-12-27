@@ -1,11 +1,11 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.token import TokenRequestType, TokenUsageLog, UserProjectToken
-from utils.token_counter import count_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -21,21 +21,42 @@ class TokenService:
         tokens_used: int,
         request_type: TokenRequestType = TokenRequestType.CHAT,
     ) -> UserProjectToken:
-        stmt = select(UserProjectToken).where(
-            UserProjectToken.user_id == user_id,
-            UserProjectToken.project_id == project_id,
-        )
-        token_record = await self.session.scalar(stmt)
+        bind = self.session.get_bind()
+        dialect_name = bind.dialect.name if bind is not None else ""
 
-        if token_record:
-            token_record.total_tokens_used += tokens_used
-        else:
-            token_record = UserProjectToken(
-                user_id=user_id,
-                project_id=project_id,
-                total_tokens_used=tokens_used,
+        if dialect_name == "postgresql":
+            upsert_stmt = (
+                pg_insert(UserProjectToken)
+                .values(
+                    user_id=user_id,
+                    project_id=project_id,
+                    total_tokens_used=tokens_used,
+                )
+                .on_conflict_do_update(
+                    constraint="uq_user_project_tokens_user_project",
+                    set_={
+                        "total_tokens_used": UserProjectToken.total_tokens_used + tokens_used,
+                        "last_updated": func.now(),
+                    },
+                )
+                .returning(UserProjectToken)
             )
-            self.session.add(token_record)
+            token_record = await self.session.scalar(upsert_stmt)
+        else:
+            stmt = select(UserProjectToken).where(
+                UserProjectToken.user_id == user_id,
+                UserProjectToken.project_id == project_id,
+            )
+            token_record = await self.session.scalar(stmt)
+            if token_record:
+                token_record.total_tokens_used += tokens_used
+            else:
+                token_record = UserProjectToken(
+                    user_id=user_id,
+                    project_id=project_id,
+                    total_tokens_used=tokens_used,
+                )
+                self.session.add(token_record)
 
         log_entry = TokenUsageLog(
             user_id=user_id,

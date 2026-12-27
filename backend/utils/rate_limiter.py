@@ -1,8 +1,14 @@
 import asyncio
+import logging
 import time
 from typing import Callable
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+
+from utils.auth import AuthenticatedUser, get_current_user
+from utils.chat_cache import get_redis_client
+
+logger = logging.getLogger(__name__)
 
 
 class TokenBucketRateLimiter:
@@ -56,9 +62,41 @@ def get_rate_limiter(name: str = "default", rate: int = 60, per: int = 60) -> To
     return _rate_limiters[name]
 
 
+async def check_rate_limit(name: str, key: str, rate: int, per: int, cost: int = 1) -> bool:
+    """Check rate limit using Redis when available, falling back to in-memory token bucket."""
+    redis_client = get_redis_client()
+    if redis_client is not None:
+        window = max(1, int(time.time() // per))
+        redis_key = f"omnix:rl:{name}:{key}:{window}"
+        try:
+            current = await redis_client.incrby(redis_key, cost)
+            if current == cost:
+                await redis_client.expire(redis_key, per)
+            return current <= rate
+        except Exception as exc:
+            logger.debug(f"Redis rate limiter failed for {redis_key}, falling back to memory: {exc}")
+
+    limiter = get_rate_limiter(name=name, rate=rate, per=per)
+    return await limiter.acquire(key, cost)
+
+
+def rate_limit_dependency(name: str, rate: int = 60, per: int = 60):
+    """FastAPI dependency that throttles requests per authenticated user_id."""
+
+    async def _dependency(
+        current_user: AuthenticatedUser = Depends(get_current_user),
+    ) -> None:
+        if not await check_rate_limit(name, current_user.user_id, rate=rate, per=per, cost=1):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Rate limit exceeded. Please try again later.",
+            )
+
+    return _dependency
+
+
 def rate_limit(rate: int = 60, per: int = 60, key_func: Callable[[Request], str] | None = None):
-    limiter = get_rate_limiter(name=f"rate_{rate}_{per}", rate=rate, per=per)
-    cost = max(1, rate // per)
+    name = f"rate_{rate}_{per}"
 
     async def middleware(request: Request, call_next):
         if key_func:
@@ -66,7 +104,7 @@ def rate_limit(rate: int = 60, per: int = 60, key_func: Callable[[Request], str]
         else:
             key = request.client.host if request.client else "unknown"
 
-        if not await limiter.acquire(key, cost):
+        if not await check_rate_limit(name, key, rate=rate, per=per, cost=1):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Rate limit exceeded. Please try again later.",

@@ -67,16 +67,46 @@ def _json_default(obj: Any) -> str:
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
-def _session_messages_key(session_id: UUID | str, limit: int) -> str:
-    return f"omnix:chat:session:{session_id}:msgs:{limit}"
+def _session_version_key(session_id: UUID | str) -> str:
+    return f"omnix:chat:session:{session_id}:ver"
 
 
-def _project_messages_key(project_id: UUID | str, user_id: str, limit: int) -> str:
-    return f"omnix:chat:project:{project_id}:user:{user_id}:msgs:{limit}"
+def _project_version_key(project_id: UUID | str, user_id: str) -> str:
+    return f"omnix:chat:project:{project_id}:user:{user_id}:ver"
+
+
+def _session_messages_key(session_id: UUID | str, limit: int, version: int = 0) -> str:
+    return f"omnix:chat:session:{session_id}:v{version}:msgs:{limit}"
+
+
+def _project_messages_key(project_id: UUID | str, user_id: str, limit: int, version: int = 0) -> str:
+    return f"omnix:chat:project:{project_id}:user:{user_id}:v{version}:msgs:{limit}"
 
 
 def _session_info_key(session_id: UUID | str, user_id: str) -> str:
     return f"omnix:chat:session_info:{session_id}:{user_id}"
+
+
+async def _get_cache_version(version_key: str) -> int:
+    client = get_redis_client()
+    if client is None:
+        return 0
+    try:
+        raw = await client.get(version_key)
+        return int(raw) if raw is not None else 0
+    except Exception as exc:
+        logger.debug(f"Redis GET version failed for {version_key}: {exc}")
+        return 0
+
+
+async def _bump_cache_version(version_key: str) -> None:
+    client = get_redis_client()
+    if client is None:
+        return
+    try:
+        await client.incr(version_key)
+    except Exception as exc:
+        logger.debug(f"Redis INCR failed for {version_key}: {exc}")
 
 
 async def cache_get_json(key: str) -> Any | None:
@@ -114,21 +144,25 @@ async def cache_delete_keys(*keys: str) -> None:
 
 
 async def get_cached_session_messages(session_id: UUID | str, limit: int) -> dict | None:
-    return await cache_get_json(_session_messages_key(session_id, limit))
+    version = await _get_cache_version(_session_version_key(session_id))
+    return await cache_get_json(_session_messages_key(session_id, limit, version))
 
 
 async def set_cached_session_messages(session_id: UUID | str, limit: int, page_payload: dict) -> None:
-    await cache_set_json(_session_messages_key(session_id, limit), page_payload)
+    version = await _get_cache_version(_session_version_key(session_id))
+    await cache_set_json(_session_messages_key(session_id, limit, version), page_payload)
 
 
 async def get_cached_project_messages(project_id: UUID | str, user_id: str, limit: int) -> dict | None:
-    return await cache_get_json(_project_messages_key(project_id, user_id, limit))
+    version = await _get_cache_version(_project_version_key(project_id, user_id))
+    return await cache_get_json(_project_messages_key(project_id, user_id, limit, version))
 
 
 async def set_cached_project_messages(
     project_id: UUID | str, user_id: str, limit: int, page_payload: dict
 ) -> None:
-    await cache_set_json(_project_messages_key(project_id, user_id, limit), page_payload)
+    version = await _get_cache_version(_project_version_key(project_id, user_id))
+    await cache_set_json(_project_messages_key(project_id, user_id, limit, version), page_payload)
 
 
 async def invalidate_chat_cache(
@@ -136,15 +170,10 @@ async def invalidate_chat_cache(
     project_id: UUID | str | None = None,
     user_id: str | None = None,
 ) -> None:
-    """Best-effort invalidation of hot message & session-info caches for common page sizes."""
-    keys: list[str] = []
-    common_limits = (10, 20, 50, 100)
+    """O(1) version-key invalidation for hot message & session-info caches across all page sizes."""
     if session_id:
-        for limit in common_limits:
-            keys.append(_session_messages_key(session_id, limit))
+        await _bump_cache_version(_session_version_key(session_id))
         if user_id:
-            keys.append(_session_info_key(session_id, user_id))
+            await cache_delete_keys(_session_info_key(session_id, user_id))
     if project_id and user_id:
-        for limit in common_limits:
-            keys.append(_project_messages_key(project_id, user_id, limit))
-    await cache_delete_keys(*keys)
+        await _bump_cache_version(_project_version_key(project_id, user_id))

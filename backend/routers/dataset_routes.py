@@ -3,7 +3,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db_session
@@ -17,16 +17,27 @@ from schemas.dataset_schema import (
     SampleDatasetInfo,
     UseSampleDatasetRequest,
 )
-from services.dataset_service import DatasetService
+from services.dataset_service import DatasetService, _resolve_dataset_content_type
 from services.sample_datasets import list_sample_datasets
 from utils.auth import AuthenticatedUser, get_current_user
-from utils.storage import is_s3_configured, is_s3_path, resolve_storage_path, stream_s3_object
+from utils.rate_limiter import rate_limit_dependency
+from utils.storage import (
+    create_presigned_download_url_async,
+    is_s3_configured,
+    is_s3_path,
+    resolve_storage_path,
+)
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 logger = logging.getLogger(__name__)
+_dataset_rate_limit = rate_limit_dependency("datasets", rate=20, per=60)
 
 
-@router.post("/presign", response_model=DatasetPresignResponse)
+@router.post(
+    "/presign",
+    response_model=DatasetPresignResponse,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
 async def presign_dataset_upload(
     payload: DatasetPresignRequest,
     session: AsyncSession = Depends(get_db_session),
@@ -41,7 +52,12 @@ async def presign_dataset_upload(
     )
 
 
-@router.post("/confirm", response_model=DatasetUploadResponse, status_code=201)
+@router.post(
+    "/confirm",
+    response_model=DatasetUploadResponse,
+    status_code=201,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
 async def confirm_dataset_upload(
     payload: DatasetConfirmRequest,
     background_tasks: BackgroundTasks = None,
@@ -59,7 +75,12 @@ async def confirm_dataset_upload(
     return DatasetUploadResponse.model_validate(dataset)
 
 
-@router.post("/upload", response_model=DatasetUploadResponse, status_code=201)
+@router.post(
+    "/upload",
+    response_model=DatasetUploadResponse,
+    status_code=201,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
 async def upload_dataset(
     project_id: UUID = Form(...),
     file: UploadFile = File(...),
@@ -88,7 +109,12 @@ async def get_sample_datasets(
     return [SampleDatasetInfo(**sample.to_dict()) for sample in list_sample_datasets()]
 
 
-@router.post("/use-sample", response_model=DatasetUploadResponse, status_code=201)
+@router.post(
+    "/use-sample",
+    response_model=DatasetUploadResponse,
+    status_code=201,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
 async def use_sample_dataset(
     payload: UseSampleDatasetRequest,
     session: AsyncSession = Depends(get_db_session),
@@ -147,11 +173,12 @@ async def download_dataset(
     safe_name = Path(dataset.file_name).name.replace('"', "")
 
     if is_s3_path(dataset.file_path) and is_s3_configured():
-        return StreamingResponse(
-            stream_s3_object(dataset.file_path),
-            media_type="application/octet-stream",
-            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+        url = await create_presigned_download_url_async(
+            dataset.file_path,
+            filename=safe_name,
+            content_type=_resolve_dataset_content_type(safe_name),
         )
+        return RedirectResponse(url=url, status_code=307)
 
     resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=current_user.user_id)
     if not Path(resolved_path).exists():

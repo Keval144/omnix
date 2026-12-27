@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from services.project_service import ProjectService
 from services.summary_service import build_conversation_history, summarize_messages
 from services.token_service import TokenService
 from utils.chat_cache import invalidate_chat_cache
+from utils.error_handlers import ERROR_MAPPING, classify_error, safe_raise_llm_error
 from utils.token_counter import count_tokens
 
 logger = logging.getLogger(__name__)
@@ -79,7 +81,7 @@ class ChatService:
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-        chat_session = await self._get_or_create_session(project.project_id, session_id)
+        chat_session = await self._get_or_create_session(project.project_id, session_id, for_update=True)
 
         # Idempotency guard: if retry sends same client_message_id, return existing pair.
         existing_user_msg = await self._find_existing_by_client_id(
@@ -170,7 +172,43 @@ class ChatService:
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-        chat_session = await self._get_or_create_session(project.project_id, session_id)
+        chat_session = await self._get_or_create_session(project.project_id, session_id, for_update=True)
+
+        # Idempotency guard: replay existing message pair without re-inserting or re-billing.
+        existing_user_msg = await self._find_existing_by_client_id(
+            chat_session.session_id, client_message_id
+        )
+        if existing_user_msg:
+            existing_assistant = await self.session.scalar(
+                select(ChatMessage)
+                .where(
+                    ChatMessage.session_id == chat_session.session_id,
+                    ChatMessage.role == ChatRole.ASSISTANT,
+                    ChatMessage.seq_num > existing_user_msg.seq_num,
+                )
+                .order_by(ChatMessage.seq_num.asc())
+                .limit(1)
+            )
+            if existing_assistant:
+                replay_meta = {
+                    "type": "meta",
+                    "message_id": str(existing_user_msg.message_id),
+                    "assistant_message_id": str(existing_assistant.message_id),
+                    "session_id": str(chat_session.session_id),
+                    "project_id": str(project.project_id),
+                    "seq_num": existing_user_msg.seq_num,
+                    "assistant_seq_num": existing_assistant.seq_num,
+                    "role": existing_user_msg.role.value,
+                    "status": existing_user_msg.status.value,
+                    "content": existing_user_msg.content,
+                    "created_at": existing_user_msg.created_at.isoformat(),
+                }
+                yield f"data: {json.dumps(replay_meta)}\n\n"
+                if existing_assistant.content:
+                    yield f"data: {json.dumps({'type': 'delta', 'text': existing_assistant.content})}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
         seq_base = await self._next_seq_base(chat_session)
         user_now = _now_utc()
 
@@ -242,77 +280,108 @@ class ChatService:
         full_prompt, system_prompt = build_chat_prompt(
             content, context, conversation_history, earlier_summary
         )
-        prompt_tokens = count_tokens(full_prompt) + count_tokens(system_prompt)
 
         # Phase 2: stream from LLM with zero DB connections held open.
         accumulated_content = ""
         final_status = ChatMessageStatus.COMPLETED
         stream_error: Exception | None = None
+        usage_out: dict = {}
         try:
-            async for chunk in IFlowClient.generate_stream_async(full_prompt, system_prompt):
+            async for chunk in IFlowClient.generate_stream_async(
+                full_prompt, system_prompt, usage_out=usage_out
+            ):
                 accumulated_content += chunk
-                yield f"data: {chunk}\n\n"
+                yield f"data: {json.dumps({'type': 'delta', 'text': chunk})}\n\n"
+        except asyncio.CancelledError:
+            final_status = ChatMessageStatus.CANCELLED
+            logger.info(f"Client cancelled LLM stream for session {chat_session_id}")
+            raise
         except Exception as exc:
             stream_error = exc
             final_status = ChatMessageStatus.FAILED
-            logger.error(f"Error during LLM stream for session {chat_session_id}: {exc}", exc_info=True)
-            yield f"data: {json.dumps({'error': 'LLM streaming request failed. Please try again.'})}\n\n"
-        finally:
-            # Phase 3: always finalize the assistant placeholder (preserving partial text on error/disconnect).
-            response_tokens = count_tokens(accumulated_content) if accumulated_content else 0
-            total_tokens = prompt_tokens + response_tokens + summary_tokens if final_status == ChatMessageStatus.COMPLETED else 0
-
-            async with SessionLocal() as write_session:
-                if total_tokens > 0:
-                    token_service = TokenService(write_session)
-                    await token_service.increment_tokens(
-                        user_id=user_id,
-                        project_id=project_id,
-                        tokens_used=total_tokens,
-                        request_type=TokenRequestType.CHAT,
-                    )
-
-                persisted_msg = await write_session.scalar(
-                    select(ChatMessage).where(ChatMessage.message_id == assistant_message_id)
-                )
-                if persisted_msg:
-                    persisted_msg.content = accumulated_content
-                    persisted_msg.status = final_status
-                else:
-                    # Defensive fallback if placeholder was somehow removed
-                    write_session.add(
-                        ChatMessage(
-                            message_id=assistant_message_id,
-                            session_id=chat_session_id,
-                            project_id=project_id,
-                            seq_num=seq_base + 2,
-                            role=ChatRole.ASSISTANT,
-                            status=final_status,
-                            content=accumulated_content,
-                        )
-                    )
-
-                persisted_session = await write_session.scalar(
-                    select(ChatSession).where(ChatSession.session_id == chat_session_id)
-                )
-                if persisted_session:
-                    persisted_session.total_tokens_used += total_tokens
-                    if earlier_summary is not None and total_messages > cached_summary_count:
-                        persisted_session.summary = earlier_summary
-                        persisted_session.summary_message_count = max(0, total_messages - RECENT_MESSAGES_WINDOW)
-
-                await write_session.commit()
-
-            await invalidate_chat_cache(
-                session_id=chat_session_id,
-                project_id=project.project_id,
-                user_id=user_id,
+            error_type = classify_error(exc)
+            _, error_detail = ERROR_MAPPING[error_type]
+            logger.error(
+                f"Error during LLM stream for session {chat_session_id} ({error_type.value}): {exc}",
+                exc_info=True,
             )
+            yield f"data: {json.dumps({'type': 'error', 'error': error_detail})}\n\n"
+        finally:
+            # Phase 3: always finalize the assistant placeholder and bill consumed tokens (including error/cancel).
+            async def _finalize_stream() -> int:
+                if usage_out.get("total_tokens"):
+                    total_tokens = int(usage_out["total_tokens"]) + summary_tokens
+                elif usage_out.get("prompt_tokens") or usage_out.get("completion_tokens"):
+                    total_tokens = (
+                        int(usage_out.get("prompt_tokens", 0))
+                        + int(usage_out.get("completion_tokens", 0))
+                        + summary_tokens
+                    )
+                else:
+                    prompt_tokens = await asyncio.to_thread(count_tokens, full_prompt + system_prompt)
+                    response_tokens = (
+                        await asyncio.to_thread(count_tokens, accumulated_content)
+                        if accumulated_content
+                        else 0
+                    )
+                    total_tokens = prompt_tokens + response_tokens + summary_tokens
+
+                async with SessionLocal() as write_session:
+                    if total_tokens > 0:
+                        token_service = TokenService(write_session)
+                        await token_service.increment_tokens(
+                            user_id=user_id,
+                            project_id=project_id,
+                            tokens_used=total_tokens,
+                            request_type=TokenRequestType.CHAT,
+                        )
+
+                    persisted_msg = await write_session.scalar(
+                        select(ChatMessage).where(ChatMessage.message_id == assistant_message_id)
+                    )
+                    if persisted_msg:
+                        persisted_msg.content = accumulated_content
+                        persisted_msg.status = final_status
+                    else:
+                        # Defensive fallback if placeholder was somehow removed
+                        write_session.add(
+                            ChatMessage(
+                                message_id=assistant_message_id,
+                                session_id=chat_session_id,
+                                project_id=project_id,
+                                seq_num=seq_base + 2,
+                                role=ChatRole.ASSISTANT,
+                                status=final_status,
+                                content=accumulated_content,
+                            )
+                        )
+
+                    persisted_session = await write_session.scalar(
+                        select(ChatSession).where(ChatSession.session_id == chat_session_id)
+                    )
+                    if persisted_session:
+                        persisted_session.total_tokens_used += total_tokens
+                        if earlier_summary is not None and total_messages > cached_summary_count:
+                            persisted_session.summary = earlier_summary
+                            persisted_session.summary_message_count = max(
+                                0, total_messages - RECENT_MESSAGES_WINDOW
+                            )
+
+                    await write_session.commit()
+
+                await invalidate_chat_cache(
+                    session_id=chat_session_id,
+                    project_id=project.project_id,
+                    user_id=user_id,
+                )
+                return total_tokens
+
+            total_billed = await asyncio.shield(_finalize_stream())
 
         if stream_error is None:
             logger.info(
-                f"LLM streaming request: {prompt_tokens + count_tokens(accumulated_content) + summary_tokens} tokens "
-                f"(prompt: {prompt_tokens}, response: {count_tokens(accumulated_content)})"
+                f"LLM streaming request: {total_billed} tokens "
+                f"(source: {'provider' if usage_out else 'estimated'})"
             )
         yield "data: [DONE]\n\n"
 
@@ -402,20 +471,24 @@ class ChatService:
                 prompt, context, conversation_history, earlier_summary
             )
 
-            prompt_tokens = count_tokens(full_prompt) + count_tokens(system_prompt)
-            response = await IFlowClient.generate_async(full_prompt, system_prompt)
-            response_tokens = count_tokens(response)
+            response, usage = await IFlowClient.generate_with_usage_async(full_prompt, system_prompt)
+            if usage and usage.get("total_tokens"):
+                total_tokens = int(usage["total_tokens"])
+            elif usage and (usage.get("prompt_tokens") or usage.get("completion_tokens")):
+                total_tokens = int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))
+            else:
+                prompt_tokens = await asyncio.to_thread(count_tokens, full_prompt + system_prompt)
+                response_tokens = await asyncio.to_thread(count_tokens, response)
+                total_tokens = prompt_tokens + response_tokens
 
-            total_tokens = prompt_tokens + response_tokens
-            logger.info(f"LLM request: {total_tokens} tokens (prompt: {prompt_tokens}, response: {response_tokens})")
+            logger.info(
+                f"LLM request: {total_tokens} tokens (source: {'provider' if usage else 'estimated'})"
+            )
 
             return response, total_tokens
         except Exception as e:
-            logger.error(f"Error generating response: {str(e)}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="LLM request failed. Check IFLOW_API_KEY, IFLOW_API_URL, and outbound network access.",
-            ) from e
+            safe_raise_llm_error(e)
+            raise  # unreachable; keeps type checker happy
 
     def _build_context_from_dataset(self, dataset: Dataset) -> str:
         summary = dataset.summary or {}
@@ -525,14 +598,17 @@ class ChatService:
             "project_metadata": session.project.metadata_json,
         }
 
-    async def _get_or_create_session(self, project_id: UUID, session_id: UUID | None) -> ChatSession:
+    async def _get_or_create_session(
+        self, project_id: UUID, session_id: UUID | None, for_update: bool = False
+    ) -> ChatSession:
         if session_id:
-            session = await self.session.scalar(
-                select(ChatSession).where(
-                    ChatSession.session_id == session_id,
-                    ChatSession.project_id == project_id,
-                )
+            stmt = select(ChatSession).where(
+                ChatSession.session_id == session_id,
+                ChatSession.project_id == project_id,
             )
+            if for_update:
+                stmt = stmt.with_for_update()
+            session = await self.session.scalar(stmt)
             if not session:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found")
             return session
