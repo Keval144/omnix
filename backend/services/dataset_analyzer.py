@@ -5,6 +5,7 @@ import gc
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 
 import openpyxl
@@ -19,6 +20,45 @@ MAX_EDITABLE_ROWS = 50000
 ROW_COUNT_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 DELIMITER_SAMPLE_BYTES = 64 * 1024  # 64 KiB
 CSV_CANDIDATE_DELIMITERS = (",", ";", "\t", "|")
+EXCEL_SIDECAR_SUFFIX = ".omnix_cache.csv"
+
+
+def _excel_sidecar_path(path: str) -> str:
+    return f"{path}{EXCEL_SIDECAR_SUFFIX}"
+
+
+def invalidate_excel_sidecar(path: str) -> None:
+    sidecar = _excel_sidecar_path(path)
+    if os.path.exists(sidecar):
+        try:
+            os.remove(sidecar)
+        except OSError:
+            pass
+
+
+def get_fast_readable_path(path: str) -> str:
+    """For local Excel files, maintain a fast CSV sidecar so repeated reads skip openpyxl."""
+    suffix = Path(path).suffix.lower()
+    if suffix not in {".xlsx", ".xls"}:
+        return path
+    sidecar = _excel_sidecar_path(path)
+    try:
+        src_mtime = os.path.getmtime(path)
+        if os.path.exists(sidecar) and os.path.getmtime(sidecar) >= src_mtime:
+            return sidecar
+        df = pd.read_excel(path, nrows=MAX_ANALYSIS_ROWS)
+        fd, temp_csv = tempfile.mkstemp(dir=str(Path(path).parent), suffix=".tmp.csv")
+        os.close(fd)
+        try:
+            df.to_csv(temp_csv, index=False)
+            os.replace(temp_csv, sidecar)
+            return sidecar
+        except Exception:
+            if os.path.exists(temp_csv):
+                os.remove(temp_csv)
+            return path
+    except Exception:
+        return path
 
 
 def _detect_csv_delimiter(path: str) -> str:
@@ -480,6 +520,120 @@ def _missing_mask_for_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     return mask
 
 
+ALLOWED_FILTER_OPS = frozenset(
+    {
+        "contains",
+        "equals",
+        "not_equals",
+        "starts_with",
+        "in",
+        "eq",
+        "neq",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "between",
+        "is_missing",
+        "is_not_missing",
+    }
+)
+ALLOWED_SEARCH_MODES = frozenset({"contains", "exact", "regex"})
+MAX_UNIQUE_VALUES_PER_COL = 20
+MAX_UNIQUE_VALUE_COLS = 60
+MAX_UNIQUE_VALUE_LEN = 80
+
+
+def _compute_column_values(df: pd.DataFrame, missing_mask: pd.DataFrame, columns: list[str]) -> dict[str, list[str]]:
+    """Return up to MAX_UNIQUE_VALUES_PER_COL top non-missing values per column for filter popovers."""
+    result: dict[str, list[str]] = {}
+    for col in columns[:MAX_UNIQUE_VALUE_COLS]:
+        valid = df[col][~missing_mask[col]]
+        if valid.empty:
+            result[col] = []
+            continue
+        top = valid.astype(str).str.strip().value_counts().head(MAX_UNIQUE_VALUES_PER_COL)
+        result[col] = [val[:MAX_UNIQUE_VALUE_LEN] for val in top.index.tolist() if val]
+    return result
+
+
+def _parse_numeric_bound(raw: object, label: str) -> float:
+    if raw is None or isinstance(raw, bool):
+        raise ValueError(f"Filter operator requires a numeric {label}")
+    try:
+        num = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid numeric filter value for {label}: {raw!r}") from exc
+    if math.isnan(num) or math.isinf(num):
+        raise ValueError(f"Filter value must be finite for {label}: {raw!r}")
+    return num
+
+
+def _build_column_filter_mask(
+    df: pd.DataFrame,
+    missing_mask: pd.DataFrame,
+    column: str,
+    op: str,
+    value: object = None,
+    value2: object = None,
+    values: list | None = None,
+) -> pd.Series:
+    """Build a safe boolean Series mask for a single column filter (no eval/query)."""
+    if op not in ALLOWED_FILTER_OPS:
+        raise ValueError(f"Unsupported filter operator: {op!r}")
+
+    col_missing = missing_mask[column]
+    series = df[column]
+
+    if op == "is_missing":
+        return col_missing
+    if op == "is_not_missing":
+        return ~col_missing
+
+    if op == "in":
+        target_values = {str(v).strip() for v in (values or []) if v is not None}
+        if not target_values:
+            return pd.Series(True, index=df.index)
+        str_series = series.astype(str).str.strip()
+        return (~col_missing) & str_series.isin(target_values)
+
+    if op in {"contains", "equals", "not_equals", "starts_with"}:
+        needle = "" if value is None else str(value).strip().lower()
+        if not needle:
+            return pd.Series(True, index=df.index)
+        lower_str = series.astype(str).str.strip().str.lower()
+        if op == "contains":
+            return (~col_missing) & lower_str.str.contains(needle, regex=False, na=False)
+        if op == "starts_with":
+            return (~col_missing) & lower_str.str.startswith(needle, na=False)
+        if op == "equals":
+            return (~col_missing) & lower_str.eq(needle)
+        return col_missing | (~lower_str.eq(needle))
+
+    numeric = pd.to_numeric(series, errors="coerce")
+    if op == "between":
+        low = _parse_numeric_bound(value, "value")
+        high = _parse_numeric_bound(value2, "value2")
+        if low > high:
+            low, high = high, low
+        return numeric.ge(low) & numeric.le(high)
+
+    bound = _parse_numeric_bound(value, "value")
+    if op == "eq":
+        return numeric.eq(bound)
+    if op == "neq":
+        return numeric.isna() | (~numeric.eq(bound))
+    if op == "gt":
+        return numeric.gt(bound)
+    if op == "gte":
+        return numeric.ge(bound)
+    if op == "lt":
+        return numeric.lt(bound)
+    if op == "lte":
+        return numeric.le(bound)
+    raise ValueError(f"Unsupported filter operator: {op!r}")
+
+
 def _read_dataset_rows_local(
     path: str,
     page: int = 1,
@@ -487,9 +641,14 @@ def _read_dataset_rows_local(
     missing_only: bool = False,
     missing_column: str | None = None,
     search: str | None = None,
+    search_mode: str = "contains",
+    column_filters: list[dict] | None = None,
     sort_by: str | None = None,
     sort_dir: str = "asc",
 ) -> dict:
+    if search_mode not in ALLOWED_SEARCH_MODES:
+        raise ValueError(f"Unsupported search_mode: {search_mode!r}")
+
     df, truncated = _load_dataframe_for_grid(path)
     try:
         df.columns = [str(c) for c in df.columns]
@@ -502,25 +661,67 @@ def _read_dataset_rows_local(
             missing_counts = {col: int(missing_mask[col].sum()) for col in columns}
             any_missing_series = missing_mask.any(axis=1)
             total_missing_rows = int(any_missing_series.sum())
+            column_values = _compute_column_values(df, missing_mask, columns)
         else:
             missing_mask = pd.DataFrame(index=df.index)
             missing_counts = {}
             any_missing_series = pd.Series(dtype=bool)
             total_missing_rows = 0
+            column_values = {}
+
+        row_mask = pd.Series(True, index=df.index)
+
+        if missing_column and missing_column in columns:
+            row_mask = row_mask & missing_mask[missing_column]
+        elif missing_only and columns:
+            row_mask = row_mask & any_missing_series
+
+        if column_filters and columns:
+            for spec in column_filters:
+                if not isinstance(spec, dict):
+                    raise ValueError("Each column filter must be an object")
+                col = spec.get("column")
+                op = spec.get("op")
+                if not isinstance(col, str) or col not in columns:
+                    continue
+                if not isinstance(op, str):
+                    raise ValueError(f"Missing filter operator for column {col!r}")
+                col_mask = _build_column_filter_mask(
+                    df,
+                    missing_mask,
+                    column=col,
+                    op=op,
+                    value=spec.get("value"),
+                    value2=spec.get("value2"),
+                    values=spec.get("values") if isinstance(spec.get("values"), list) else None,
+                )
+                row_mask = row_mask & col_mask
 
         filtered = df.copy()
         filtered["_orig_row_index"] = df.index.to_numpy()
-
-        if missing_column and missing_column in columns:
-            filtered = filtered[missing_mask[missing_column].to_numpy()]
-        elif missing_only and columns:
-            filtered = filtered[any_missing_series.to_numpy()]
+        filtered = filtered[row_mask.to_numpy()]
 
         if search and search.strip() and columns:
-            needle = search.strip().lower()
+            raw_search = search.strip()
+            needle = raw_search.lower()
             str_match = pd.Series(False, index=filtered.index)
-            for col in columns:
-                str_match = str_match | filtered[col].astype(str).str.lower().str.contains(needle, regex=False, na=False)
+            if search_mode == "regex":
+                try:
+                    compiled = re.compile(raw_search, re.IGNORECASE)
+                except re.error as exc:
+                    raise ValueError(f"Invalid regular expression: {exc}") from exc
+                import warnings
+
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", message=".*match groups.*", category=UserWarning)
+                    for col in columns:
+                        str_match = str_match | filtered[col].astype(str).str.contains(compiled, regex=True, na=False)
+            elif search_mode == "exact":
+                for col in columns:
+                    str_match = str_match | filtered[col].astype(str).str.strip().str.lower().eq(needle)
+            else:
+                for col in columns:
+                    str_match = str_match | filtered[col].astype(str).str.lower().str.contains(needle, regex=False, na=False)
             filtered = filtered[str_match]
 
         if sort_by and sort_by in columns:
@@ -544,6 +745,7 @@ def _read_dataset_rows_local(
             "columns": columns,
             "column_types": column_types,
             "missing_counts": missing_counts,
+            "column_values": column_values,
             "total_rows": total_rows,
             "filtered_rows": filtered_rows,
             "total_missing_rows": total_missing_rows,
@@ -565,6 +767,8 @@ def read_dataset_rows(
     missing_only: bool = False,
     missing_column: str | None = None,
     search: str | None = None,
+    search_mode: str = "contains",
+    column_filters: list[dict] | None = None,
     sort_by: str | None = None,
     sort_dir: str = "asc",
 ) -> dict:
@@ -578,16 +782,21 @@ def read_dataset_rows(
                 missing_only=missing_only,
                 missing_column=missing_column,
                 search=search,
+                search_mode=search_mode,
+                column_filters=column_filters,
                 sort_by=sort_by,
                 sort_dir=sort_dir,
             )
+    fast_path = get_fast_readable_path(path)
     return _read_dataset_rows_local(
-        path,
+        fast_path,
         page=page,
         page_size=page_size,
         missing_only=missing_only,
         missing_column=missing_column,
         search=search,
+        search_mode=search_mode,
+        column_filters=column_filters,
         sort_by=sort_by,
         sort_dir=sort_dir,
     )
@@ -600,6 +809,8 @@ async def read_dataset_rows_async(
     missing_only: bool = False,
     missing_column: str | None = None,
     search: str | None = None,
+    search_mode: str = "contains",
+    column_filters: list[dict] | None = None,
     sort_by: str | None = None,
     sort_dir: str = "asc",
 ) -> dict:
@@ -613,6 +824,8 @@ async def read_dataset_rows_async(
             missing_only=missing_only,
             missing_column=missing_column,
             search=search,
+            search_mode=search_mode,
+            column_filters=column_filters,
             sort_by=sort_by,
             sort_dir=sort_dir,
         ),
@@ -735,6 +948,7 @@ def _edit_local_dataset_file(
         try:
             _write_dataframe_to_path(updated_df, temp_out, suffix, sep=delimiter)
             os.replace(temp_out, path)
+            invalidate_excel_sidecar(path)
             file_size = os.path.getsize(path)
         except Exception:
             if os.path.exists(temp_out):

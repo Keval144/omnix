@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -22,9 +23,15 @@ from prompts.notebook_prompts import (
     get_notebook_sections,
     get_section_description,
 )
+from services.chat_tools import (
+    PREFERENCES_METADATA_KEY,
+    extract_preferences_from_metadata,
+    merge_preferences,
+)
 from services.dataset_analyzer import analyze_dataset_async, summary_looks_unsplit
 from services.project_service import ProjectService
 from services.rag_service import retrieve_ml_context
+from utils.chat_cache import _bump_cache_version, _get_cache_version, cache_get_json, cache_set_json
 from utils.storage import (
     build_storage_key,
     create_presigned_download_url_async,
@@ -39,6 +46,101 @@ from utils.storage import (
 logger = logging.getLogger(__name__)
 
 MAX_NOTEBOOK_VERSIONS_PER_PROJECT = 10
+_PUBLIC_GALLERY_VERSION_KEY = "omnix:gallery:ver"
+
+
+def _public_gallery_cache_key(version: int, limit: int) -> str:
+    return f"omnix:gallery:v{version}:limit:{limit}"
+
+
+def _shared_notebook_cache_key(share_token: str) -> str:
+    return f"omnix:shared_notebook:{share_token}"
+
+
+def _notebook_content_cache_key(
+    file_name: str,
+    column_names: list,
+    target_column: str | None,
+    problem_type: str,
+    instructions: str | None,
+) -> str:
+    raw = json.dumps(
+        {
+            "file": file_name,
+            "cols": [str(c) for c in column_names],
+            "target": target_column or "",
+            "problem": problem_type,
+            "instructions": (instructions or "").strip(),
+        },
+        sort_keys=True,
+    )
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    return f"omnix:notebook_sections:{digest}"
+
+
+def _extract_target_from_unsplit(value: str) -> str | None:
+    """If value is a delimited header like 'id;age;...;cardio', return the final column ('cardio')."""
+    if not isinstance(value, str):
+        return None
+    for delim in (";", "\t", "|"):
+        if delim in value:
+            parts = [p.strip() for p in value.split(delim) if p.strip()]
+            if len(parts) > 1:
+                return parts[-1]
+    return None
+
+
+def _sanitize_unsplit_notebook_content(content: dict) -> dict:
+    """Guard against legacy .ipynb cells that baked an unsplit delimited header as target_col."""
+    if not isinstance(content, dict):
+        return content
+    cells = content.get("cells")
+    if not isinstance(cells, list):
+        return content
+
+    pattern = re.compile(
+        r"""(\btarget(?:_col|_column)?\s*=\s*)(['"])([^'"]+[;\t|][^'"]+)\2"""
+    )
+
+    def _replace_match(m: re.Match) -> str:
+        resolved = _extract_target_from_unsplit(m.group(3))
+        if not resolved:
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2)}{resolved}{m.group(2)}"
+
+    for cell in cells:
+        if not isinstance(cell, dict) or cell.get("cell_type") != "code":
+            continue
+        src = cell.get("source")
+        if isinstance(src, str):
+            cell["source"] = pattern.sub(_replace_match, src)
+        elif isinstance(src, list):
+            cell["source"] = [
+                pattern.sub(_replace_match, line) if isinstance(line, str) else line
+                for line in src
+            ]
+    return content
+
+
+def _sanitize_llm_notebook_sections(sections: dict, effective_target: str | None) -> dict:
+    """Ensure LLM-returned Python code never uses an unsplit delimited header as target_col."""
+    if not isinstance(sections, dict):
+        return sections
+    fallback_target = effective_target or "target"
+    pattern = re.compile(
+        r"""(\btarget(?:_col|_column)?\s*=\s*)(['"])([^'"]+[;\t|][^'"]+)\2"""
+    )
+
+    cleaned: dict = {}
+    for key, val in sections.items():
+        if isinstance(val, str):
+            cleaned[key] = pattern.sub(
+                lambda m: f"{m.group(1)}{m.group(2)}{_extract_target_from_unsplit(m.group(3)) or fallback_target}{m.group(2)}",
+                val,
+            )
+        else:
+            cleaned[key] = val
+    return cleaned
 
 
 def _parse_llm_sections(raw_response: str) -> dict:
@@ -147,7 +249,26 @@ class NotebookService:
 
         clean_target = target_column.strip() if target_column and target_column.strip() else None
         clean_problem_type = problem_type.strip() if problem_type and problem_type.strip() else None
-        clean_instructions = instructions.strip() if instructions and instructions.strip() else None
+        saved_preferences = extract_preferences_from_metadata(project.metadata_json)
+        new_dialog_prefs: list[str] = []
+        if instructions and instructions.strip():
+            for line in instructions.strip().splitlines():
+                stripped = line.lstrip("-* ").strip()
+                if stripped:
+                    new_dialog_prefs.append(stripped)
+        if new_dialog_prefs:
+            merged_prefs = merge_preferences(saved_preferences, new_dialog_prefs)
+            if merged_prefs != saved_preferences:
+                updated_meta = dict(project.metadata_json) if isinstance(project.metadata_json, dict) else {}
+                updated_meta[PREFERENCES_METADATA_KEY] = merged_prefs
+                project.metadata_json = updated_meta
+                saved_preferences = merged_prefs
+        if len(saved_preferences) == 1:
+            clean_instructions = saved_preferences[0]
+        elif saved_preferences:
+            clean_instructions = "\n".join(f"- {pref}" for pref in saved_preferences)
+        else:
+            clean_instructions = None
 
         notebook_node, effective_target, effective_problem_type = await self._build_notebook_async(
             latest_dataset.file_path,
@@ -324,20 +445,20 @@ class NotebookService:
         notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
 
         if notebook.content is not None:
-            return notebook, notebook.content
+            return notebook, _sanitize_unsplit_notebook_content(notebook.content)
 
         if is_s3_path(notebook.notebook_path) and is_s3_configured():
             raw_bytes = await asyncio.to_thread(
                 lambda: b"".join(stream_s3_object(notebook.notebook_path))
             )
-            return notebook, json.loads(raw_bytes.decode("utf-8"))
+            return notebook, _sanitize_unsplit_notebook_content(json.loads(raw_bytes.decode("utf-8")))
 
         resolved_path = resolve_storage_path(notebook.notebook_path, allowed_user_id=user_id)
         path_obj = Path(resolved_path)
         if not path_obj.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook content not found")
         raw_text = await asyncio.to_thread(path_obj.read_text, encoding="utf-8")
-        return notebook, json.loads(raw_text)
+        return notebook, _sanitize_unsplit_notebook_content(json.loads(raw_text))
 
     async def create_share_link(self, notebook_id: UUID, user_id: str) -> Notebook:
         notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
@@ -346,17 +467,28 @@ class NotebookService:
         notebook.is_public = True
         await self.session.commit()
         await self.session.refresh(notebook)
+        await _bump_cache_version(_PUBLIC_GALLERY_VERSION_KEY)
         return notebook
 
     async def revoke_share_link(self, notebook_id: UUID, user_id: str) -> None:
         notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
+        old_token = notebook.share_token
         notebook.share_token = None
         notebook.is_public = False
         await self.session.commit()
+        await _bump_cache_version(_PUBLIC_GALLERY_VERSION_KEY)
+        if old_token:
+            await cache_set_json(_shared_notebook_cache_key(old_token), {"revoked": True}, ttl_seconds=60)
 
     async def list_public_notebooks(self, limit: int = 24) -> list[dict]:
-        """List publicly shared notebooks for the /gallery showcase."""
+        """List publicly shared notebooks for the /gallery showcase (cached)."""
         clamped_limit = max(1, min(limit, 60))
+        ver = await _get_cache_version(_PUBLIC_GALLERY_VERSION_KEY)
+        cache_key = _public_gallery_cache_key(ver, clamped_limit)
+        cached = await cache_get_json(cache_key)
+        if isinstance(cached, list):
+            return cached
+
         rows = (
             await self.session.execute(
                 select(Notebook, Project)
@@ -411,9 +543,20 @@ class NotebookService:
                     "created_at": notebook.created_at,
                 }
             )
+        await cache_set_json(cache_key, items, ttl_seconds=180)
         return items
 
     async def get_shared_notebook(self, share_token: str) -> dict:
+        cache_key = _shared_notebook_cache_key(share_token)
+        cached = await cache_get_json(cache_key)
+        if isinstance(cached, dict):
+            if cached.get("revoked"):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Shared notebook not found or link has been revoked",
+                )
+            return cached
+
         notebook = await self.session.scalar(
             select(Notebook)
             .options(undefer(Notebook.content))
@@ -454,7 +597,7 @@ class NotebookService:
             content = json.loads(raw_text)
 
         project_name = (project.metadata_json or {}).get("name") if isinstance(project.metadata_json, dict) else None
-        return {
+        payload = {
             "notebook_id": notebook.notebook_id,
             "project_slug": project.project_slug,
             "project_name": project_name,
@@ -465,6 +608,8 @@ class NotebookService:
             "created_at": notebook.created_at,
             "content": content,
         }
+        await cache_set_json(cache_key, payload, ttl_seconds=600)
+        return payload
 
     async def heal_notebook_cell(
         self,
@@ -488,7 +633,13 @@ class NotebookService:
 
         system_prompt = (
             "You are an expert Python data science debugger. Fix the failing Jupyter notebook cell "
-            "so it runs cleanly in Pyodide / standard pandas + scikit-learn + matplotlib. "
+            "so it runs cleanly in Pyodide (browser WebAssembly Python).\n"
+            "Rules:\n"
+            "- NEVER use urllib, requests, http, urlopen, or download files from external URLs (Pyodide has no raw sockets).\n"
+            "- The user's dataset file is already mounted in the current working directory (read it directly with pd.read_csv/pd.read_excel).\n"
+            "- Available packages (auto-loaded or via micropip): numpy, pandas, scikit-learn, matplotlib, seaborn, scipy, joblib, statsmodels, openpyxl.\n"
+            "- Keep visualizations (seaborn/matplotlib plots) and informative outputs (print / trailing expression like df.head()) intact—do NOT strip them just to silence an error.\n"
+            "- Make the smallest safe fix that resolves the error and produces real output.\n"
             'Return ONLY valid JSON: {"patched_source": "...", "explanation": "one short sentence"}.'
         )
         user_prompt = (
@@ -543,7 +694,22 @@ class NotebookService:
             file_name = display_file_name or Path(resolved_dataset_path).name
 
         column_names = dataset_info.get("column_names", [])
+        if NotebookService._summary_looks_unsplit(dataset_info) and column_names:
+            raw_header = column_names[0]
+            for delim in (";", "\t", "|"):
+                if delim in raw_header:
+                    split_cols = [p.strip() for p in raw_header.split(delim) if p.strip()]
+                    if len(split_cols) > 1:
+                        dataset_info["column_names"] = split_cols
+                        dataset_info["columns"] = len(split_cols)
+                        dataset_info["delimiter"] = delim
+                        column_names = split_cols
+                        break
+
         if target_column:
+            unsplit_target = _extract_target_from_unsplit(target_column)
+            if unsplit_target and unsplit_target in column_names:
+                target_column = unsplit_target
             if column_names and target_column not in column_names:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -551,15 +717,34 @@ class NotebookService:
                 )
             effective_target = target_column
         else:
+            suggested = dataset_info.get("suggested_target_column")
+            if suggested:
+                suggested = _extract_target_from_unsplit(suggested) or suggested
             effective_target = (
-                dataset_info.get("suggested_target_column")
-                or (column_names[-1] if column_names else None)
+                suggested
+                if (suggested and suggested in column_names)
+                else (column_names[-1] if column_names else None)
             )
 
         if problem_type_override:
             dataset_info["problem_type"] = problem_type_override
         problem_type = dataset_info.get("problem_type", "classification")
         domain = dataset_info.get("domain", "tabular")
+
+        sections_cache_key = _notebook_content_cache_key(
+            file_name=file_name,
+            column_names=column_names,
+            target_column=effective_target,
+            problem_type=problem_type,
+            instructions=instructions,
+        )
+        cached_sections = await cache_get_json(sections_cache_key)
+        if isinstance(cached_sections, dict) and cached_sections:
+            logger.info(f"Notebook generation cache hit for {file_name} (target={effective_target})")
+            notebook_node = NotebookService._build_notebook_cells(
+                file_name, cached_sections, problem_type, domain
+            )
+            return notebook_node, effective_target, problem_type
 
         rag_context = await asyncio.to_thread(retrieve_ml_context, dataset_info)
         prompt = build_notebook_prompt(
@@ -570,6 +755,7 @@ class NotebookService:
             instructions=instructions,
         )
 
+        used_fallback = False
         try:
             response = await IFlowClient.generate_async(
                 prompt,
@@ -580,14 +766,21 @@ class NotebookService:
                 timeout=45.0,
                 max_retries=1,
             )
-            sections = _parse_llm_sections(response)
+            sections = _sanitize_llm_notebook_sections(
+                _parse_llm_sections(response),
+                effective_target=effective_target,
+            )
         except Exception as exc:
+            used_fallback = True
             logger.warning(f"Falling back to deterministic notebook template: {exc}")
             sections = NotebookService._build_fallback_sections(
                 file_name,
                 dataset_info,
                 target_column=effective_target,
             )
+
+        if not used_fallback and sections:
+            await cache_set_json(sections_cache_key, sections, ttl_seconds=1800)
 
         notebook_node = NotebookService._build_notebook_cells(file_name, sections, problem_type, domain)
         return notebook_node, effective_target, problem_type

@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Loader2 } from "lucide-react";
+import { Bot } from "lucide-react";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { Avatar, AvatarFallback } from "@/components/shadcn-ui/avatar";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
@@ -10,7 +10,7 @@ import {
   EmptyStateWithSuggestions,
 } from "@/features/chat/components/chat-message";
 import { authClient } from "@/lib/auth/client";
-import type { Message } from "@/lib/hooks";
+import type { Message, NotebookAction } from "@/lib/hooks";
 
 export function ChatArea({
   input,
@@ -27,6 +27,11 @@ export function ChatArea({
   onSuggestionClick,
   onStop,
   onRetry,
+  onGenerateNotebookAction,
+  columns,
+  columnTypes,
+  queuedPrompts,
+  onRemoveQueued,
 }: {
   input: string;
   onInputChange: (v: string) => void;
@@ -42,6 +47,11 @@ export function ChatArea({
   onSuggestionClick?: (suggestion: string) => void;
   onStop?: () => void;
   onRetry?: (messageId: string) => void;
+  onGenerateNotebookAction?: (action: NotebookAction) => void;
+  columns?: string[];
+  columnTypes?: Record<string, string>;
+  queuedPrompts?: string[];
+  onRemoveQueued?: (index: number) => void;
 }) {
   const { data: session } = authClient.useSession();
   const userImage = session?.user?.image ?? undefined;
@@ -54,9 +64,9 @@ export function ChatArea({
     lastMessage.content.length > 0;
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col bg-background">
       <ScrollArea
-        className="min-h-0 flex-1 px-4 py-4 sm:px-5"
+        className="min-h-0 flex-1 px-4 pt-5 pb-2 sm:px-6"
         viewportRef={scrollContainerRef}
       >
         <div
@@ -64,7 +74,7 @@ export function ChatArea({
           aria-live="polite"
           aria-relevant="additions"
           aria-label="AI conversation messages"
-          className="flex flex-col gap-6"
+          className="mx-auto flex w-full max-w-3xl flex-col gap-7 pb-4"
         >
           {isLoadingHistory && messages.length === 0 ? (
             <LoadingSpinner />
@@ -92,27 +102,25 @@ export function ChatArea({
                     key={message.message_id}
                     message={message}
                     onRetry={onRetry}
+                    onGenerateNotebookAction={onGenerateNotebookAction}
                     userImage={userImage}
                     userLabel={userLabel}
                   />
                 ))}
               {isLoading && !hasStreamingTokens && (
-                <div className="flex gap-3">
-                  <Avatar className="h-8 w-8 shrink-0">
-                    <AvatarFallback>AI</AvatarFallback>
-                    <div className="flex h-full w-full items-center justify-center bg-primary text-primary-foreground">
-                      <Bot className="h-4 w-4" />
-                    </div>
+                <div className="flex items-start gap-3">
+                  <Avatar className="mt-0.5 h-7 w-7 shrink-0 border border-primary/25 bg-primary/10">
+                    <AvatarFallback className="bg-primary/10 text-primary">
+                      <Bot className="h-3.5 w-3.5" />
+                    </AvatarFallback>
                   </Avatar>
-                  <div className="flex max-w-[88%] flex-col gap-1 sm:max-w-[80%]">
-                    <div className="rounded-2xl bg-muted px-4 py-3">
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs text-muted-foreground">
-                          Thinking
-                        </span>
-                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                      </div>
-                    </div>
+                  <div className="flex h-7 items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="font-medium">Thinking</span>
+                    <span className="flex items-center gap-1">
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary/70 [animation-delay:-0.2s]" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary/70 [animation-delay:-0.1s]" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary/70" />
+                    </span>
                   </div>
                 </div>
               )}
@@ -130,6 +138,10 @@ export function ChatArea({
         isStreaming={isLoading}
         onStop={onStop}
         inputRef={inputRef}
+        columns={columns}
+        columnTypes={columnTypes}
+        queuedPrompts={queuedPrompts}
+        onRemoveQueued={onRemoveQueued}
       />
     </div>
   );

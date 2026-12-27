@@ -9,7 +9,6 @@ import {
   Sparkles,
 } from "lucide-react";
 import { memo, useState } from "react";
-import { EmptyState } from "@/components/common/loading-spinner";
 import {
   Avatar,
   AvatarFallback,
@@ -17,13 +16,13 @@ import {
 } from "@/components/shadcn-ui/avatar";
 import { Button } from "@/components/shadcn-ui/button";
 import { MarkdownContent } from "@/features/chat/components/markdown-content";
-import type { Message } from "@/lib/hooks";
+import type { Message, NotebookAction } from "@/lib/hooks";
 
 const ML_SUGGESTIONS = [
-  "What ML models can I use for this data?",
-  "Show data visualization and insights",
-  "Generate predictions using this dataset",
-  "Analyze correlations between features",
+  "What hidden traps or leakage risks should I watch for in this data?",
+  "Design the strongest baseline vs. tuned ML strategy here",
+  "Suggest creative feature engineering ideas and explain why they help",
+  "Teach me the intuition behind the best metric for this problem",
 ];
 
 export function EmptyStateWithSuggestions({
@@ -34,44 +33,49 @@ export function EmptyStateWithSuggestions({
   onSuggestionClick?: (suggestion: string) => void;
 }) {
   return (
-    <EmptyState
-      icon={MessageSquare}
-      title="Send a message to start the conversation"
-      action={
-        hasDataset && (
-          <div className="w-full max-w-2xl space-y-2">
-            <p className="flex items-center justify-center gap-1 text-xs font-medium text-muted-foreground">
-              <Sparkles className="h-3 w-3" />
-              Try asking:
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {ML_SUGGESTIONS.map((suggestion) => (
-                <Button
-                  key={suggestion}
-                  variant="secondary"
-                  size="sm"
-                  className="max-w-full text-xs whitespace-normal text-left cursor-pointer"
-                  onClick={() => onSuggestionClick?.(suggestion)}
-                >
-                  {suggestion}
-                </Button>
-              ))}
-            </div>
-          </div>
-        )
-      }
-    />
+    <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center px-2 py-12 text-center sm:py-20">
+      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 text-primary shadow-xs">
+        <Sparkles className="h-5 w-5" />
+      </div>
+      <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+        {hasDataset
+          ? "What should we uncover in your data?"
+          : "Ask anything about ML, stats, or data science"}
+      </h2>
+      <p className="mt-1.5 max-w-md text-sm text-muted-foreground">
+        Brainstorm creative hypotheses, debug subtle ML pitfalls, learn concepts
+        deeply, or plan your next notebook.
+      </p>
+
+      {hasDataset && (
+        <div className="mt-6 grid w-full gap-2 sm:grid-cols-2">
+          {ML_SUGGESTIONS.map((suggestion) => (
+            <button
+              key={suggestion}
+              type="button"
+              onClick={() => onSuggestionClick?.(suggestion)}
+              className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/80 bg-card p-3.5 text-left text-xs leading-relaxed text-muted-foreground shadow-2xs transition-all hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
+            >
+              <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary/70 transition-colors group-hover:text-primary" />
+              <span>{suggestion}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
 export const ChatMessage = memo(function ChatMessage({
   message,
   onRetry,
+  onGenerateNotebookAction,
   userImage,
   userLabel = "",
 }: {
   message: Message;
   onRetry?: (messageId: string) => void;
+  onGenerateNotebookAction?: (action: NotebookAction) => void;
   userImage?: string;
   userLabel?: string;
 }) {
@@ -93,70 +97,133 @@ export const ChatMessage = memo(function ChatMessage({
     }
   };
 
-  return (
-    <div className={`group flex gap-3 ${isUser ? "flex-row-reverse" : ""}`}>
-      <Avatar className="h-8 w-8 shrink-0">
-        {isUser ? (
-          <>
-            {userImage && (
-              <AvatarImage src={userImage} alt={userLabel || "User"} />
+  if (isUser) {
+    return (
+      <div className="group flex justify-end gap-2.5">
+        <div className="flex max-w-[85%] min-w-0 flex-col items-end gap-1 sm:max-w-[75%]">
+          <div className="w-fit max-w-full rounded-[20px] rounded-br-md bg-primary px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap wrap-break-word text-primary-foreground shadow-xs">
+            {message.content}
+          </div>
+          <div className="flex items-center gap-2 px-1 text-[10.5px] text-muted-foreground/75">
+            {message.content && (
+              <button
+                type="button"
+                onClick={handleCopyMessage}
+                aria-label="Copy message"
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-500" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copy
+                  </>
+                )}
+              </button>
             )}
-            <AvatarFallback>{userInitial}</AvatarFallback>
-          </>
-        ) : (
-          <>
-            <AvatarFallback>AI</AvatarFallback>
-            <div className="flex h-full w-full items-center justify-center bg-primary text-primary-foreground">
-              <Bot className="h-4 w-4" />
-            </div>
-          </>
-        )}
+            <span>
+              {message.created_at
+                ? new Date(message.created_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "Now"}
+            </span>
+          </div>
+        </div>
+        <Avatar className="mt-0.5 h-7 w-7 shrink-0 border border-border/70">
+          {userImage && (
+            <AvatarImage src={userImage} alt={userLabel || "User"} />
+          )}
+          <AvatarFallback className="bg-muted text-[11px] font-semibold text-foreground">
+            {userInitial}
+          </AvatarFallback>
+        </Avatar>
+      </div>
+    );
+  }
+
+  return (
+    <div className="group flex items-start gap-3">
+      <Avatar className="mt-0.5 h-7 w-7 shrink-0 border border-primary/25 bg-primary/10">
+        <AvatarFallback className="bg-primary/10 text-primary">
+          <Bot className="h-3.5 w-3.5" />
+        </AvatarFallback>
       </Avatar>
-      <div
-        className={`flex min-w-0 max-w-[88%] flex-col gap-1 sm:max-w-[80%] ${
-          isUser ? "items-end" : "items-start"
-        }`}
-      >
+
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div
-          className={`w-full rounded-2xl px-4 py-2.5 text-sm shadow-sm wrap-break-word ${
-            isUser
-              ? "bg-primary text-primary-foreground whitespace-pre-wrap"
-              : isFailed
-                ? "border border-destructive/40 bg-destructive/10 text-foreground prose prose-sm max-w-none dark:prose-invert"
-                : "bg-muted text-foreground prose prose-sm max-w-none dark:prose-invert"
+          className={`min-w-0 max-w-none text-[14.5px] leading-7 text-foreground wrap-break-word ${
+            isFailed
+              ? "rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-3"
+              : ""
           }`}
         >
-          {isUser ? (
-            message.content
-          ) : (
-            <MarkdownContent
-              content={message.content}
-              isStreaming={isStreaming}
+          <MarkdownContent
+            content={message.content}
+            isStreaming={isStreaming}
+          />
+          {isStreaming && (
+            <span
+              aria-hidden="true"
+              className="ml-0.5 inline-block h-4 w-1.5 translate-y-[2px] animate-pulse rounded-[1px] bg-primary/80"
             />
           )}
         </div>
-        <div className="flex items-center gap-2 px-1 text-[10px] text-muted-foreground">
-          <span>
-            {message.created_at
-              ? new Date(message.created_at).toLocaleTimeString()
-              : "Now"}
-          </span>
-          {isCancelled && (
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
-              Stopped
-            </span>
-          )}
-          {isFailed && (
-            <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
-              Failed
-            </span>
-          )}
+
+        {message.notebookAction && onGenerateNotebookAction && (
+          <div className="mt-1 w-full rounded-xl border border-primary/30 bg-primary/5 p-3.5 shadow-2xs">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Sparkles className="h-3.5 w-3.5 text-primary" />
+                  {message.notebookAction.title}
+                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {message.notebookAction.summary}
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                className="shrink-0 cursor-pointer"
+                onClick={() =>
+                  onGenerateNotebookAction(
+                    message.notebookAction as NotebookAction,
+                  )
+                }
+              >
+                <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                Generate v{message.notebookAction.next_version}
+              </Button>
+            </div>
+            {message.notebookAction.preferences &&
+              message.notebookAction.preferences.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {message.notebookAction.preferences.map((pref) => (
+                    <span
+                      key={pref}
+                      className="rounded-full border border-border/70 bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+                    >
+                      {pref}
+                    </span>
+                  ))}
+                </div>
+              )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-0.5 text-[10.5px] text-muted-foreground/75">
           {message.content && (
             <button
               type="button"
               onClick={handleCopyMessage}
-              className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus:opacity-100"
-              aria-label="Copy message"
+              aria-label="Copy response"
+              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus:opacity-100"
             >
               {copied ? (
                 <>
@@ -175,12 +242,30 @@ export const ChatMessage = memo(function ChatMessage({
             <button
               type="button"
               onClick={() => onRetry(message.message_id)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 font-medium text-destructive hover:bg-destructive/10"
+              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-destructive hover:bg-destructive/10"
             >
               <RotateCcw className="h-3 w-3" />
               Retry
             </button>
           )}
+          {isCancelled && (
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+              Stopped
+            </span>
+          )}
+          {isFailed && (
+            <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+              Failed
+            </span>
+          )}
+          <span>
+            {message.created_at
+              ? new Date(message.created_at).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "Now"}
+          </span>
         </div>
       </div>
     </div>

@@ -466,11 +466,28 @@ export function buildEdaHtmlReport({
       --bg:#09110c;--card:#0f1913;--surface:#132118;--border:rgba(255,255,255,.10);
       --text:#f0f7f2;--muted:#97ae9f;--primary:#4ade80;--primary-soft:rgba(74,222,128,.14);
       --warn:#fbbf24;--warn-soft:rgba(251,191,36,.14);--neg:#f87171;--neg-soft:rgba(248,113,113,.14);
+      --hm-label:#b8cbbd;--bar-track:rgba(255,255,255,.08);--bg-glow:rgba(74,222,128,.09);
       --radius:14px;
     }
+    html[data-theme="light"]{
+      --bg:#f8faf9;--card:#ffffff;--surface:#f1f5f3;--border:rgba(15,29,20,.12);
+      --text:#0f1d14;--muted:#4d6354;--primary:#15803d;--primary-soft:rgba(21,128,61,.11);
+      --warn:#b45309;--warn-soft:rgba(217,119,6,.12);--neg:#dc2626;--neg-soft:rgba(220,38,38,.11);
+      --hm-label:#33483b;--bar-track:rgba(15,29,20,.08);--bg-glow:rgba(21,128,61,.06);
+    }
     *{box-sizing:border-box}
-    body{font-family:'Manrope',system-ui,-apple-system,sans-serif;max-width:1240px;margin:0 auto;padding:2.2rem 1.5rem 3rem;line-height:1.5;color:var(--text);background:radial-gradient(circle at 12% 0%,rgba(74,222,128,.09),transparent 42%),var(--bg)}
+    body{font-family:'Manrope',system-ui,-apple-system,sans-serif;max-width:1240px;margin:0 auto;padding:2.2rem 1.5rem 3rem;line-height:1.5;color:var(--text);background:radial-gradient(circle at 12% 0%,var(--bg-glow),transparent 42%),var(--bg);transition:background-color .2s ease,color .2s ease}
     header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;padding-bottom:1.5rem;border-bottom:1px solid var(--border)}
+    .header-actions{display:flex;align-items:center;gap:.55rem}
+    .theme-wrap{position:relative;display:inline-flex}
+    .theme-btn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;transition:background-color .15s,border-color .15s}
+    .theme-btn:hover{background:var(--surface);border-color:var(--primary)}
+    .theme-btn .icon-sun{display:block}.theme-btn .icon-moon{display:none}
+    html[data-theme="light"] .theme-btn .icon-sun{display:none}
+    html[data-theme="light"] .theme-btn .icon-moon{display:block}
+    .theme-tip{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);white-space:nowrap;display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:8px;background:var(--text);color:var(--bg);font-size:11px;font-weight:500;opacity:0;pointer-events:none;transition:opacity .15s ease;z-index:20}
+    .theme-wrap:hover .theme-tip,.theme-btn:focus-visible + .theme-tip{opacity:1}
+    .theme-tip kbd{border:1px solid rgba(128,128,128,.45);border-radius:4px;padding:0 4px;font-family:'JetBrains Mono',monospace;font-size:10px;line-height:1.4}
     .brand{display:flex;align-items:center;gap:.85rem}
     .brand-name{font-family:'Syne',sans-serif;font-size:1.15rem;font-weight:700;letter-spacing:-.04em;color:var(--primary)}
     h1{font-family:'Syne',sans-serif;font-size:1.85rem;margin:.2rem 0 0;letter-spacing:-.04em}
@@ -517,13 +534,13 @@ export function buildEdaHtmlReport({
     .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     .truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .heatmap-wrap{overflow-x:auto}
-    .hm-label{font-family:'JetBrains Mono',monospace;font-size:10px;fill:#b8cbbd}
+    .hm-label{font-family:'JetBrains Mono',monospace;font-size:10px;fill:var(--hm-label)}
     .hm-val{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600}
     .hm-legend{display:flex;align-items:center;gap:.6rem;margin-top:.75rem;font-size:.72rem;color:var(--muted);font-family:'JetBrains Mono',monospace}
-    .hm-grad{height:8px;flex:1;max-width:220px;border-radius:999px;background:linear-gradient(90deg,rgba(248,113,113,.85),rgba(255,255,255,.12),rgba(74,222,128,.85))}
+    .hm-grad{height:8px;flex:1;max-width:220px;border-radius:999px;background:linear-gradient(90deg,rgba(248,113,113,.85),var(--bar-track),rgba(74,222,128,.85))}
     .corr-bars{display:flex;flex-direction:column;gap:.5rem}
     .corr-row{display:grid;grid-template-columns:120px 1fr 92px;align-items:center;gap:.6rem;font-size:.77rem}
-    .bar-track,.bar-mini{height:7px;background:rgba(255,255,255,.08);border-radius:999px;overflow:hidden}
+    .bar-track,.bar-mini{height:7px;background:var(--bar-track);border-radius:999px;overflow:hidden}
     .bar-mini{height:4px;margin-top:4px;min-width:64px}
     .bar-fill{height:100%;border-radius:999px}
     .bar-fill.ok{background:var(--primary)}.bar-fill.warn{background:var(--warn)}.bar-fill.neg{background:var(--neg)}
@@ -549,7 +566,14 @@ export function buildEdaHtmlReport({
         <p class="meta">Notebook v${notebook.version} · Task: ${escapeHtml(problemType)} · Target: <code>${escapeHtml(targetCol)}</code> · Generated ${escapeHtml(generatedAt)}</p>
       </div>
     </div>
-    <div>
+    <div class="header-actions">
+      <div class="theme-wrap">
+        <button id="omnix-theme-toggle" class="theme-btn" type="button" aria-label="Toggle theme">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+        <span class="theme-tip">Toggle theme <kbd>D</kbd></span>
+      </div>
       <button onclick="window.print()" style="cursor:pointer;border:1px solid rgba(74,222,128,.45);background:var(--primary-soft);color:var(--primary);font-family:inherit;font-weight:600;font-size:.8rem;padding:.48rem .95rem;border-radius:999px">Print / Save PDF</button>
     </div>
   </header>
@@ -599,8 +623,29 @@ export function buildEdaHtmlReport({
 
   <footer>
     <span>Generated by <strong>Omnix</strong> — AI Data Science &amp; ML Notebook Platform</span>
-    <span>Theme: Omnix Emerald · Typography: Syne / Manrope / JetBrains Mono</span>
+    <span>Theme: Omnix Emerald (Light / Dark) · Typography: Syne / Manrope / JetBrains Mono</span>
   </footer>
+  <script>
+    (function(){
+      var key = 'omnix-eda-theme';
+      var root = document.documentElement;
+      function apply(t){ if(t==='light'){ root.setAttribute('data-theme','light'); } else { root.removeAttribute('data-theme'); } }
+      try { var saved = localStorage.getItem(key); if(saved) apply(saved); } catch(e){}
+      function toggle(){
+        var next = root.getAttribute('data-theme')==='light' ? 'dark' : 'light';
+        apply(next);
+        try { localStorage.setItem(key, next); } catch(e){}
+      }
+      var btn = document.getElementById('omnix-theme-toggle');
+      if(btn) btn.addEventListener('click', toggle);
+      window.addEventListener('keydown', function(e){
+        if(e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+        var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        if(tag==='input' || tag==='textarea' || tag==='select' || (e.target && e.target.isContentEditable)) return;
+        if(e.key && e.key.toLowerCase()==='d'){ e.preventDefault(); toggle(); }
+      });
+    })();
+  </script>
 </body>
 </html>`;
 }

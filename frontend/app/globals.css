@@ -294,6 +294,17 @@
   color: #0891b2;
 }
 
+.hljs-meta,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-formula {
+  color: #0d9488;
+}
+
+.hljs-punctuation {
+  color: #64748b;
+}
+
 .hljs-deletion {
   color: #dc2626;
 }
@@ -344,6 +355,17 @@
 .dark .hljs-class .hljs-title,
 .dark .hljs-title.class_ {
   color: #22d3ee;
+}
+
+.dark .hljs-meta,
+.dark .hljs-symbol,
+.dark .hljs-bullet,
+.dark .hljs-formula {
+  color: #2dd4bf;
+}
+
+.dark .hljs-punctuation {
+  color: #94a3b8;
 }
 
 .dark .hljs-deletion {

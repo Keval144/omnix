@@ -1,6 +1,13 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  HelpCircle,
+  Sigma,
+  XCircle,
+} from "lucide-react";
 import { isValidElement, type ReactNode, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -17,6 +24,159 @@ function extractTextFromNode(node: ReactNode): string {
   return "";
 }
 
+type QuizPayload = {
+  question: string;
+  options: string[];
+  answerIndex?: number;
+  answer?: number | string;
+  explanation?: string;
+};
+
+function parseQuizPayload(raw: string): QuizPayload | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<QuizPayload>;
+    if (
+      typeof parsed.question === "string" &&
+      Array.isArray(parsed.options) &&
+      parsed.options.length >= 2 &&
+      parsed.options.every((o) => typeof o === "string")
+    ) {
+      return {
+        question: parsed.question,
+        options: parsed.options,
+        answerIndex:
+          typeof parsed.answerIndex === "number"
+            ? parsed.answerIndex
+            : typeof parsed.answer === "number"
+              ? parsed.answer
+              : undefined,
+        answer: parsed.answer,
+        explanation:
+          typeof parsed.explanation === "string"
+            ? parsed.explanation
+            : undefined,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function QuizBlock({ quiz }: { quiz: QuizPayload }) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const correctIdx =
+    typeof quiz.answerIndex === "number"
+      ? quiz.answerIndex
+      : typeof quiz.answer === "string"
+        ? quiz.options.findIndex(
+            (opt) =>
+              opt.trim().toLowerCase() ===
+              quiz.answer?.toString().trim().toLowerCase(),
+          )
+        : -1;
+
+  return (
+    <div className="my-3.5 rounded-xl border border-primary/30 bg-primary/5 p-4 shadow-2xs">
+      <div className="mb-2.5 flex items-start gap-2">
+        <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <p className="text-sm font-semibold leading-snug text-foreground">
+          {quiz.question}
+        </p>
+      </div>
+      <div className="space-y-1.5">
+        {quiz.options.map((option, idx) => {
+          const isPicked = selected === idx;
+          const isCorrect = correctIdx >= 0 && idx === correctIdx;
+          const reveal = selected !== null;
+          let stateCls =
+            "border-border/80 bg-background hover:border-primary/50 hover:bg-primary/5";
+          if (reveal && isCorrect) {
+            stateCls =
+              "border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+          } else if (reveal && isPicked && !isCorrect) {
+            stateCls =
+              "border-destructive/60 bg-destructive/10 text-destructive";
+          }
+          return (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setSelected(idx)}
+              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${stateCls}`}
+            >
+              <span className="flex items-center gap-2">
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-muted/60 font-mono text-[10px]">
+                  {String.fromCharCode(65 + idx)}
+                </span>
+                <span>{option}</span>
+              </span>
+              {reveal && isCorrect && (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+              )}
+              {reveal && isPicked && !isCorrect && (
+                <XCircle className="h-4 w-4 shrink-0 text-destructive" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {selected !== null && quiz.explanation && (
+        <p className="mt-3 rounded-lg border border-border/70 bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          <span className="font-semibold text-foreground">Why: </span>
+          {quiz.explanation}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function FormulaBlock({ formula }: { formula: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(formula);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  return (
+    <div className="my-3.5 overflow-hidden rounded-xl border border-primary/25 bg-card shadow-2xs">
+      <div className="flex items-center justify-between border-b border-border/70 bg-primary/5 px-3 py-1.5 text-[11px]">
+        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-primary uppercase">
+          <Sigma className="h-3.5 w-3.5" />
+          Formula
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? "Copied formula" : "Copy formula"}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-emerald-500" />
+              Copied
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              Copy
+            </>
+          )}
+        </button>
+      </div>
+      <div className="overflow-x-auto px-4 py-3 text-center font-mono text-[14px] font-medium tracking-wide text-foreground">
+        {formula}
+      </div>
+    </div>
+  );
+}
+
 function CodeBlock({
   children,
   className,
@@ -26,8 +186,17 @@ function CodeBlock({
 }) {
   const [copied, setCopied] = useState(false);
   const langMatch = /language-([^\s]+)/.exec(className || "");
-  const language = langMatch?.[1] || "text";
+  const language = langMatch?.[1] || "code";
   const rawText = extractTextFromNode(children).replace(/\n$/, "");
+
+  if (language.toLowerCase() === "quiz") {
+    const quiz = parseQuizPayload(rawText);
+    if (quiz) return <QuizBlock quiz={quiz} />;
+  }
+
+  if (language.toLowerCase() === "math" || language.toLowerCase() === "latex") {
+    return <FormulaBlock formula={rawText} />;
+  }
 
   const handleCopy = async () => {
     try {
@@ -40,42 +209,48 @@ function CodeBlock({
   };
 
   return (
-    <div className="relative my-3 w-full rounded-lg border bg-muted/40 p-4 font-mono text-sm text-foreground/90">
-      <button
-        type="button"
-        onClick={handleCopy}
-        aria-label={copied ? "Copied code" : "Copy code"}
-        className="absolute right-2 top-2 inline-flex cursor-pointer items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-foreground/70 transition-colors hover:bg-muted-foreground/10"
-      >
-        {copied ? (
-          <>
-            <Check className="h-3 w-3 text-emerald-500" />
-            Copied
-          </>
-        ) : (
-          <>
-            <Copy className="h-3 w-3" />
-            Copy
-          </>
-        )}
-      </button>
-      {language && language !== "text" && (
-        <div className="absolute left-2 top-2 text-xs uppercase text-foreground/50">
+    <div className="my-3.5 w-full overflow-hidden rounded-xl border border-border/80 bg-muted/40">
+      <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/60 px-3 py-1.5 text-[11px]">
+        <span className="font-mono font-medium tracking-wide text-muted-foreground uppercase">
           {language}
-        </div>
-      )}
-      <pre
-        className={`overflow-x-auto whitespace-pre-wrap wrap-break-word ${
-          language && language !== "text" ? "pt-6" : ""
-        }`}
-      >
-        <code className={className}>
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? "Copied code" : "Copy code"}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-emerald-500" />
+              Copied
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              Copy
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="m-0 overflow-x-auto px-4 py-3 font-mono text-[13px] leading-6 whitespace-pre text-foreground">
+        <code className={className ? `hljs ${className}` : "hljs"}>
           {typeof children === "string"
             ? children.replace(/\n$/, "")
             : children}
         </code>
       </pre>
     </div>
+  );
+}
+
+/** Promote standalone $$...$$ blocks into fenced ```math blocks for clean display cards. */
+function normalizeMathBlocks(content: string): string {
+  return content.replace(
+    /\$\$\s*\n?([\s\S]*?)\n?\s*\$\$/g,
+    (_, expr: string) => {
+      return `\n\`\`\`math\n${expr.trim()}\n\`\`\`\n`;
+    },
   );
 }
 
@@ -86,34 +261,128 @@ export function MarkdownContent({
   content: string;
   isStreaming?: boolean;
 }) {
+  const normalized = normalizeMathBlocks(content);
+
   return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      rehypePlugins={isStreaming ? [] : [rehypeHighlight]}
-      components={{
-        pre({ children }) {
-          return <>{children}</>;
-        },
-        code({ className, children, ...props }) {
-          const isBlock = Boolean(
-            className && /\b(language-|hljs)\b/.test(className),
-          );
-          if (!isBlock) {
+    <div className="space-y-3 text-[14.5px] leading-7 text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={isStreaming ? [] : [rehypeHighlight]}
+        components={{
+          pre({ children }) {
+            return <>{children}</>;
+          },
+          h1({ children }) {
             return (
-              <code
-                className="rounded bg-muted px-1 py-0.5 font-mono text-sm"
-                {...props}
+              <h1 className="mt-5 mb-2 text-lg font-semibold tracking-tight text-foreground">
+                {children}
+              </h1>
+            );
+          },
+          h2({ children }) {
+            return (
+              <h2 className="mt-5 mb-2 text-[16px] font-semibold tracking-tight text-foreground">
+                {children}
+              </h2>
+            );
+          },
+          h3({ children }) {
+            return (
+              <h3 className="mt-4 mb-1.5 text-[15px] font-semibold text-foreground">
+                {children}
+              </h3>
+            );
+          },
+          p({ children }) {
+            return <p className="leading-7 text-foreground/95">{children}</p>;
+          },
+          ul({ children }) {
+            return (
+              <ul className="my-2 ml-5 list-disc space-y-1.5 marker:text-primary/70">
+                {children}
+              </ul>
+            );
+          },
+          ol({ children }) {
+            return (
+              <ol className="my-2 ml-5 list-decimal space-y-1.5 marker:font-medium marker:text-muted-foreground">
+                {children}
+              </ol>
+            );
+          },
+          li({ children }) {
+            return <li className="pl-1 leading-7">{children}</li>;
+          },
+          blockquote({ children }) {
+            return (
+              <blockquote className="my-3 border-l-2 border-primary/50 bg-primary/5 py-1.5 pr-3 pl-4 text-muted-foreground italic">
+                {children}
+              </blockquote>
+            );
+          },
+          a({ href, children }) {
+            return (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
               >
                 {children}
-              </code>
+              </a>
             );
-          }
+          },
+          hr() {
+            return <hr className="my-4 border-border/70" />;
+          },
+          table({ children }) {
+            return (
+              <div className="my-3.5 w-full overflow-x-auto rounded-xl border border-border/80 bg-card">
+                <table className="w-full border-collapse text-left text-xs">
+                  {children}
+                </table>
+              </div>
+            );
+          },
+          thead({ children }) {
+            return (
+              <thead className="border-b border-border/80 bg-muted/60 text-[11px] font-semibold text-muted-foreground uppercase">
+                {children}
+              </thead>
+            );
+          },
+          tbody({ children }) {
+            return (
+              <tbody className="divide-y divide-border/60">{children}</tbody>
+            );
+          },
+          th({ children }) {
+            return <th className="px-3 py-2 whitespace-nowrap">{children}</th>;
+          },
+          td({ children }) {
+            return <td className="px-3 py-2 align-top">{children}</td>;
+          },
+          code({ className, children, ...props }) {
+            const isBlock = Boolean(
+              className && /\b(language-|hljs)\b/.test(className),
+            );
+            if (!isBlock) {
+              return (
+                <code
+                  className="rounded-md border border-border/60 bg-muted/75 px-1.5 py-0.5 font-mono text-[0.84em] font-medium text-foreground"
+                  {...props}
+                >
+                  {children}
+                </code>
+              );
+            }
 
-          return <CodeBlock className={className}>{children}</CodeBlock>;
-        },
-      }}
-    >
-      {content}
-    </ReactMarkdown>
+            return <CodeBlock className={className}>{children}</CodeBlock>;
+          },
+        }}
+      >
+        {normalized}
+      </ReactMarkdown>
+    </div>
   );
 }

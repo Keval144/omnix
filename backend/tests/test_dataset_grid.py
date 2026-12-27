@@ -165,3 +165,71 @@ def test_detect_csv_delimiter_variants(tmp_path, delimiter):
     grid = read_dataset_rows(str(csv_path), page=1, page_size=10)
     assert grid["columns"] == ["a", "b", "c"]
     assert grid["rows"][0]["values"] == {"a": 1, "b": 2, "c": 3}
+
+
+def test_column_filters_text_numeric_and_search_modes(tmp_path):
+    csv_path = _create_sample_csv(tmp_path)
+
+    # Top unique values are returned for quick multi-select checkboxes
+    base = read_dataset_rows(csv_path, page=1, page_size=10)
+    assert "NYC" in base["column_values"]["city"]
+    assert "Alice" in base["column_values"]["name"]
+
+    # Text operators
+    contains = read_dataset_rows(csv_path, column_filters=[{"column": "name", "op": "contains", "value": "li"}])
+    assert [r["values"]["name"] for r in contains["rows"]] == ["Alice"]
+
+    eq_text = read_dataset_rows(csv_path, column_filters=[{"column": "city", "op": "equals", "value": "nyc"}])
+    assert [r["row_index"] for r in eq_text["rows"]] == [0, 2]
+
+    neq_text = read_dataset_rows(csv_path, column_filters=[{"column": "city", "op": "not_equals", "value": "nyc"}])
+    assert [r["row_index"] for r in neq_text["rows"]] == [1, 3, 4]
+
+    starts = read_dataset_rows(csv_path, column_filters=[{"column": "name", "op": "starts_with", "value": "d"}])
+    assert [r["values"]["name"] for r in starts["rows"]] == ["Diana"]
+
+    in_vals = read_dataset_rows(csv_path, column_filters=[{"column": "city", "op": "in", "values": ["NYC", "SF"]}])
+    assert [r["row_index"] for r in in_vals["rows"]] == [0, 2, 4]
+
+    # Missing / not missing
+    is_miss = read_dataset_rows(csv_path, column_filters=[{"column": "age", "op": "is_missing"}])
+    assert [r["row_index"] for r in is_miss["rows"]] == [1, 4]
+
+    not_miss = read_dataset_rows(csv_path, column_filters=[{"column": "age", "op": "is_not_missing"}])
+    assert [r["row_index"] for r in not_miss["rows"]] == [0, 2, 3]
+
+    # Numeric operators & between (order-independent bounds)
+    gt_age = read_dataset_rows(csv_path, column_filters=[{"column": "age", "op": "gt", "value": 28}])
+    assert [r["row_index"] for r in gt_age["rows"]] == [0, 3]
+
+    between_age = read_dataset_rows(
+        csv_path,
+        column_filters=[{"column": "age", "op": "between", "value": 35, "value2": 25}],
+    )
+    assert [r["row_index"] for r in between_age["rows"]] == [0, 2]
+
+    # Multi-column AND combination
+    combined = read_dataset_rows(
+        csv_path,
+        column_filters=[
+            {"column": "city", "op": "equals", "value": "NYC"},
+            {"column": "age", "op": "gte", "value": 30},
+        ],
+    )
+    assert [r["row_index"] for r in combined["rows"]] == [0]
+
+    # Search modes: exact & regex & invalid regex error
+    exact = read_dataset_rows(csv_path, search="ny", search_mode="exact")
+    assert exact["filtered_rows"] == 0
+
+    exact_hit = read_dataset_rows(csv_path, search="nyc", search_mode="exact")
+    assert [r["row_index"] for r in exact_hit["rows"]] == [0, 2]
+
+    regex_hit = read_dataset_rows(csv_path, search="^(alice|eve)$", search_mode="regex")
+    assert [r["row_index"] for r in regex_hit["rows"]] == [0, 4]
+
+    with pytest.raises(ValueError, match="Invalid regular expression"):
+        read_dataset_rows(csv_path, search="[unclosed", search_mode="regex")
+
+    with pytest.raises(ValueError, match="Unsupported filter operator"):
+        read_dataset_rows(csv_path, column_filters=[{"column": "age", "op": "eval_hack", "value": "1"}])

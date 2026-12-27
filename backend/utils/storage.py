@@ -246,6 +246,12 @@ def delete_storage_object(path_or_key: str | None, allowed_user_id: str | None =
             os.remove(resolved)
         except OSError as exc:
             logger.warning(f"Failed to remove local storage file {resolved}: {exc}")
+    sidecar = f"{resolved}.omnix_cache.csv"
+    if os.path.exists(sidecar):
+        try:
+            os.remove(sidecar)
+        except OSError as exc:
+            logger.warning(f"Failed to remove Excel sidecar {sidecar}: {exc}")
 
 
 async def create_presigned_upload_url_async(

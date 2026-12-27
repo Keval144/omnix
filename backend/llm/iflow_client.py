@@ -284,6 +284,88 @@ class IFlowClient:
         )
 
     @staticmethod
+    async def generate_with_tools_async(
+        messages: list[dict],
+        system_prompt: str,
+        tools: list[dict],
+        temperature: float = 0.0,
+        model: str | None = None,
+        timeout: float = 15.0,
+        tool_choice: str = "auto",
+    ) -> dict:
+        """Single non-streaming OpenAI-compatible turn with function/tool calling.
+
+        Returns {"content": str, "tool_calls": list[dict], "usage": dict | None}.
+        Gracefully degrades to empty tool_calls if a provider does not support tools.
+        """
+        headers = _build_headers()
+        models = _candidate_models(model)
+        client = await get_async_http_client()
+        req_timeout = httpx.Timeout(timeout=timeout, connect=8.0)
+
+        last_error: Exception | None = None
+        for model_name in models:
+            payload = _build_payload(
+                system_prompt=system_prompt,
+                stream=False,
+                temperature=temperature,
+                messages=messages,
+                model=model_name,
+            )
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
+            try:
+                response = await client.post(
+                    get_settings().iflow_api_url,
+                    headers=headers,
+                    json=payload,
+                    timeout=req_timeout,
+                )
+                if response.status_code == 400 and "tool" in response.text.lower():
+                    logger.info(f"Model {model_name} rejected tools parameter; skipping tool call turn")
+                    return {"content": "", "tool_calls": [], "usage": None}
+                if response.status_code in RETRYABLE_STATUS_CODES or response.status_code == 404:
+                    raise _RetryableLLMError(
+                        f"LLM tool status {response.status_code} on {model_name}: {response.text[:300]}"
+                    )
+                if response.status_code != 200:
+                    raise RuntimeError(f"LLM tool request failed ({response.status_code}): {response.text[:400]}")
+
+                result = response.json()
+                message = result["choices"][0]["message"]
+                usage = result.get("usage") if isinstance(result.get("usage"), dict) else None
+                raw_calls = message.get("tool_calls") or []
+                parsed_calls: list[dict] = []
+                for tc in raw_calls:
+                    fn = tc.get("function") or {}
+                    name = fn.get("name")
+                    raw_args = fn.get("arguments") or "{}"
+                    if not name:
+                        continue
+                    try:
+                        args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                    except (json.JSONDecodeError, TypeError):
+                        args = {}
+                    parsed_calls.append({"id": tc.get("id") or "", "name": name, "arguments": args})
+
+                return {
+                    "content": message.get("content") or "",
+                    "tool_calls": parsed_calls,
+                    "usage": usage,
+                }
+            except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                last_error = exc
+                logger.warning(f"LLM tool call failed on {model_name}: {type(exc).__name__}: {exc}")
+                continue
+            except Exception as exc:
+                last_error = exc
+                logger.warning(f"LLM tool call error on {model_name}: {exc}")
+                return {"content": "", "tool_calls": [], "usage": None}
+
+        logger.warning(f"LLM tool call exhausted models {models}: {last_error}")
+        return {"content": "", "tool_calls": [], "usage": None}
+
+    @staticmethod
     async def generate_stream_async(
         prompt: str = "",
         system_prompt: str = "You are a helpful assistant.",

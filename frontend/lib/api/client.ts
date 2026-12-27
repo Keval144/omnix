@@ -2,11 +2,13 @@ import { authClient } from "@/lib/auth/client";
 import type {
   ChatHistoryResponse,
   ChatSessionInfo,
+  DatasetColumnFilter,
   DatasetEdaResponse,
   DatasetEditRequest,
   DatasetEditResponse,
   DatasetPresignResponse,
   DatasetRowsResponse,
+  DatasetSearchMode,
   DatasetSummaryResponse,
   DatasetUploadResponse,
   NotebookDetailResponse,
@@ -224,6 +226,8 @@ export async function getDatasetRows(
     missingOnly?: boolean;
     missingColumn?: string | null;
     search?: string;
+    searchMode?: DatasetSearchMode;
+    filters?: DatasetColumnFilter[];
     sortBy?: string | null;
     sortDir?: "asc" | "desc";
   } = {},
@@ -234,7 +238,15 @@ export async function getDatasetRows(
   if (options.missingOnly) params.set("missing_only", "true");
   if (options.missingColumn)
     params.set("missing_column", options.missingColumn);
-  if (options.search?.trim()) params.set("search", options.search.trim());
+  if (options.search?.trim()) {
+    params.set("search", options.search.trim());
+    if (options.searchMode && options.searchMode !== "contains") {
+      params.set("search_mode", options.searchMode);
+    }
+  }
+  if (options.filters && options.filters.length > 0) {
+    params.set("filters", JSON.stringify(options.filters));
+  }
   if (options.sortBy) params.set("sort_by", options.sortBy);
   if (options.sortDir) params.set("sort_dir", options.sortDir);
 
@@ -302,6 +314,13 @@ export async function exportNotebookPython(notebookId: string): Promise<Blob> {
     `/notebook/${notebookId}/export-py`,
     { method: "GET" },
   );
+  return response.blob();
+}
+
+export async function downloadDatasetBlob(projectId: string): Promise<Blob> {
+  const response = await authenticatedFetch(`/datasets/${projectId}/download`, {
+    method: "GET",
+  });
   return response.blob();
 }
 
@@ -464,6 +483,28 @@ export async function getDatasetEda(
   return authenticatedJsonFetch<DatasetEdaResponse>(
     `/datasets/${projectId}/eda${qs ? `?${qs}` : ""}`,
   );
+}
+
+export async function getSharedDatasetEda(
+  shareToken: string,
+  options?: { targetColumn?: string | null; includeAi?: boolean },
+): Promise<DatasetEdaResponse> {
+  const params = new URLSearchParams();
+  if (options?.targetColumn) params.set("target_column", options.targetColumn);
+  if (options?.includeAi === false) params.set("include_ai", "false");
+  const qs = params.toString();
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const response = await fetch(
+    `${baseUrl.replace(/\/$/, "")}/datasets/shared/${encodeURIComponent(shareToken)}/eda${qs ? `?${qs}` : ""}`,
+    { method: "GET", cache: "no-store" },
+  );
+  if (!response.ok) {
+    throw new ApiClientError(
+      "Shared EDA report is unavailable or private.",
+      response,
+    );
+  }
+  return (await response.json()) as DatasetEdaResponse;
 }
 
 export async function getChatHistory(

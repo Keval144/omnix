@@ -144,6 +144,20 @@ async def get_dataset_summary(
     return DatasetSummaryResponse(**payload)
 
 
+@router.get("/shared/{share_token}/eda")
+async def get_shared_dataset_eda(
+    share_token: str,
+    target_column: str | None = Query(None, max_length=255),
+    include_ai: bool = Query(True),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    return await DatasetService(session).get_shared_dataset_eda(
+        share_token=share_token,
+        target_column=target_column,
+        include_ai=include_ai,
+    )
+
+
 @router.get("/{project_id}/eda")
 async def get_dataset_eda(
     project_id: UUID,
@@ -164,15 +178,31 @@ async def get_dataset_eda(
 async def get_dataset_rows(
     project_id: UUID,
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=10, le=200),
+    page_size: int = Query(50, ge=10, le=50),
     missing_only: bool = Query(False),
     missing_column: str | None = Query(None, max_length=255),
     search: str | None = Query(None, max_length=200),
+    search_mode: Literal["contains", "exact", "regex"] = Query("contains"),
+    filters: str | None = Query(None, max_length=4000),
     sort_by: str | None = Query(None, max_length=255),
     sort_dir: Literal["asc", "desc"] = Query("asc"),
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> DatasetRowsResponse:
+    import json
+
+    parsed_filters: list[dict] | None = None
+    if filters and filters.strip():
+        try:
+            raw_filters = json.loads(filters)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON in filters parameter") from exc
+        if not isinstance(raw_filters, list):
+            raise HTTPException(status_code=400, detail="filters parameter must be a JSON array")
+        if len(raw_filters) > 30:
+            raise HTTPException(status_code=400, detail="Too many column filters (max 30)")
+        parsed_filters = raw_filters
+
     payload = await DatasetService(session).get_dataset_rows(
         project_id=project_id,
         user_id=current_user.user_id,
@@ -181,6 +211,8 @@ async def get_dataset_rows(
         missing_only=missing_only,
         missing_column=missing_column,
         search=search,
+        search_mode=search_mode,
+        column_filters=parsed_filters,
         sort_by=sort_by,
         sort_dir=sort_dir,
     )

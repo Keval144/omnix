@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -10,6 +11,12 @@ logger = logging.getLogger(__name__)
 
 _redis_client: Any | None = None
 _redis_init_attempted = False
+
+# Bounded in-memory fallback cache so Excel/CSV rows, summaries, and EDA stay instant
+# even when REDIS_URL is not configured (e.g. local dev or single-instance hosting).
+_MEM_CACHE_MAX_ENTRIES = 128
+_mem_cache: dict[str, tuple[float, str]] = {}
+_mem_versions: dict[str, int] = {}
 
 
 def get_redis_client() -> Any | None:
@@ -90,29 +97,38 @@ def _session_info_key(session_id: UUID | str, user_id: str) -> str:
 async def _get_cache_version(version_key: str) -> int:
     client = get_redis_client()
     if client is None:
-        return 0
+        return _mem_versions.get(version_key, 0)
     try:
         raw = await client.get(version_key)
         return int(raw) if raw is not None else 0
     except Exception as exc:
         logger.debug(f"Redis GET version failed for {version_key}: {exc}")
-        return 0
+        return _mem_versions.get(version_key, 0)
 
 
 async def _bump_cache_version(version_key: str) -> None:
     client = get_redis_client()
     if client is None:
+        _mem_versions[version_key] = _mem_versions.get(version_key, 0) + 1
         return
     try:
         await client.incr(version_key)
     except Exception as exc:
         logger.debug(f"Redis INCR failed for {version_key}: {exc}")
+        _mem_versions[version_key] = _mem_versions.get(version_key, 0) + 1
 
 
 async def cache_get_json(key: str) -> Any | None:
     client = get_redis_client()
     if client is None:
-        return None
+        entry = _mem_cache.get(key)
+        if not entry:
+            return None
+        expires_at, raw = entry
+        if time.monotonic() >= expires_at:
+            _mem_cache.pop(key, None)
+            return None
+        return json.loads(raw)
     try:
         raw = await client.get(key)
         return json.loads(raw) if raw is not None else None
@@ -122,13 +138,22 @@ async def cache_get_json(key: str) -> Any | None:
 
 
 async def cache_set_json(key: str, value: Any, ttl_seconds: int | None = None) -> None:
-    client = get_redis_client()
-    if client is None:
-        return
-    ttl = ttl_seconds if ttl_seconds is not None else get_settings().chat_cache_ttl_seconds
+    ttl = max(1, ttl_seconds if ttl_seconds is not None else get_settings().chat_cache_ttl_seconds)
     try:
         payload = json.dumps(value, default=_json_default)
-        await client.set(key, payload, ex=max(1, ttl))
+    except Exception as exc:
+        logger.debug(f"Cache JSON serialization failed for {key}: {exc}")
+        return
+
+    client = get_redis_client()
+    if client is None:
+        if len(_mem_cache) >= _MEM_CACHE_MAX_ENTRIES:
+            oldest_key = min(_mem_cache, key=lambda k: _mem_cache[k][0])
+            _mem_cache.pop(oldest_key, None)
+        _mem_cache[key] = (time.monotonic() + ttl, payload)
+        return
+    try:
+        await client.set(key, payload, ex=ttl)
     except Exception as exc:
         logger.debug(f"Redis SET failed for {key}: {exc}")
 
@@ -203,7 +228,7 @@ async def set_cached_dataset_rows(
     project_id: UUID | str,
     query_key: str,
     payload: dict,
-    ttl_seconds: int = 120,
+    ttl_seconds: int = 600,
 ) -> None:
     version = await _get_cache_version(_dataset_version_key(project_id))
     await cache_set_json(

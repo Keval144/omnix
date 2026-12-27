@@ -18,10 +18,14 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   cacheComponents: true,
   partialPrefetching: true,
   // Automatically memoizes components/hooks, removing most manual memoization.
   reactCompiler: true,
+  experimental: {
+    optimizePackageImports: ["lucide-react", "@base-ui/react"],
+  },
   // Required so PostHog reverse-proxy requests (e.g. /ingest/e/) are not redirected.
   skipTrailingSlashRedirect: true,
   images: {

@@ -1,4 +1,9 @@
-export { type ChatSessionInfo, type Message, useChat } from "./use-chat";
+export {
+  type ChatSessionInfo,
+  type Message,
+  type NotebookAction,
+  useChat,
+} from "./use-chat";
 export { downloadFile, downloadNotebookVersion } from "./use-download";
 export {
   createProject,

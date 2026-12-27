@@ -28,7 +28,11 @@ from services.execution_service import (
     execute_cell_async,
     get_execution_status,
 )
-from services.notebook_service import NotebookService, notebook_to_python_script
+from services.notebook_service import (
+    NotebookService,
+    _sanitize_unsplit_notebook_content,
+    notebook_to_python_script,
+)
 from utils.auth import AuthenticatedUser, get_current_user
 from utils.rate_limiter import rate_limit_dependency
 from utils.storage import (
@@ -56,8 +60,9 @@ async def _build_notebook_download_response(notebook: Notebook, user_id: str) ->
         return RedirectResponse(url=url, status_code=307)
 
     if notebook.content is not None:
+        sanitized = _sanitize_unsplit_notebook_content(dict(notebook.content))
         return Response(
-            content=json.dumps(notebook.content, indent=2),
+            content=json.dumps(sanitized, indent=2),
             media_type="application/x-ipynb+json",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
@@ -130,9 +135,11 @@ async def download_notebook(
 
 @router.get("/gallery", response_model=list[PublicGalleryItemResponse])
 async def list_gallery_notebooks(
+    response: Response,
     limit: int = 24,
     session: AsyncSession = Depends(get_db_session),
 ) -> list[PublicGalleryItemResponse]:
+    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=300"
     items = await NotebookService(session).list_public_notebooks(limit=limit)
     return [PublicGalleryItemResponse(**item) for item in items]
 
@@ -144,6 +151,7 @@ async def get_shared_notebook(
     session: AsyncSession = Depends(get_db_session),
 ) -> SharedNotebookResponse:
     response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=300"
     data = await NotebookService(session).get_shared_notebook(share_token)
     return SharedNotebookResponse(**data)
 

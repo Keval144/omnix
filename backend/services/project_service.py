@@ -177,13 +177,22 @@ class ProjectService:
             if not isinstance(content, dict):
                 continue
 
+            from services.notebook_service import _extract_target_from_unsplit, _sanitize_unsplit_notebook_content
+
+            content = _sanitize_unsplit_notebook_content(content)
             seen_versions.add(nb.version)
             nb_meta = nb.notebook_metadata if isinstance(nb.notebook_metadata, dict) else {}
+            raw_target = nb_meta.get("target_column")
+            clean_target = (
+                (_extract_target_from_unsplit(raw_target) or raw_target)
+                if isinstance(raw_target, str)
+                else raw_target
+            )
             notebook_items.append(
                 {
                     "version": nb.version,
                     "problem_type": nb_meta.get("problem_type"),
-                    "target_column": nb_meta.get("target_column"),
+                    "target_column": clean_target,
                     "created_at": nb.created_at,
                     "content": content,
                 }

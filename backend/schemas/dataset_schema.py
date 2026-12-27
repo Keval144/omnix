@@ -88,6 +88,7 @@ class DatasetRowsResponse(BaseModel):
     columns: list[str]
     column_types: dict[str, str]
     missing_counts: dict[str, int]
+    column_values: dict[str, list[str]] = Field(default_factory=dict)
     total_rows: int
     filtered_rows: int
     total_missing_rows: int

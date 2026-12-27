@@ -170,6 +170,32 @@ export type DatasetRowRecord = {
   values: Record<string, DatasetCellValue>;
 };
 
+export type DatasetSearchMode = "contains" | "exact" | "regex";
+
+export type DatasetFilterOp =
+  | "contains"
+  | "equals"
+  | "not_equals"
+  | "starts_with"
+  | "in"
+  | "eq"
+  | "neq"
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte"
+  | "between"
+  | "is_missing"
+  | "is_not_missing";
+
+export type DatasetColumnFilter = {
+  column: string;
+  op: DatasetFilterOp;
+  value?: string;
+  value2?: string;
+  values?: string[];
+};
+
 export type DatasetRowsResponse = {
   dataset_id: string;
   project_id: string;
@@ -178,6 +204,7 @@ export type DatasetRowsResponse = {
   columns: string[];
   column_types: Record<string, string>;
   missing_counts: Record<string, number>;
+  column_values?: Record<string, string[]>;
   total_rows: number;
   filtered_rows: number;
   total_missing_rows: number;

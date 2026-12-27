@@ -23,6 +23,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import {
+  ColumnFilterPopover,
+  formatFilterChipLabel,
+} from "@/features/chat/components/column-filter-popover";
+import {
   buildCleanedDataSyncPrompt,
   buildOverallMissingDataPrompt,
   getExcelColumnLetter,
@@ -32,9 +36,11 @@ import {
 import {
   type DatasetCellEdit,
   type DatasetCellValue,
+  type DatasetColumnFilter,
   type DatasetEditResponse,
   type DatasetRowRecord,
   type DatasetRowsResponse,
+  type DatasetSearchMode,
   editDatasetCells,
   getDatasetRows,
 } from "@/lib/api";
@@ -57,6 +63,43 @@ type SaveBannerState = {
   message: string;
   prompt: string;
 };
+
+const ROWS_CACHE_TTL_MS = 5 * 60 * 1000;
+const ROWS_CACHE_MAX_ENTRIES = 40;
+const rowsMemoryCache = new Map<
+  string,
+  { expiresAt: number; data: DatasetRowsResponse }
+>();
+
+function invalidateRowsCacheForProject(projectId: string) {
+  const prefix = `${projectId}::`;
+  for (const key of rowsMemoryCache.keys()) {
+    if (key.startsWith(prefix)) {
+      rowsMemoryCache.delete(key);
+    }
+  }
+}
+
+function getCachedRows(key: string): DatasetRowsResponse | null {
+  const entry = rowsMemoryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    rowsMemoryCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+function setCachedRows(key: string, data: DatasetRowsResponse) {
+  if (rowsMemoryCache.size >= ROWS_CACHE_MAX_ENTRIES) {
+    const firstKey = rowsMemoryCache.keys().next().value;
+    if (firstKey) rowsMemoryCache.delete(firstKey);
+  }
+  rowsMemoryCache.set(key, {
+    expiresAt: Date.now() + ROWS_CACHE_TTL_MS,
+    data,
+  });
+}
 
 function formatCellDisplay(value: DatasetCellValue): string {
   if (value === null || value === undefined || value === "") return "";
@@ -95,6 +138,8 @@ export function DatasetSpreadsheet({
   const [missingColumn, setMissingColumn] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchMode, setSearchMode] = useState<DatasetSearchMode>("contains");
+  const [columnFilters, setColumnFilters] = useState<DatasetColumnFilter[]>([]);
   const [sortBy, setSortBy] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
@@ -129,7 +174,29 @@ export function DatasetSpreadsheet({
   }, [searchInput]);
 
   const fetchRows = useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean; force?: boolean }) => {
+      const cacheKey = `${projectId}::${JSON.stringify({
+        page,
+        pageSize,
+        missingOnly: missingOnly || Boolean(missingColumn),
+        missingColumn: missingColumn ?? "",
+        searchQuery,
+        searchMode,
+        columnFilters,
+        sortBy: sortBy ?? "",
+        sortDir,
+      })}`;
+      if (!opts?.force) {
+        const cached = getCachedRows(cacheKey);
+        if (cached) {
+          setGrid(cached);
+          hasLoadedOnceRef.current = true;
+          setIsLoading(false);
+          setIsFetching(false);
+          return;
+        }
+      }
+
       const requestId = ++refreshCounterRef.current;
       if (opts?.silent) {
         setIsFetching(true);
@@ -143,9 +210,12 @@ export function DatasetSpreadsheet({
           missingOnly: missingOnly || Boolean(missingColumn),
           missingColumn,
           search: searchQuery,
+          searchMode,
+          filters: columnFilters,
           sortBy,
           sortDir,
         });
+        setCachedRows(cacheKey, data);
         if (requestId === refreshCounterRef.current) {
           setGrid(data);
           hasLoadedOnceRef.current = true;
@@ -168,6 +238,8 @@ export function DatasetSpreadsheet({
       missingOnly,
       missingColumn,
       searchQuery,
+      searchMode,
+      columnFilters,
       sortBy,
       sortDir,
     ],
@@ -180,6 +252,39 @@ export function DatasetSpreadsheet({
   const columns = grid?.columns ?? [];
   const rows: DatasetRowRecord[] = grid?.rows ?? [];
   const deletedSet = useMemo(() => new Set(deletedRows), [deletedRows]);
+  const filterByColumn = useMemo(() => {
+    const map = new Map<string, DatasetColumnFilter>();
+    for (const f of columnFilters) {
+      map.set(f.column, f);
+    }
+    return map;
+  }, [columnFilters]);
+
+  const applyColumnFilter = useCallback((filter: DatasetColumnFilter) => {
+    setColumnFilters((prev) => {
+      const rest = prev.filter((f) => f.column !== filter.column);
+      return [...rest, filter];
+    });
+    setPage(1);
+  }, []);
+
+  const clearColumnFilter = useCallback((column: string) => {
+    setColumnFilters((prev) => prev.filter((f) => f.column !== column));
+    setPage(1);
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setColumnFilters([]);
+    setMissingOnly(false);
+    setMissingColumn(null);
+    setSearchInput("");
+    setSearchQuery("");
+    setSearchMode("contains");
+    setPage(1);
+  }, []);
+
+  const hasActiveFilters =
+    columnFilters.length > 0 || missingOnly || Boolean(missingColumn);
 
   const missingSummary = useMemo(() => {
     if (!grid) return [];
@@ -378,8 +483,9 @@ export function DatasetSpreadsheet({
         ),
       });
 
+      invalidateRowsCacheForProject(projectId);
       onDatasetMutated(result);
-      await fetchRows({ silent: true });
+      await fetchRows({ silent: true, force: true });
     } catch (error) {
       handleApiError(error, "Failed to save dataset edits");
     } finally {
@@ -763,25 +869,64 @@ export function DatasetSpreadsheet({
             </span>
           )}
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search values..."
-              className="h-7 w-40 rounded-md border bg-background pr-6 pl-7 text-xs outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 sm:w-48"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                aria-label="Clear search"
-                className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
+          <div className="flex items-center overflow-hidden rounded-md border bg-background focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={
+                  searchMode === "regex"
+                    ? "Regex search..."
+                    : searchMode === "exact"
+                      ? "Exact match..."
+                      : "Search values..."
+                }
+                className="h-7 w-36 bg-transparent pr-6 pl-7 text-xs outline-none sm:w-44"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput("")}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center border-l bg-muted/40 px-0.5 text-[10px]">
+              {(
+                [
+                  { mode: "exact", label: "ab", title: "Exact match" },
+                  { mode: "regex", label: ".*", title: "Regex search" },
+                ] as const
+              ).map((opt) => {
+                const active = searchMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    title={opt.title}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSearchMode((prev) =>
+                        prev === opt.mode ? "contains" : opt.mode,
+                      );
+                      setPage(1);
+                    }}
+                    className={`cursor-pointer rounded px-1.5 py-0.5 font-mono font-semibold transition-colors ${
+                      active
+                        ? "bg-primary/15 text-primary"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {isFetching && (
@@ -840,6 +985,52 @@ export function DatasetSpreadsheet({
           )}
         </div>
       </div>
+
+      {/* Active Filter Chips Bar */}
+      {hasActiveFilters && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b bg-primary/5 px-3 py-1.5 text-[11px] sm:px-4">
+          <span className="font-medium text-muted-foreground">Filters:</span>
+          {missingOnly && !missingColumn && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              Any missing value
+              <button
+                type="button"
+                onClick={() => {
+                  setMissingOnly(false);
+                  setPage(1);
+                }}
+                aria-label="Remove missing filter"
+                className="cursor-pointer hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+          {columnFilters.map((filter) => (
+            <span
+              key={filter.column}
+              className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-background px-2 py-0.5 font-mono text-[10px] font-medium text-foreground shadow-2xs"
+            >
+              <span>{formatFilterChipLabel(filter)}</span>
+              <button
+                type="button"
+                onClick={() => clearColumnFilter(filter.column)}
+                aria-label={`Remove filter for ${filter.column}`}
+                className="cursor-pointer text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="ml-1 cursor-pointer text-[11px] font-medium text-primary hover:underline"
+          >
+            Clear all
+          </button>
+        </div>
+      )}
 
       {/* Excel-like Formula / Active Cell Bar */}
       <div className="flex items-center gap-2 border-b bg-background px-3 py-1.5 text-xs sm:px-4">
@@ -920,14 +1111,18 @@ export function DatasetSpreadsheet({
                 const missingCount = grid?.missing_counts[col] ?? 0;
                 const isSorted = sortBy === col;
                 const dtype = grid?.column_types[col] || "";
-                const isColFiltered = missingColumn === col;
+                const activeColFilter = filterByColumn.get(col);
+                const isColFiltered =
+                  missingColumn === col || Boolean(activeColFilter);
                 return (
                   <th
                     key={col}
                     className={`group min-w-32 max-w-64 border-r border-b px-2 py-1 align-top transition-colors ${
-                      isColFiltered
+                      missingColumn === col
                         ? "bg-amber-100/70 dark:bg-amber-950/40"
-                        : ""
+                        : activeColFilter
+                          ? "bg-primary/10"
+                          : ""
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1 text-[10px] font-medium text-muted-foreground/70">
@@ -954,23 +1149,37 @@ export function DatasetSpreadsheet({
                           <ArrowUpDown className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
                         )}
                       </button>
-                      {missingCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSuggestionCol(col);
-                            setMissingColumn((prev) =>
-                              prev === col ? null : col,
-                            );
-                            setMissingOnly(false);
-                            setPage(1);
-                          }}
-                          title={`${missingCount} missing — click to filter`}
-                          className="shrink-0 cursor-pointer rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[9px] font-semibold text-amber-700 hover:bg-amber-500/30 dark:text-amber-300"
-                        >
-                          {missingCount}
-                        </button>
-                      )}
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <ColumnFilterPopover
+                          column={col}
+                          dtype={dtype}
+                          uniqueValues={grid?.column_values?.[col] ?? []}
+                          activeFilter={activeColFilter}
+                          onApply={applyColumnFilter}
+                          onClear={clearColumnFilter}
+                        />
+                        {missingCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSuggestionCol(col);
+                              setMissingColumn((prev) =>
+                                prev === col ? null : col,
+                              );
+                              setMissingOnly(false);
+                              setPage(1);
+                            }}
+                            title={`${missingCount} missing — click to filter`}
+                            className={`shrink-0 cursor-pointer rounded px-1 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
+                              isColFiltered && missingColumn === col
+                                ? "bg-amber-500/35 text-amber-800 dark:text-amber-200"
+                                : "bg-amber-500/20 text-amber-700 hover:bg-amber-500/30 dark:text-amber-300"
+                            }`}
+                          >
+                            {missingCount}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </th>
                 );
@@ -1304,7 +1513,6 @@ export function DatasetSpreadsheet({
           >
             <option value={25}>25 / page</option>
             <option value={50}>50 / page</option>
-            <option value={100}>100 / page</option>
           </select>
 
           <div className="flex items-center gap-1">

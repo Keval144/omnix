@@ -18,10 +18,11 @@ export type CellExecutionResult = {
 };
 
 type PyodideInterface = {
-  loadPackage: (packages: string[]) => Promise<void>;
+  loadPackage: (packages: string[] | string) => Promise<void>;
   runPythonAsync: (code: string) => Promise<unknown>;
   FS: {
     writeFile: (path: string, data: Uint8Array | string) => void;
+    analyzePath?: (path: string) => { exists: boolean };
   };
   globals: {
     set: (name: string, value: unknown) => void;
@@ -40,7 +41,38 @@ declare global {
 const PYODIDE_VERSION = "v0.27.4";
 const PYODIDE_CDN = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/`;
 
+/** Pyodide built-in package map: python import name -> Pyodide package name. */
+const BUILTIN_IMPORT_MAP: Record<string, string> = {
+  numpy: "numpy",
+  np: "numpy",
+  pandas: "pandas",
+  pd: "pandas",
+  sklearn: "scikit-learn",
+  matplotlib: "matplotlib",
+  scipy: "scipy",
+  joblib: "joblib",
+  statsmodels: "statsmodels",
+  openpyxl: "openpyxl",
+  xlrd: "xlrd",
+  PIL: "Pillow",
+  xgboost: "xgboost",
+  lightgbm: "lightgbm",
+  nltk: "nltk",
+  yaml: "pyyaml",
+};
+
+/** Pure-Python packages installable on-demand via micropip. */
+const MICROPIP_PACKAGES = new Set<string>([
+  "seaborn",
+  "plotly",
+  "imbalanced-learn",
+  "imblearn",
+  "tabulate",
+]);
+
 let pyodidePromise: Promise<PyodideInterface> | null = null;
+const loadedOrAttemptedPackages = new Set<string>();
+const mountedDatasetKeys = new Set<string>();
 
 function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -81,13 +113,20 @@ export async function getPyodide(
     }
     const pyodide = await window.loadPyodide({ indexURL: PYODIDE_CDN });
 
-    onStatus?.("Loading pandas, numpy, scikit-learn & matplotlib...");
-    await pyodide.loadPackage([
+    onStatus?.("Loading pandas, numpy, scikit-learn, scipy & matplotlib...");
+    const corePackages = [
       "numpy",
       "pandas",
       "scikit-learn",
       "matplotlib",
-    ]);
+      "scipy",
+      "joblib",
+      "micropip",
+    ];
+    await pyodide.loadPackage(corePackages);
+    for (const pkg of corePackages) {
+      loadedOrAttemptedPackages.add(pkg);
+    }
 
     // Configure non-interactive matplotlib backend for inline PNG capture
     await pyodide.runPythonAsync(`
@@ -100,10 +139,97 @@ import io, base64, sys, traceback
     return pyodide;
   })().catch((err) => {
     pyodidePromise = null;
+    loadedOrAttemptedPackages.clear();
+    mountedDatasetKeys.clear();
     throw err;
   });
 
   return pyodidePromise;
+}
+
+/**
+ * Write the project's dataset bytes into Pyodide's virtual working directory
+ * so `pd.read_csv("<file_name>")` and `pd.read_excel("<file_name>")` work offline.
+ */
+export async function mountDatasetInPyodide(
+  datasetKey: string,
+  fileName: string,
+  fetchBytes: () => Promise<Uint8Array>,
+  onStatus?: (message: string) => void,
+): Promise<void> {
+  const safeName = fileName.replace(/^.*[\\/]/, "").trim();
+  if (!safeName) return;
+
+  const pyodide = await getPyodide(onStatus);
+  if (mountedDatasetKeys.has(datasetKey)) {
+    const exists = pyodide.FS.analyzePath?.(safeName)?.exists ?? true;
+    if (exists) return;
+  }
+
+  onStatus?.(`Mounting dataset ${safeName}...`);
+  const bytes = await fetchBytes();
+  pyodide.FS.writeFile(safeName, bytes);
+  mountedDatasetKeys.add(datasetKey);
+}
+
+function detectImportedPackages(code: string): {
+  builtins: string[];
+  micropip: string[];
+} {
+  const builtins = new Set<string>();
+  const micropip = new Set<string>();
+  const importRe = /^\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)/gm;
+
+  for (const match of code.matchAll(importRe)) {
+    const mod = match[1];
+    if (!mod) continue;
+    const builtin = BUILTIN_IMPORT_MAP[mod];
+    if (builtin && !loadedOrAttemptedPackages.has(builtin)) {
+      builtins.add(builtin);
+    } else if (
+      MICROPIP_PACKAGES.has(mod) &&
+      !loadedOrAttemptedPackages.has(mod)
+    ) {
+      micropip.add(mod === "imblearn" ? "imbalanced-learn" : mod);
+    }
+  }
+
+  return {
+    builtins: Array.from(builtins),
+    micropip: Array.from(micropip),
+  };
+}
+
+async function ensureCellPackagesLoaded(
+  pyodide: PyodideInterface,
+  code: string,
+  onStatus?: (message: string) => void,
+): Promise<void> {
+  const { builtins, micropip } = detectImportedPackages(code);
+
+  for (const pkg of builtins) {
+    loadedOrAttemptedPackages.add(pkg);
+    try {
+      onStatus?.(`Loading package ${pkg}...`);
+      await pyodide.loadPackage(pkg);
+    } catch {
+      // Package may not have a wheel in this Pyodide build; let cell import report clearly.
+    }
+  }
+
+  for (const pkg of micropip) {
+    loadedOrAttemptedPackages.add(pkg);
+    try {
+      onStatus?.(`Installing ${pkg} in browser...`);
+      pyodide.globals.set("__omnix_pkg__", pkg);
+      await pyodide.runPythonAsync(`
+import micropip
+await micropip.install(__omnix_pkg__, deps=True)
+`);
+    } catch {
+      // Allow Python traceback to show if micropip installation fails offline.
+    }
+  }
 }
 
 export function extractMetricsFromOutput(text: string): ExtractedMetric[] {
@@ -153,10 +279,12 @@ export async function runNotebookCell(
     )
     .join("\n");
 
+  await ensureCellPackagesLoaded(pyodide, cleanedCode, onStatus);
+
   pyodide.globals.set("__omnix_user_code__", cleanedCode);
 
   const rawJson = (await pyodide.runPythonAsync(`
-import io, json, base64, traceback, contextlib
+import ast, io, json, base64, traceback, contextlib
 import matplotlib.pyplot as plt
 
 _stdout = io.StringIO()
@@ -167,7 +295,22 @@ _images = []
 plt.close("all")
 try:
     with contextlib.redirect_stdout(_stdout), contextlib.redirect_stderr(_stderr):
-        exec(compile(__omnix_user_code__, "<cell>", "exec"), globals())
+        _tree = ast.parse(__omnix_user_code__, filename="<cell>", mode="exec")
+        if _tree.body and isinstance(_tree.body[-1], ast.Expr):
+            _last_expr = ast.Expression(_tree.body.pop().value)
+            if _tree.body:
+                exec(compile(_tree, "<cell>", "exec"), globals())
+            _result = eval(compile(_last_expr, "<cell>", "eval"), globals())
+            if _result is not None:
+                if hasattr(_result, "to_string"):
+                    try:
+                        print(_result.to_string(max_rows=20, max_cols=20))
+                    except TypeError:
+                        print(_result.to_string())
+                else:
+                    print(repr(_result))
+        else:
+            exec(compile(_tree, "<cell>", "exec"), globals())
     for num in plt.get_fignums():
         fig = plt.figure(num)
         buf = io.BytesIO()

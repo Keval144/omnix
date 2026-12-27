@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BarChart3,
   Bot,
   Check,
   Columns2,
@@ -14,10 +15,14 @@ import {
   MessageSquare,
   Share2,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { EmptyState } from "@/components/common/loading-spinner";
+import {
+  EmptyState,
+  LoadingSpinner,
+} from "@/components/common/loading-spinner";
 import { Button } from "@/components/shadcn-ui/button";
 import {
   Dialog,
@@ -27,9 +32,6 @@ import {
   DialogTitle,
 } from "@/components/shadcn-ui/dialog";
 import { ChatArea } from "@/features/chat/components/chat-area";
-import { DatasetInspector } from "@/features/chat/components/dataset-inspector";
-import { GenerateNotebookDialog } from "@/features/chat/components/generate-notebook-dialog";
-import { NotebookViewer } from "@/features/chat/components/notebook-viewer";
 import { ProjectSidebar } from "@/features/chat/components/project-sidebar";
 import { trackEvent } from "@/lib/analytics";
 import {
@@ -42,6 +44,7 @@ import { handleApiError } from "@/lib/errors";
 import {
   downloadFile,
   generateNotebookAction,
+  type NotebookAction,
   useChat,
   useDatasetSummary,
   useProject,
@@ -50,7 +53,41 @@ import {
   useUploadDataset,
 } from "@/lib/hooks";
 
-type WorkspaceTab = "chat" | "dataset" | "notebook";
+const TabLoadingFallback = () => (
+  <div className="flex h-full min-h-48 items-center justify-center">
+    <LoadingSpinner size="md" />
+  </div>
+);
+
+const DatasetInspector = dynamic(
+  () =>
+    import("@/features/chat/components/dataset-inspector").then(
+      (mod) => mod.DatasetInspector,
+    ),
+  { loading: TabLoadingFallback },
+);
+
+const EdaView = dynamic(
+  () =>
+    import("@/features/chat/components/eda-view").then((mod) => mod.EdaView),
+  { loading: TabLoadingFallback },
+);
+
+const NotebookViewer = dynamic(
+  () =>
+    import("@/features/chat/components/notebook-viewer").then(
+      (mod) => mod.NotebookViewer,
+    ),
+  { loading: TabLoadingFallback },
+);
+
+const GenerateNotebookDialog = dynamic(() =>
+  import("@/features/chat/components/generate-notebook-dialog").then(
+    (mod) => mod.GenerateNotebookDialog,
+  ),
+);
+
+type WorkspaceTab = "chat" | "dataset" | "eda" | "notebook";
 
 export function ChatPageView() {
   const searchParams = useSearchParams();
@@ -114,6 +151,8 @@ export function ChatPageView() {
     null,
   );
   const [isGenerateDialogOpen, setIsGenerateDialogOpen] = useState(false);
+  const [prefilledNotebookOptions, setPrefilledNotebookOptions] =
+    useState<NotebookGenerateOptions | null>(null);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -220,11 +259,32 @@ export function ChatPageView() {
     };
   }, []);
 
+  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
+
+  // Auto-send the next queued prompt as soon as streaming finishes.
+  useEffect(() => {
+    if (isLoading || queuedPrompts.length === 0) return;
+    const [nextPrompt, ...rest] = queuedPrompts;
+    setQueuedPrompts(rest);
+    if (nextPrompt?.trim()) {
+      trackEvent("chat_message_sent", {
+        has_dataset: hasDataset,
+        from_queue: true,
+      });
+      void sendMessage(nextPrompt.trim());
+    }
+  }, [isLoading, queuedPrompts, sendMessage, hasDataset]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
     const msg = input.trim();
     setInput("");
+    if (isLoading) {
+      setQueuedPrompts((prev) => [...prev, msg]);
+      toast.success("Prompt queued — will send automatically when ready.");
+      return;
+    }
     trackEvent("chat_message_sent", { has_dataset: hasDataset });
     await sendMessage(msg);
   };
@@ -350,6 +410,28 @@ export function ChatPageView() {
     }
   };
 
+  const handleShareEda = async () => {
+    if (!projectId) return;
+    try {
+      let shareToken = project?.share_token;
+      if (!project?.is_public || !shareToken) {
+        const res = await enableProjectShare(projectId);
+        shareToken = res.share_token;
+        trackEvent("workspace_share_enabled");
+        await refreshProject();
+      }
+      if (!shareToken) {
+        toast.error("Could not generate share link for EDA");
+        return;
+      }
+      const edaShareUrl = `${window.location.origin}/share/${shareToken}?tab=eda`;
+      await navigator.clipboard.writeText(edaShareUrl);
+      toast.success("EDA share link copied! Anyone with the link can view it.");
+    } catch (error) {
+      handleApiError(error, "Failed to share EDA report");
+    }
+  };
+
   if (!projectId) {
     return (
       <EmptyState
@@ -419,6 +501,12 @@ export function ChatPageView() {
                 icon={Database}
                 label="Dataset"
                 badge={colCount ? `${colCount}` : undefined}
+              />
+              <WorkspaceTabButton
+                active={activeTab === "eda"}
+                onClick={() => setActiveTab("eda")}
+                icon={BarChart3}
+                label="EDA"
               />
               <WorkspaceTabButton
                 active={activeTab === "notebook"}
@@ -498,6 +586,20 @@ export function ChatPageView() {
                 onSuggestionClick={setInput}
                 onStop={stopGeneration}
                 onRetry={retryMessage}
+                columns={datasetSummary?.summary?.column_names ?? []}
+                columnTypes={datasetSummary?.summary?.column_types ?? {}}
+                queuedPrompts={queuedPrompts}
+                onRemoveQueued={(idx) =>
+                  setQueuedPrompts((prev) => prev.filter((_, i) => i !== idx))
+                }
+                onGenerateNotebookAction={(action: NotebookAction) => {
+                  setPrefilledNotebookOptions({
+                    target_column: action.target_column || null,
+                    problem_type: action.problem_type || null,
+                    instructions: action.instructions || null,
+                  });
+                  setIsGenerateDialogOpen(true);
+                }}
               />
             </div>
           )}
@@ -557,6 +659,17 @@ export function ChatPageView() {
             </div>
           )}
 
+          {activeTab === "eda" && (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <EdaView
+                projectId={projectId}
+                dataset={datasetSummary}
+                hasDataset={hasDataset}
+                onShareEda={handleShareEda}
+              />
+            </div>
+          )}
+
           {activeTab === "notebook" && (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <NotebookViewer
@@ -568,6 +681,7 @@ export function ChatPageView() {
                 datasetSummary={datasetSummary}
                 isGenerating={isGenerating}
                 onOpenGenerateDialog={() => setIsGenerateDialogOpen(true)}
+                onOpenEda={() => setActiveTab("eda")}
               />
             </div>
           )}
@@ -576,10 +690,14 @@ export function ChatPageView() {
 
       <GenerateNotebookDialog
         open={isGenerateDialogOpen}
-        onOpenChange={setIsGenerateDialogOpen}
+        onOpenChange={(open) => {
+          setIsGenerateDialogOpen(open);
+          if (!open) setPrefilledNotebookOptions(null);
+        }}
         dataset={datasetSummary}
         isGenerating={isGenerating}
         onGenerate={handleGenerateNotebook}
+        initialOptions={prefilledNotebookOptions}
       />
 
       <Dialog open={isShareDialogOpen} onOpenChange={setIsShareDialogOpen}>

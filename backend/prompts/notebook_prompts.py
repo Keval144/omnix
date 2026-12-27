@@ -522,6 +522,8 @@ def _compact_dataset_info(dataset_info: dict, max_sample_rows: int = 3) -> str:
         lines.append(f"rows: {dataset_info['rows']}")
     if "columns" in dataset_info:
         lines.append(f"columns: {dataset_info['columns']}")
+    if delimiter := dataset_info.get("delimiter"):
+        lines.append(f"csv_delimiter: {delimiter!r} (MUST pass sep={delimiter!r} to pd.read_csv)")
     if col_names := dataset_info.get("column_names"):
         lines.append(f"column_names: {col_names}")
     if col_types := dataset_info.get("column_types"):
@@ -561,7 +563,7 @@ def build_notebook_prompt(
     )
 
     extra_lines: list[str] = [
-        "Documentation & Code Quality Rule: Write clean, runnable Python code WITH clear, helpful inline comments explaining *why* each key step is done (e.g., delimiter choice, missing value strategy, why a column is dropped, train/test split rationale, metric interpretation). Keep comments concise and educational—every major block should have a short comment."
+        "Documentation, Creativity & Code Quality Rule: Write clean, runnable Python code with creative, high-signal feature engineering and thoughtful diagnostics (e.g., checking for target leakage, class/target skew, subtle correlations, or distribution traps where relevant). Add clear, educational inline comments explaining *why* each key decision is made—not just what the code does—covering delimiter choice, missing value strategy, dropped columns, split rationale, model choice, and how to interpret metrics and failure modes."
     ]
     if target_column:
         extra_lines.append(f"Selected Target Column: {target_column} (use this exact column as y)")

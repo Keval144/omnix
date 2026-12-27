@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text, update
 
@@ -153,7 +154,10 @@ async def attach_request_id(request: Request, call_next) -> Response:
     return response
 
 
-# Added after attach_request_id so CORS wraps error responses too.
+# Starlette 1.11+ natively excludes text/event-stream so SSE token streaming is never buffered.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+# Added after attach_request_id so CORS wraps error and compressed responses too.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,

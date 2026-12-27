@@ -8,6 +8,16 @@ import {
 } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
+export type NotebookAction = {
+  next_version: number;
+  title: string;
+  summary: string;
+  instructions?: string | null;
+  preferences?: string[];
+  target_column?: string | null;
+  problem_type?: string | null;
+};
+
 export type Message = {
   message_id: string;
   session_id: string;
@@ -17,6 +27,7 @@ export type Message = {
   status?: "STREAMING" | "COMPLETED" | "FAILED" | "CANCELLED";
   content: string;
   created_at: string;
+  notebookAction?: NotebookAction;
 };
 
 export type { ChatSessionInfo };
@@ -63,6 +74,7 @@ type StreamMetaPayload = {
   type?: string;
   text?: string;
   sources?: StreamSource[];
+  action?: NotebookAction;
   message_id?: string;
   assistant_message_id?: string;
   session_id?: string;
@@ -311,6 +323,17 @@ export function useChat(projectId: string | null) {
                     continue;
                   }
                   if (parsed.type === "sources") {
+                    continue;
+                  }
+                  if (parsed.type === "notebook_action" && parsed.action) {
+                    const actionPayload = parsed.action;
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m.message_id === activeAssistantId
+                          ? { ...m, notebookAction: actionPayload }
+                          : m,
+                      ),
+                    );
                     continue;
                   }
                   if (parsed.error) {

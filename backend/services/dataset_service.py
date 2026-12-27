@@ -82,18 +82,70 @@ async def analyze_dataset_background(
 
     async with SessionLocal() as session:
         try:
-            logger.info(f"Starting background analysis for dataset {dataset_id}")
-            summary = await analyze_dataset_async(analysis_path)
-
+            logger.info(f"Starting parallel background analysis + EDA for dataset {dataset_id}")
             stmt = select(Dataset).where(Dataset.dataset_id == dataset_id)
             dataset = await session.scalar(stmt)
+            display_name = dataset.file_name if dataset else Path(analysis_path).name
+
+            # Run summary profiling, deterministic deep EDA, and top-50 spreadsheet preview
+            # concurrently on the same local file (zero duplicate S3 download; warms all caches).
+            summary_task = analyze_dataset_async(analysis_path)
+            eda_task = compute_dataset_eda_async(
+                analysis_path,
+                file_name=display_name,
+                include_ai=False,
+            )
+            rows_task = read_dataset_rows_async(analysis_path, page=1, page_size=50)
+            summary, eda_result, rows_result = await asyncio.gather(
+                summary_task, eda_task, rows_task, return_exceptions=True
+            )
+
+            if isinstance(summary, Exception):
+                raise summary
+
             if dataset:
                 project_id = dataset.project_id
                 dataset.summary = summary
                 dataset.status = DatasetStatus.READY
                 await session.commit()
                 await invalidate_dataset_cache(project_id)
-                logger.info(f"Dataset {dataset_id} analysis completed")
+                if not isinstance(eda_result, Exception) and isinstance(eda_result, dict):
+                    try:
+                        await set_cached_dataset_eda(project_id, eda_result, variant="default")
+                    except Exception:
+                        pass
+                if not isinstance(rows_result, Exception) and isinstance(rows_result, dict):
+                    try:
+                        top50_descriptor = json.dumps(
+                            {
+                                "dataset_id": str(dataset.dataset_id),
+                                "page": 1,
+                                "page_size": 50,
+                                "missing_only": False,
+                                "missing_column": "",
+                                "search": "",
+                                "search_mode": "contains",
+                                "column_filters": [],
+                                "sort_by": "",
+                                "sort_dir": "asc",
+                            },
+                            sort_keys=True,
+                        )
+                        top50_hash = hashlib.sha256(top50_descriptor.encode("utf-8")).hexdigest()[:24]
+                        await set_cached_dataset_rows(
+                            project_id,
+                            top50_hash,
+                            {
+                                "dataset_id": dataset.dataset_id,
+                                "project_id": dataset.project_id,
+                                "file_name": dataset.file_name,
+                                "file_type": dataset.file_type,
+                                **rows_result,
+                            },
+                        )
+                    except Exception:
+                        pass
+                logger.info(f"Dataset {dataset_id} analysis + EDA + top-50 rows cache warm-up completed")
         except Exception as e:
             logger.error(f"Background analysis failed for dataset {dataset_id}: {e}")
             try:
@@ -572,6 +624,30 @@ class DatasetService:
         await set_cached_dataset_eda(project_id, payload, variant=variant)
         return payload
 
+    async def get_shared_dataset_eda(
+        self,
+        share_token: str,
+        target_column: str | None = None,
+        include_ai: bool = True,
+    ) -> dict:
+        project = await self.session.scalar(
+            select(Project).where(
+                Project.share_token == share_token,
+                Project.is_public.is_(True),
+            )
+        )
+        if not project:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Shared EDA report not found or is private",
+            )
+        return await self.get_dataset_eda(
+            project_id=project.project_id,
+            user_id=project.user_id,
+            target_column=target_column,
+            include_ai=include_ai,
+        )
+
     async def get_dataset_rows(
         self,
         project_id: UUID,
@@ -581,6 +657,8 @@ class DatasetService:
         missing_only: bool = False,
         missing_column: str | None = None,
         search: str | None = None,
+        search_mode: str = "contains",
+        column_filters: list[dict] | None = None,
         sort_by: str | None = None,
         sort_dir: str = "asc",
     ) -> dict:
@@ -593,7 +671,9 @@ class DatasetService:
                 "page_size": page_size,
                 "missing_only": bool(missing_only),
                 "missing_column": missing_column or "",
-                "search": (search or "").strip().lower(),
+                "search": (search or "").strip() if search_mode == "regex" else (search or "").strip().lower(),
+                "search_mode": search_mode,
+                "column_filters": column_filters or [],
                 "sort_by": sort_by or "",
                 "sort_dir": sort_dir,
             },
@@ -628,9 +708,16 @@ class DatasetService:
                 missing_only=missing_only,
                 missing_column=missing_column,
                 search=search,
+                search_mode=search_mode,
+                column_filters=column_filters,
                 sort_by=sort_by,
                 sort_dir=sort_dir,
             )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
         except Exception as exc:
             logger.error(f"Failed to read dataset rows for project {project_id}: {exc}", exc_info=True)
             raise HTTPException(

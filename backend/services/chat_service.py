@@ -15,9 +15,27 @@ from db.session import SessionLocal
 from llm.iflow_client import IFlowClient
 from models.chat import ChatMessage, ChatMessageStatus, ChatRole, ChatSession
 from models.dataset import Dataset
+from models.notebook import Notebook
 from models.project import Project
 from models.token import TokenRequestType
 from prompts.chat_prompts import build_chat_messages, build_chat_prompt
+from services.chat_tools import (
+    CHAT_TOOLS,
+    PREFERENCES_METADATA_KEY,
+    TOOL_ROUTER_SYSTEM_PROMPT,
+    build_notebook_action_payload,
+    extract_preferences_from_metadata,
+    fallback_detect_notebook_preference,
+    format_preferences_for_prompt,
+    merge_preferences,
+    remove_preferences,
+    should_run_tool_router,
+)
+from services.experiment_service import (
+    detect_requested_experiments,
+    format_experiments_for_prompt,
+    run_experiments_async,
+)
 from services.rag_service import search_guide_citations
 from services.project_service import ProjectService
 from services.summary_service import build_conversation_history, summarize_messages
@@ -267,25 +285,140 @@ class ChatService:
 
         dataset = await self._get_dataset_context(project.project_id)
         context = self._build_context_from_dataset(dataset) if (dataset and dataset.summary) else None
+        dataset_file_path = dataset.file_path if dataset else None
+        dataset_file_type = dataset.file_type if dataset else None
+        dataset_summary = dataset.summary if dataset else None
+        project_id_val = project.project_id
+        saved_preferences = extract_preferences_from_metadata(project.metadata_json)
+        latest_version = (
+            await self.session.scalar(
+                select(func.coalesce(func.max(Notebook.version), 0)).where(
+                    Notebook.project_id == project.project_id
+                )
+            )
+            or 0
+        )
+        next_notebook_version = int(latest_version) + 1
 
         await self.session.commit()
         await self.session.close()
 
         await invalidate_chat_cache(
             session_id=chat_session_id,
-            project_id=project.project_id,
+            project_id=project_id_val,
             user_id=user_id,
         )
 
         yield f"data: {json.dumps(user_event_payload)}\n\n"
 
-        citations = search_guide_citations(content, k=3)
+        experiment_context: str | None = None
+        new_preferences: list[str] = []
+        removed_preferences: list[str] = []
+        experiments_to_run: list[str] = []
+        notebook_action_args: dict | None = None
+
+        # Phase 1.5: Run RAG citation search in parallel with optional LLM tool routing.
+        # Trivial greetings skip the tool-router LLM call entirely (saves 1 API round-trip).
+        async def _maybe_route_tools() -> list[dict]:
+            if not should_run_tool_router(content):
+                return []
+            try:
+                tool_resp = await IFlowClient.generate_with_tools_async(
+                    messages=[{"role": "user", "content": content}],
+                    system_prompt=TOOL_ROUTER_SYSTEM_PROMPT,
+                    tools=CHAT_TOOLS,
+                    temperature=0.0,
+                    model=get_settings().iflow_chat_model,
+                    timeout=10.0,
+                )
+                return tool_resp.get("tool_calls") or []
+            except Exception as exc:
+                logger.debug(f"Tool routing skipped for session {chat_session_id}: {exc}")
+                return []
+
+        tool_calls, citations = await asyncio.gather(
+            _maybe_route_tools(),
+            asyncio.to_thread(search_guide_citations, content, 3),
+        )
+
+        for tc in tool_calls:
+            tc_name = tc.get("name")
+            tc_args = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
+            if tc_name == "run_dataset_experiment":
+                raw_exps = tc_args.get("experiments") or []
+                for exp in raw_exps:
+                    if isinstance(exp, str) and exp not in experiments_to_run:
+                        experiments_to_run.append(exp)
+            elif tc_name == "save_notebook_preference":
+                pref = tc_args.get("preference")
+                if isinstance(pref, str) and pref.strip():
+                    new_preferences.append(pref.strip())
+            elif tc_name == "remove_notebook_preference":
+                match = tc_args.get("match")
+                if isinstance(match, str) and match.strip():
+                    removed_preferences.append(match.strip())
+            elif tc_name == "propose_notebook_generation":
+                notebook_action_args = tc_args
+
+        # Deterministic fallbacks if the LLM didn't emit tool calls (or provider doesn't support tools).
+        if not experiments_to_run:
+            experiments_to_run = detect_requested_experiments(content)
+        if not new_preferences and notebook_action_args is None:
+            fb_pref, fb_propose = fallback_detect_notebook_preference(content)
+            if fb_pref:
+                new_preferences.append(fb_pref)
+            if fb_propose:
+                notebook_action_args = {
+                    "summary": f"Generate v{next_notebook_version} incorporating your latest preference."
+                }
+
+        # Execute save/remove project preference tools if requested.
+        if new_preferences or removed_preferences:
+            updated_prefs = await self._persist_project_preferences(
+                project_id_val, new_preferences, removed_preferences
+            )
+            saved_preferences = updated_prefs
+            yield f"data: {json.dumps({'type': 'preference_saved', 'preferences': new_preferences, 'removed': removed_preferences, 'all_preferences': saved_preferences})}\n\n"
+
+        # Execute run_dataset_experiment tool if requested and dataset exists.
+        if experiments_to_run and dataset_file_path:
+            yield f"data: {json.dumps({'type': 'experiment_status', 'status': 'running', 'experiments': experiments_to_run})}\n\n"
+            try:
+                exp_payload = await run_experiments_async(
+                    file_path=dataset_file_path,
+                    file_type=dataset_file_type,
+                    experiments=experiments_to_run,
+                    summary=dataset_summary,
+                    prompt=content,
+                )
+                experiment_context = format_experiments_for_prompt(exp_payload) or None
+                if experiment_context:
+                    yield f"data: {json.dumps({'type': 'experiment_results', 'payload': exp_payload})}\n\n"
+            except Exception as exc:
+                logger.warning(f"Experiment execution failed for session {chat_session_id}: {exc}")
+
+        # Execute propose_notebook_generation tool if requested.
+        if notebook_action_args is not None and dataset_file_path:
+            action_payload = build_notebook_action_payload(
+                next_version=next_notebook_version,
+                preferences=saved_preferences,
+                summary=notebook_action_args.get("summary"),
+                title=notebook_action_args.get("title"),
+                instructions=notebook_action_args.get("instructions"),
+                target_column=notebook_action_args.get("target_column"),
+                problem_type=notebook_action_args.get("problem_type"),
+            )
+            yield f"data: {json.dumps({'type': 'notebook_action', 'action': action_payload})}\n\n"
+
+        preferences_context = format_preferences_for_prompt(saved_preferences) or None
         chat_messages, system_prompt = build_chat_messages(
             content,
             context,
             conversation_history,
             earlier_summary,
             rag_citations=citations,
+            experiment_context=experiment_context,
+            preferences_context=preferences_context,
         )
         if citations:
             public_sources = [
@@ -304,7 +437,7 @@ class ChatService:
             async for chunk in IFlowClient.generate_stream_async(
                 system_prompt=system_prompt,
                 usage_out=usage_out,
-                temperature=0.4,
+                temperature=0.65,
                 messages=chat_messages,
                 model=get_settings().iflow_chat_model,
                 timeout=20.0,
@@ -471,6 +604,27 @@ class ChatService:
         conversation_history = build_conversation_history(recent_messages)
         return conversation_history, earlier_summary, summary_tokens, total_messages, cached_count
 
+    async def _persist_project_preferences(
+        self,
+        project_id: UUID,
+        new_preferences: list[str],
+        removed_matches: list[str] | None = None,
+    ) -> list[str]:
+        """Merge/remove and persist remembered project preferences in project.metadata_json."""
+        async with SessionLocal() as write_session:
+            proj = await write_session.scalar(select(Project).where(Project.project_id == project_id))
+            if not proj:
+                return new_preferences
+            existing_meta = dict(proj.metadata_json) if isinstance(proj.metadata_json, dict) else {}
+            current_prefs = extract_preferences_from_metadata(existing_meta)
+            if removed_matches:
+                current_prefs = remove_preferences(current_prefs, removed_matches)
+            merged = merge_preferences(current_prefs, new_preferences)
+            existing_meta[PREFERENCES_METADATA_KEY] = merged
+            proj.metadata_json = existing_meta
+            await write_session.commit()
+            return merged
+
     async def _get_dataset_context_and_generate(
         self, project_id: UUID, content: str, conversation_history: list[dict], earlier_summary: str | None
     ) -> tuple[str, int]:
@@ -491,6 +645,21 @@ class ChatService:
         try:
             context = self._build_context_from_dataset(dataset) if (dataset and dataset.summary) else None
 
+            experiment_context: str | None = None
+            requested_experiments = detect_requested_experiments(prompt)
+            if requested_experiments and dataset and dataset.file_path:
+                try:
+                    exp_payload = await run_experiments_async(
+                        file_path=dataset.file_path,
+                        file_type=dataset.file_type,
+                        experiments=requested_experiments,
+                        summary=dataset.summary,
+                        prompt=prompt,
+                    )
+                    experiment_context = format_experiments_for_prompt(exp_payload) or None
+                except Exception as exc:
+                    logger.warning(f"Experiment execution failed during non-stream chat: {exc}")
+
             citations = search_guide_citations(prompt, k=3)
             chat_messages, system_prompt = build_chat_messages(
                 prompt,
@@ -498,11 +667,12 @@ class ChatService:
                 conversation_history,
                 earlier_summary,
                 rag_citations=citations,
+                experiment_context=experiment_context,
             )
 
             response, usage = await IFlowClient.generate_with_usage_async(
                 system_prompt=system_prompt,
-                temperature=0.4,
+                temperature=0.65,
                 messages=chat_messages,
                 model=get_settings().iflow_chat_model,
                 timeout=20.0,

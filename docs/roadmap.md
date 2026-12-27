@@ -1,125 +1,103 @@
-# Omnix Product & Engineering Roadmap
+# Omnix Next-Gen Roadmap — Features, UI/UX & Infra
 
-A pragmatic, ROI-ordered roadmap prioritizing high-impact improvements that work within the current stack before taking on sandboxed compute infrastructure.
-
----
-
-## P0 — Fix Trust, Blockers & Dead Ends (1–2 Days)
-
-Goal: Stop losing users to broken nav, inaccurate copy, and the 5-project dead end.
-
-- [x] **Fix landing page SEO & messaging mismatch** (`frontend/app/layout.tsx`, `frontend/app/page.tsx`) — Describe the real AI data-science & ML notebook platform, not note-taking.
-- [x] **Fix header & footer navigation** (`frontend/components/layout/header.tsx`, `footer.tsx`) — Add real section IDs (`#features`, `#pricing`, `#how-it-works`) and uncomment/curate footer links.
-- [x] **Make stats & README honest** (`stats.tsx`, `pricing.tsx`, `readme.md`) — Replace `50+ RAG sources` with accurate counts (`15 curated ML guides`) and update `readme.md` to reflect BM25 + Gemini instead of ChromaDB + Qwen3-235b.
-- [x] **Unify theme border radius & monospace font** (`frontend/app/globals.css`) — Match `--radius` across `:root` and `.dark`; load a crisp monospace font (`JetBrains Mono` or `Geist Mono`) for code blocks.
-- [x] **Add Project Delete & Rename** (`backend/routers/project_routes.py`, `backend/services/project_service.py`, `frontend/features/dashboard/`) — Users hitting the project limit (raised to `MAX_CHATS = 10`) can manage, rename, and remove projects.
-- [x] **Remove misleading avatar fallback** (`chat-message.tsx`) — Use authenticated user's image/initials instead of hardcoded `/pfp.jpg`.
-- [x] **JSON-encode SSE stream deltas** (`backend/services/chat_service.py`, `frontend/lib/hooks/use-chat.ts`) — Emit `data: {"type":"delta","text":"..."}` instead of raw `data: {chunk}` so Markdown `\n\n` breaks never drop lines or collide with JSON metadata parsing.
-- [x] **Harden `create_message_stream` idempotency, locking & token billing** (`backend/services/chat_service.py`) — Check `client_message_id` before insert, allocate `seq_num` atomically via `UPDATE ... RETURNING` (or `FOR UPDATE`), and bill actual consumed tokens on error/cancel.
-- [x] **Fix JWKS fallback, refresh lock & email collision** (`backend/utils/auth.py`) — Use `settings.resolved_jwks_url` instead of raw `better_auth_jwks_url`, guard JWKS refresh with `asyncio.Lock` + refresh on unknown `kid`, and avoid shared `DEV_USER_EMAIL` fallback.
-- [x] **Wire per-user rate limiter & LLM error classifier** (`backend/utils/rate_limiter.py`, `backend/utils/error_handlers.py`, `backend/routers/`) — Throttle `/chat/message*`, `/notebook/generate`, and `/datasets/*` per `user_id` (Redis-backed, fixing `cost = max(1, rate // per)` bug) and return accurate 429/401/504 statuses instead of generic 502.
+> **Fresh reset:** All legacy `P0`–`P7` checklists have been retired and replaced by this strategy-driven roadmap modeled on the **verified-snapshot + cost-cliff + Impact/Differentiation/Effort** methodology from the ML Simulations blueprint.
+>
+> Interactive version with charts, filters, competitor matrix, cost calculator, and persistent checkboxes: [`docs/roadmap.html`](file:///home/keval144/project/omnix/docs/roadmap.html).
 
 ---
 
-## P1 — The 10x Workspace Leap (1–2 Weeks)
+## 1. Verified Repo Snapshot (Dec 2026)
 
-Goal: Turn Omnix from "chat box + blind download" into a visual, trustworthy data-science workspace **with zero new infra**.
-
-- [x] **Dataset Inspector Drawer / Tab** — Render the already-computed `dataset.summary` (`rows`, `columns`, `column_types`, `missing_values`, `sample_rows`, `problem_type`, `domain`, `complexity`) inside the chat workspace sidebar/drawer.
-- [x] **In-Browser Notebook Viewer** — Add `GET /notebook/{notebook_id}` (and list endpoint `GET /notebook/project/{project_id}`) and render `.ipynb` markdown + syntax-highlighted code cells with one-click copy per cell.
-- [x] **Notebook Version History UI** — Surface the up to 10 stored versions per project so users can compare or re-download older generations.
-- [x] **Target Column & Generation Options** — Let users pick the target column, problem type override, and optional instructions before generating a notebook (instead of blindly guessing `df.columns[-1]`).
-- [x] **Chat UX Polish** — Auto-growing `<Textarea>`, platform-aware shortcut hint (`Ctrl+K` / `⌘K`), Stop Generation (AbortController), Copy Message / Copy Code Block buttons, and Retry on error.
-- [x] **Landing Page Upgrade** — Add a framed product preview / sample notebook showcase in the hero and a 3-step visual workflow (*Upload → Chat → Inspect & Export*).
-- [x] **1-Click Sample Datasets** — Seed 2–3 public datasets (e.g., Titanic, Housing Prices, Customer Churn) so new users hit the "aha!" moment without uploading a file first.
-- [x] **Eliminate SSE streaming render churn** (`use-chat.ts`, `chat-message.tsx`, `markdown-content.tsx`, `chat-area.tsx`) — Batch token flushes with `requestAnimationFrame`, hoist `authClient.useSession()` out of `<ChatMessage>`, hide the duplicate "Thinking" spinner once tokens arrive, defer `rehypeHighlight` until stream completion, and cancel stale history loads with `AbortController`.
-- [x] **Respect DB `sslmode` & tune connection pools** (`backend/db/session.py`, `backend/constants.py`, `frontend/lib/db.ts`) — Stop stripping `sslmode` / hardcoding `ssl=True` so local Docker Postgres works cleanly; size SQLAlchemy and Drizzle pools conservatively for PgBouncer/serverless scaling.
-- [x] **Fix Redis cache dead writes & duplicate invalidation** (`backend/routers/chat_routes.py`, `backend/utils/chat_cache.py`) — Read from session cache in `GET /chat/messages` (or remove dead writes), deduplicate double `invalidate_chat_cache` calls in `POST /chat/message`, and replace fixed `(10, 20, 50, 100)` invalidation with a session version key.
-- [x] **Atomic token accounting & provider usage** (`backend/models/token.py`, `backend/services/token_service.py`, `backend/llm/iflow_client.py`) — Add `UNIQUE(user_id, project_id)` + `ON CONFLICT DO UPDATE` upsert; read provider-reported `usage` (with `stream_options.include_usage`) instead of running `tiktoken` (`cl100k_base`) on the event loop.
-- [x] **Offload sync sample-dataset I/O & redirect S3 downloads** (`backend/services/dataset_service.py`, `backend/routers/dataset_routes.py`, `backend/routers/notebook_routes.py`) — Move `read_bytes()`/`open()` into `asyncio.to_thread` and prefer redirecting to presigned S3 URLs instead of proxying up to 50 MiB files through FastAPI.
+| Layer | Current State |
+| --- | --- |
+| **Frontend** | Next.js **16.5.3** (Turbopack, `cacheComponents`, `partialPrefetching`, `reactCompiler`, `optimizePackageImports`), React **19.2.3**, Tailwind **4**, Biome |
+| **Backend** | FastAPI **0.168.5**, Uvicorn **0.58.0**, Pydantic **2.14.4**, Starlette **1.11.2** (`GZipMiddleware`, SSE-safe), SQLAlchemy 2.0 async, Alembic |
+| **AI & RAG** | OpenAI-compatible async client (`gemini-3.8-flash` default), structured multi-turn `messages[]`, **18 curated ML guides** (BM25 + optional `pgvector` RRF) |
+| **Execution** | Browser-side **Pyodide v0.27.4** WASM sandbox — auto-mounts dataset FS, auto-loads `seaborn`/`scipy`/`joblib`/`statsmodels`/`openpyxl`, Jupyter-style trailing expression output, AI self-heal |
+| **Data & EDA** | Spreadsheet viewer with **type-aware per-column filters**, multi-column `AND` chips, exact/regex global search; **in-app theme-aware EDA view** + **public Share EDA** (`/share/[token]?tab=eda`) + Light/Dark HTML export |
+| **Chat UX** | Unified floating composer (ChatGPT/Claude/T3 Code style), clean-canvas AI prose, dedicated code block headers, responsive tables, streaming cursor |
+| **Known Open Items** | Dataset undo/version snapshots, mobile/tablet sheet controls, automated `axe-core`/Playwright a11y + E2E smoke tests, pre-existing assertion mismatch in `test_p1_notebook_list_detail_and_generation_options` |
 
 ---
 
-## P2 — Growth, Sharing & Power-User Export (2–4 Weeks)
+## 2. How the Attached Blueprint Plans Roadmaps (Applied to Omnix)
 
-Goal: Enable sharing, better code portability, and cleaner knowledge quality.
+The attached `ML Simulations` blueprint wins because it avoids random wishlists and instead anchors every bet to 5 pillars:
 
-- [x] **Read-only Share Links** — Publicly viewable link for a generated notebook + dataset summary (read-only, revocable) to drive organic sharing.
-- [x] **Export as `.py` Script** — Convert generated `.ipynb` cells into a clean, runnable Python script alongside `.ipynb`.
-- [x] **Knowledge Base Expansion & Citations** — Expanded `backend/knowledge/` from 15 → 18 guides, added metadata tag boosting for BM25 retrieval, and emitted guide citations over SSE.
-- [x] **Dashboard Search, Filter & Status Badges** — Filter projects by dataset/notebook status with search & pagination.
-- [x] **Single Source of Truth for DB Schema** — Documented schema ownership in `docs/db-schema-ownership.md` and added `scripts/check_schema_ownership.py`.
-- [x] **Structured multi-turn `messages[]` & token budget enforcement** (`backend/prompts/chat_prompts.py`, `backend/llm/iflow_client.py`) — Sends structured `{"role": "user"|"assistant", "content": "..."}` turns within `MAX_CONTEXT_TOKENS = 4000`, with parameterized `temperature` (`0.0` for notebooks, `0.4` for chat).
-- [x] **Observability, `/ready` check & stuck-dataset recovery** (`backend/main.py`) — Added `/ready` verifying DB/Redis connectivity, optional JSON logs (`LOG_FORMAT=json`) with `X-Request-ID`, and startup recovery for datasets left in `processing`.
-- [x] **Dependency pinning & UI primitive consolidation** (`backend/requirements.txt`) — Pinned backend versions and removed unused `papermill` from `requirements.txt`. (Migrating the last 2 Radix primitives to `@base-ui/react` left as follow-up.)
-- [x] **Reuse sync HTTP client on retries** (`backend/llm/iflow_client.py`) — Moved `httpx.Client` outside the retry loop in `IFlowClient.generate()`.
+1. **Snapshot-first honesty** — Audit actual versions, file counts, and real bottlenecks before planning.
+2. **Hard $0 / low-cost economics** — Explicitly model where free tiers hit a cliff (bandwidth, DB pooling, LLM tokens, server compute) and offload work to the browser (`Pyodide`, `localStorage`, Canvas) or $0-egress storage (`Cloudflare R2`).
+3. **Impact × Differentiation × Effort scoring** — Score every feature 1–5 so high-ROI, moat-building features surface first.
+4. **Competitor gap alignment** — Build the exact intersection competitors *miss* (classical ML + deep EDA + creative educator AI + zero-cost browser execution + portable `.ipynb`/`.py`).
+5. **Bite-sized sprint execution** — Ship in focused 1–2 week waves with clear, checkable milestones.
 
 ---
 
-## P3 — Breaking the Execution Ceiling (1–2+ Months)
+## 3. Master Feature, UI/UX & Infra Backlog (20 High-Leverage Bets)
 
-Goal: Safely unlock true notebook execution and agentic data science.
+Scored **1–5** on **Impact**, **Differentiation**, and **Effort** (lower effort = faster win).
 
-- [x] **Sandboxed Execution (Option A — Pyodide WebAssembly in browser):** Zero backend RCE risk, zero GPU cost; executes `numpy` / `pandas` / `scikit-learn` / `matplotlib` cells right inside the browser (`frontend/lib/pyodide/runner.ts`).
-- [x] **Self-Healing Notebook Loop** — Execute generated notebook cells inside Pyodide → capture tracebacks → call `POST /notebook/{id}/heal` → patch and re-run (manual "Fix with AI" or Auto-heal toggle, up to 2 retries).
-- [x] **Inline Charts & Metrics Dashboard** — Renders stdout/stderr, inline `matplotlib` PNG charts, and extracted metrics (`Accuracy`, `R²`, `RMSE`, `MAE`, `F1`, `ROC-AUC`) in the browser viewer.
-- [x] **Semantic Vector Search (Optional)** — Added optional `pgvector` semantic search adapter (`backend/rag/pgvector_store.py`) with Reciprocal Rank Fusion (RRF) fallback to BM25, gated by `PGVECTOR_ENABLED`.
+### Wave 1 — High-ROI Instant Wins (Week 1–2)
 
----
+| ID | Feature | Pillar | I | D | E | Cost | Why It Moves the Needle |
+| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
+| **O01** | **Ask AI → Deterministic Filter Chips** | Data UX | 5 | 5 | 2 | $0 | Translate plain English (*"show outliers where age > 65 and target missing"*) into visible, reversible `columnFilters` chips in `dataset-spreadsheet.tsx`. |
+| **O02** | **Dataset Edit History, Undo/Redo & Revert** | Data UX | 5 | 4 | 2 | $0 | Full undo/redo stack + snapshot history + one-click "Revert to original CSV" so users edit aggressively without fear. |
+| **O03** | **Chat Branching, Prompt Editing & Forking** | Chat UX | 5 | 4 | 2 | $0 | T3 Code / Claude / ChatGPT-style edit-last-prompt, regenerate variation, and fork a conversation branch to test rival ML hypotheses. |
+| **O04** | **Slash Commands & `@column` Mentions in Composer** | Chat UX | 5 | 5 | 2 | $0 | Type `/eda`, `/leakage`, `/features`, `/notebook` or `@ap_hi` in the composer with instant autocomplete grounded in dataset columns. |
+| **O05** | **Fix Pre-existing Test + Add Playwright E2E Smoke** | Infra | 4 | 2 | 1 | $0 | Fix `test_p1_notebook_list_detail_and_generation_options` and add fast CI smoke tests for auth, upload, filters, EDA, and Pyodide run. |
 
-## P4 — Interactive Depth, Versioning & Public Gallery
+### Wave 2 — Deep ML & Notebook Leap (Weeks 3–5)
 
-Goal: Turn the workspace from single-pass generation into a versioned, editable, and discoverable ML environment.
+| ID | Feature | Pillar | I | D | E | Cost | Why It Moves the Needle |
+| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
+| **O06** | **Visual Model Arena (Side-by-Side Comparison)** | Core ML | 5 | 5 | 3 | $0 | Run 2–4 models (LogReg, RF, XGBoost, SVM) in Pyodide and render a ranked leaderboard, ROC/PR curves, confusion matrices, and "Who Won & Why?". |
+| **O07** | **Target Leakage & Bias Detective** | Core ML | 5 | 5 | 2 | $0 | Automated scan flagging near-perfect target correlations, duplicate IDs across splits, temporal lookahead, and subgroup skew right inside the EDA tab. |
+| **O08** | **Notebook Cell Drag-Reorder, Insert & Delete** | Notebook | 4 | 3 | 2 | $0 | Turn `notebook-viewer.tsx` from a static viewer into a lightweight IDE with markdown/code cell insertion, reordering, and live autosave. |
+| **O09** | **Persistent Pyodide Package & Dataset Cache (IndexedDB)** | Infra | 5 | 4 | 2 | $0 | Cache Pyodide runtime, `seaborn`/`scipy` wheels, and mounted datasets in IndexedDB/Cache API so repeat runs feel instant. |
+| **O10** | **Interactive Chart Builder (No-Code EDA Plots)** | Data UX | 5 | 4 | 3 | $0 | Drag/pick X, Y, Hue, and Chart Type (Histogram, Box, Scatter, Bar, Correlation) inside the EDA/Dataset view with instant Python code export. |
 
-- [x] **Notebook Diff & Heal Preview** — Side-by-side line diff (`diff-view.tsx`) between notebook versions (`vN` vs `vN-1`) and before/after diffs when **Fix with AI** patches a failing cell.
-- [ ] **Dataset Snapshots & Versioning** — Track edits made in `dataset-spreadsheet.tsx` with undo/redo, edit history, and a "Revert to original CSV" action.
-- [x] **Editable Notebook Cells & Re-run** — Edit Python cells inline inside `notebook-viewer.tsx` (Ctrl/⌘+Enter to save & run, Esc to cancel) and re-execute in Pyodide.
-- [x] **One-Click "Open in Colab" & EDA Report Export** — Download & open Google Colab, plus export a standalone HTML/print-to-PDF EDA & metrics report (`frontend/lib/reports/eda-report.ts`).
-- [x] **Public Notebook Gallery (`/gallery`)** — Opt-in showcase backed by `GET /notebook/gallery` + curated starter pipelines (`frontend/app/gallery/page.tsx`).
+### Wave 3 — Education, Creativity & Moat (Weeks 6–8)
 
----
+| ID | Feature | Pillar | I | D | E | Cost | Why It Moves the Needle |
+| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
+| **O11** | **"Explain Like a Mentor" Interactive Quizzes** | Learning | 4 | 5 | 2 | $0 | Auto-generate 3–5 conceptual checkpoint questions from the user's *actual dataset* (e.g., *"Why is accuracy misleading on your 4% fraud target?"*). |
+| **O12** | **Smart "What If?" Feature Simulator** | Core ML | 5 | 5 | 3 | $0 | Sliders for top numeric/categorical features running live inference on the trained Pyodide model to show prediction shifts in real time. |
+| **O13** | **Dataset Diff & Before/After Cleaning Report** | Data UX | 4 | 4 | 2 | $0 | Show side-by-side distribution, missingness, and row-count changes before vs. after imputation, outlier clipping, or encoding. |
+| **O14** | **Inline Hover Formula & ML Glossary Peeks** | Learning | 4 | 4 | 2 | $0 | Hover terms like `ROC-AUC`, `SHAP`, `Simpson's Paradox`, or `Regularization` inside Chat & EDA to see crisp intuition + mini formula. |
+| **O15** | **Mobile & Tablet Responsive Workspace** | UI/UX | 4 | 3 | 2 | $0 | Bottom-sheet controls for column filters, compact notebook action bar, and smooth scroll hints on `dataset-spreadsheet.tsx`. |
 
-## P5 — UI / UX Polish
+### Wave 4 — Infra Scale, Sharing & Ecosystem (Weeks 9–12+)
 
-Goal: Improve workspace ergonomics, responsiveness, and design-system consistency.
-
-- [x] **Global Command Palette (`⌘K` / `Ctrl+K`)** — Navigate between Dashboard, Gallery, How It Works, Home, or toggle dark mode (`frontend/components/common/command-palette.tsx`).
-- [x] **Resizable Split-Pane Workspace** — Draggable divider between Chat and Dataset/Notebook panes inside `chat-page-view.tsx`.
-- [x] **First-Run Guided Checklist** — Lightweight progress strip in new projects (`onboarding-checklist.tsx`).
-- [ ] **Mobile & Tablet Pass** — Dedicated compact layouts for `dataset-spreadsheet.tsx` and `notebook-viewer.tsx` (horizontal scroll hints, bottom-sheet controls).
-- [x] **Consolidate Remaining Radix Primitives** — Migrated `dropdown-menu.tsx` and `scroll-area.tsx` to `@base-ui/react` and removed `radix-ui` / `@radix-ui/react-scroll-area` from `frontend/package.json`.
-
----
-
-## P6 — Accessibility (WCAG 2.2 AA)
-
-Goal: Ensure full keyboard operability, screen-reader clarity, and verified contrast across every route.
-
-- [x] **Skip-to-Content Link & Landmarks** — Added keyboard-accessible skip link in `layout.tsx`, `prefers-reduced-motion` support in `globals.css` & `smooth-scroll.tsx`, and `#main-content` landmarks.
-- [x] **Live Regions for Streaming & Execution** — Added `role="log"` / `aria-live="polite"` in `chat-area.tsx` and Pyodide run/heal announcements in `notebook-viewer.tsx`.
-- [x] **Full Keyboard Grid & Notebook Navigation** — Arrow-key traversal in `dataset-spreadsheet.tsx` and keyboard shortcuts (`Ctrl/⌘+Enter`, `Esc`) in `notebook-viewer.tsx`.
-- [x] **Chart Accessibility** — Added descriptive `alt` text and expandable `<details>` text fallback for inline Matplotlib PNG outputs.
-- [ ] **Contrast & Automated Checks** — Verify OKLCH green text/badges in both light and dark modes (`≥ 4.5:1`), plus add an `axe-core` / Playwright smoke check.
-
----
-
-## P7 — Observability, Security & Developer Experience
-
-Goal: Make Omnix easier to measure, harden, and run locally by contributors.
-
-- [x] **Product Analytics & Error Monitoring** — Integrated **PostHog** (`posthog-js`, `posthog-provider.tsx`, `lib/analytics.ts`) with user identification and funnel events (`dataset_uploaded`, `sample_dataset_loaded`, `notebook_generated`, `notebook_run_pyodide`, `notebook_cell_healed`, `notebook_shared`, `notebook_exported_py`, `eda_report_exported`). Set `NEXT_PUBLIC_POSTHOG_KEY` to enable.
-- [x] **Security & Privacy Polish** — Added security headers (`nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) in `next.config.ts`.
-- [x] **One-Command Local Dev & Docs** — Added `.github/ISSUE_TEMPLATE/bug_report.md` and `CONTRIBUTING.md`.
+| ID | Feature | Pillar | I | D | E | Cost | Why It Moves the Needle |
+| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
+| **O16** | **Cloudflare R2 Direct Uploads + Lifecycle Rules** | Infra | 5 | 3 | 2 | $0–low | Zero egress costs for CSV/XLSX/notebook downloads and automatic cleanup of abandoned temp files. |
+| **O17** | **Background Job Queue (ARQ / Redis Streams)** | Infra | 4 | 2 | 3 | $0 | Move heavy dataset profiling and AI notebook/EDA generation off HTTP request timeouts with live SSE progress updates. |
+| **O18** | **Embeddable EDA & Notebook Widgets (`/embed/[token]`)** | Growth | 4 | 5 | 2 | $0 | Chromeless iframe mode for Notion, blogs, GitHub READMEs, and university courses — drives free organic backlinks. |
+| **O19** | **Multi-Model / Bring-Your-Own-Key (BYOK) Selector** | Platform | 4 | 4 | 2 | $0 | Let power users switch between fast (`gemini-flash`), deep reasoning, or their own OpenAI/Anthropic/Groq API key inside the composer. |
+| **O20** | **Automated `axe-core` A11y + Performance Budgets** | Infra | 4 | 2 | 1 | $0 | Catch contrast regressions, missing labels, and JS bundle bloat automatically on every PR with Lighthouse/Bundle Analyzer budgets. |
 
 ---
 
-## Success Metrics to Track
+## 4. Competitor Gap Summary
 
-| Phase | Metric | Target Direction |
-| --- | --- | --- |
-| P0 | Landing → Sign-up conversion | Up (accurate messaging + working nav + preview) |
-| P0 | Returning users blocked at 5 projects | `0` (delete/rename unblocks) |
-| P1 | Time to first notebook generated | Under 60 seconds (via sample datasets) |
-| P1 | % of generated notebooks viewed in-browser | >70% |
-| P2 | Share link creation & referral sign-ups | Track baseline → iterate |
-| P3 | % of generated notebooks executing with zero errors | >90% |
+| Capability | Omnix (Now) | Omnix (Roadmap) | ChatGPT ADA | Julius AI | Hex | Kaggle | Colab |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Creative Educator AI Chat | ● | ● | ● | ◐ | ◐ | ○ | ◐ |
+| Excel-Style Per-Column Filters | ● | ● | ○ | ◐ | ● | ○ | ○ |
+| Ask AI → Visible Filter Chips | ○ | ● | ○ | ◐ | ○ | ○ | ○ |
+| In-App Theme-Aware EDA + Share | ● | ● | ○ | ◐ | ● | ○ | ○ |
+| Zero-Cost Browser Execution (WASM) | ● | ● | ○ | ○ | ○ | ○ | ○ |
+| AI Self-Healing Notebook Cells | ● | ● | ◐ | ◐ | ◐ | ○ | ◐ |
+| Target Leakage & Bias Detective | ○ | ● | ◐ | ○ | ○ | ○ | ○ |
+| Visual Model Arena + What-If Sliders | ○ | ● | ○ | ○ | ◐ | ○ | ○ |
+| Portable `.ipynb` + `.py` Export | ● | ● | ● | ◐ | ● | ● | ● |
+| Embeddable Public Widgets | ○ | ● | ○ | ○ | ● | ◐ | ○ |
+| **Cost to Self-Host / Entry** | **$0–low** | **$0–low** | $240/yr | $240–540/yr | $$$ | Free (cloud) | Free / $120/yr |
+
+---
+
+## 5. Immediate Next 3 Moves
+
+1. **O01 + O04:** Turn the upgraded composer into a superpower with `/slash` commands, `@column` mentions, and **Ask AI → deterministic spreadsheet filter chips**.
+2. **O07:** Add the **Target Leakage & Bias Detective** directly inside the new **EDA** tab (high differentiation, zero new infra).
+3. **O09:** Cache Pyodide runtime + `seaborn`/`scipy` wheels in **IndexedDB** so every notebook run feels instant.

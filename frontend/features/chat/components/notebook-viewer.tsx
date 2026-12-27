@@ -30,6 +30,7 @@ import { MarkdownContent } from "@/features/chat/components/markdown-content";
 import { trackEvent } from "@/lib/analytics";
 import {
   type DatasetSummaryResponse,
+  downloadDatasetBlob,
   exportNotebookPython,
   getDatasetEda,
   getNotebookDetail,
@@ -43,6 +44,7 @@ import { downloadNotebookVersion } from "@/lib/hooks";
 import {
   type CellExecutionResult,
   type ExtractedMetric,
+  mountDatasetInPyodide,
   runNotebookCell,
 } from "@/lib/pyodide/runner";
 import { buildEdaHtmlReport } from "@/lib/reports/eda-report";
@@ -319,6 +321,7 @@ export function NotebookViewer({
   datasetSummary,
   isGenerating,
   onOpenGenerateDialog,
+  onOpenEda,
 }: {
   notebooks: NotebookResponse[];
   isLoadingList: boolean;
@@ -328,6 +331,7 @@ export function NotebookViewer({
   datasetSummary?: DatasetSummaryResponse | null;
   isGenerating: boolean;
   onOpenGenerateDialog: () => void;
+  onOpenEda?: () => void;
 }) {
   const [detail, setDetail] = useState<NotebookDetailResponse | null>(null);
   const [prevDetail, setPrevDetail] = useState<NotebookDetailResponse | null>(
@@ -612,6 +616,19 @@ export function NotebookViewer({
     setRunningCellIdx(cellIdx);
     setLiveAnnouncement(`Running cell ${cellIdx}`);
     try {
+      if (datasetSummary?.project_id && datasetSummary?.file_name) {
+        const datasetKey = `${datasetSummary.dataset_id}:${datasetSummary.file_name}`;
+        await mountDatasetInPyodide(
+          datasetKey,
+          datasetSummary.file_name,
+          async () => {
+            const blob = await downloadDatasetBlob(datasetSummary.project_id);
+            return new Uint8Array(await blob.arrayBuffer());
+          },
+          setSandboxStatus,
+        );
+      }
+
       let currentCode = code;
       let result = await runNotebookCell(currentCode, setSandboxStatus);
       trackEvent("notebook_run_pyodide", {
@@ -955,8 +972,18 @@ export function NotebookViewer({
               size="sm"
               className="h-8 cursor-pointer gap-1.5 text-xs"
               disabled={!detail || isExportingEda}
-              onClick={() => void handleExportEdaReport()}
-              title="Generate deep standalone EDA report with correlation heatmap & AI technical analysis"
+              onClick={() => {
+                if (onOpenEda) {
+                  onOpenEda();
+                } else {
+                  void handleExportEdaReport();
+                }
+              }}
+              title={
+                onOpenEda
+                  ? "Open interactive EDA report in Omnix"
+                  : "Generate deep standalone EDA report with correlation heatmap & AI technical analysis"
+              }
             >
               {isExportingEda ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -53,12 +53,14 @@ export function GenerateNotebookDialog({
   dataset,
   isGenerating,
   onGenerate,
+  initialOptions,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dataset: DatasetSummaryResponse | null;
   isGenerating: boolean;
   onGenerate: (options: NotebookGenerateOptions) => Promise<void>;
+  initialOptions?: NotebookGenerateOptions | null;
 }) {
   const { columns, wasUnsplit } = resolveDisplayColumns(
     dataset?.summary?.column_names || [],
@@ -75,11 +77,11 @@ export function GenerateNotebookDialog({
 
   useEffect(() => {
     if (open) {
-      setTargetColumn("");
-      setProblemType("");
-      setInstructions("");
+      setTargetColumn(initialOptions?.target_column || "");
+      setProblemType(initialOptions?.problem_type || "");
+      setInstructions(initialOptions?.instructions || "");
     }
-  }, [open]);
+  }, [open, initialOptions]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
