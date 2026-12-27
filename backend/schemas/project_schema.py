@@ -87,6 +87,7 @@ class SharedNotebookVersionItem(BaseModel):
 class SharedChatMessageItem(BaseModel):
     role: str
     content: str
+    status: str | None = None
     created_at: datetime
 
 

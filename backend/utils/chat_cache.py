@@ -231,6 +231,29 @@ async def set_cached_dataset_summary(
     )
 
 
+def _dataset_eda_key(project_id: UUID | str, version: int, variant: str) -> str:
+    return f"omnix:dataset:{project_id}:v{version}:eda:{variant}"
+
+
+async def get_cached_dataset_eda(project_id: UUID | str, variant: str = "default") -> dict | None:
+    version = await _get_cache_version(_dataset_version_key(project_id))
+    return await cache_get_json(_dataset_eda_key(project_id, version, variant))
+
+
+async def set_cached_dataset_eda(
+    project_id: UUID | str,
+    payload: dict,
+    variant: str = "default",
+    ttl_seconds: int = 300,
+) -> None:
+    version = await _get_cache_version(_dataset_version_key(project_id))
+    await cache_set_json(
+        _dataset_eda_key(project_id, version, variant),
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
 async def invalidate_dataset_cache(project_id: UUID | str | None) -> None:
     """Bump dataset cache version so all cached spreadsheet pages and summaries expire immediately."""
     if project_id:

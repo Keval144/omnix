@@ -149,7 +149,10 @@ class ProjectService:
         )
 
         notebook_items: list[dict] = []
+        seen_versions: set[int] = set()
         for nb in notebooks:
+            if nb.version in seen_versions:
+                continue
             content: dict | None = None
             if nb.content is not None:
                 content = nb.content
@@ -174,6 +177,7 @@ class ProjectService:
             if not isinstance(content, dict):
                 continue
 
+            seen_versions.add(nb.version)
             nb_meta = nb.notebook_metadata if isinstance(nb.notebook_metadata, dict) else {}
             notebook_items.append(
                 {
@@ -199,19 +203,37 @@ class ProjectService:
                     await self.session.scalars(
                         select(ChatMessage)
                         .where(ChatMessage.session_id.in_(session_ids))
-                        .order_by(ChatMessage.created_at.asc(), ChatMessage.seq_num.asc())
+                        .order_by(
+                            ChatMessage.session_id.asc(),
+                            ChatMessage.seq_num.asc(),
+                            ChatMessage.created_at.asc(),
+                        )
                         .limit(500)
                     )
                 ).all()
             )
-            messages = [
-                {
-                    "role": row.role.value.lower() if hasattr(row.role, "value") else str(row.role).lower(),
-                    "content": row.content,
-                    "created_at": row.created_at,
-                }
-                for row in chat_rows
-            ]
+            for row in chat_rows:
+                role = row.role.value.lower() if hasattr(row.role, "value") else str(row.role).lower()
+                msg_status = row.status.value if hasattr(row.status, "value") else (str(row.status) if row.status else None)
+                content = row.content or ""
+                if role == "assistant" and not content.strip():
+                    if msg_status == "FAILED":
+                        content = "⚠️ Reply failed before finishing (LLM provider timeout or error)."
+                    elif msg_status == "CANCELLED":
+                        content = "Reply was stopped before finishing."
+                    elif msg_status == "STREAMING":
+                        content = "Reply was interrupted before finishing."
+                    else:
+                        # Skip empty assistant placeholders with no reply content
+                        continue
+                messages.append(
+                    {
+                        "role": role,
+                        "content": content,
+                        "status": msg_status,
+                        "created_at": row.created_at,
+                    }
+                )
 
         raw_name = (project.metadata_json or {}).get("name") if isinstance(project.metadata_json, dict) else None
         project_name = str(raw_name).strip() if raw_name and str(raw_name).strip() else "Shared Workspace"

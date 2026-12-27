@@ -108,13 +108,21 @@ export function ProjectSidebar({
 
   return (
     <div className="w-full lg:w-72 lg:shrink-0 lg:px-2 lg:pr-3">
-      <Card className="border lg:hidden">
+      <Card className="gap-0 rounded-lg border py-0 shadow-xs lg:hidden">
         <Accordion className="w-full">
-          <AccordionItem value="project">
-            <AccordionTrigger className="px-4 text-sm font-medium">
-              Project Details
+          <AccordionItem value="project" className="border-b-0">
+            <AccordionTrigger className="px-3 py-2 text-xs font-medium hover:no-underline">
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 pr-2">
+                <span className="truncate">Project Details</span>
+                <span className="shrink-0 truncate font-mono text-[10px] font-normal text-muted-foreground">
+                  {project.dataset_path && datasetSummary?.summary
+                    ? `${datasetSummary.summary.rows.toLocaleString()}×${datasetSummary.summary.columns}`
+                    : "No dataset"}
+                  {notebookCount > 0 ? ` · ${notebookCount} nb` : ""}
+                </span>
+              </div>
             </AccordionTrigger>
-            <AccordionContent className="max-h-[45vh] space-y-4 overflow-y-auto px-4 pb-4">
+            <AccordionContent className="max-h-[40vh] space-y-3 overflow-y-auto border-t px-3 pt-2.5 pb-3">
               <ProjectDetails {...detailsProps} />
             </AccordionContent>
           </AccordionItem>

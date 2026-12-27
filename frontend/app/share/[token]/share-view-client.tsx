@@ -20,6 +20,7 @@ import { Button } from "@/components/shadcn-ui/button";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
 import { MarkdownContent } from "@/features/chat/components/markdown-content";
 import {
+  ApiClientError,
   getSharedProject,
   type NotebookCell,
   type SharedProjectResponse,
@@ -122,6 +123,36 @@ export function ShareViewClient() {
       cancelled = true;
     };
   }, [token]);
+
+  // 5-second health check: if the owner turns off sharing / makes the workspace private,
+  // revoke access immediately on open viewer tabs.
+  useEffect(() => {
+    if (!token || !data || error) return;
+    let cancelled = false;
+
+    const intervalId = window.setInterval(async () => {
+      if (document.hidden || cancelled) return;
+      try {
+        await getSharedProject(token);
+      } catch (err) {
+        if (cancelled) return;
+        const isRevoked =
+          err instanceof ApiClientError &&
+          (err.status === 404 || err.status === 403 || err.status === 410);
+        if (isRevoked) {
+          setData(null);
+          setError(
+            "This shared workspace is no longer public. The owner has made it private.",
+          );
+        }
+      }
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [token, data, error]);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
@@ -274,8 +305,14 @@ export function ShareViewClient() {
         {/* Chat Column */}
         <section
           className={`flex min-h-0 min-w-0 flex-1 flex-col border-r ${
-            splitView ? "lg:flex" : activeTab === "chat" ? "flex" : "hidden"
-          } ${activeTab === "chat" ? "flex" : "hidden"}`}
+            splitView
+              ? activeTab === "chat"
+                ? "flex"
+                : "hidden lg:flex"
+              : activeTab === "chat"
+                ? "flex"
+                : "hidden"
+          }`}
           style={splitView ? { flex: `0 0 ${splitRatio}%` } : undefined}
         >
           <div className="flex shrink-0 items-center gap-2 border-b bg-muted/20 px-4 py-2 text-xs font-semibold text-muted-foreground">
@@ -313,15 +350,21 @@ export function ShareViewClient() {
                         className={`min-w-0 max-w-[88%] rounded-xl px-3.5 py-2.5 text-sm wrap-break-word ${
                           isUser
                             ? "bg-primary text-primary-foreground"
-                            : "prose prose-sm max-w-none bg-muted/60 dark:prose-invert"
+                            : msg.status === "FAILED"
+                              ? "border border-destructive/40 bg-destructive/10 text-foreground prose prose-sm max-w-none dark:prose-invert"
+                              : "prose prose-sm max-w-none bg-muted/60 dark:prose-invert"
                         }`}
                       >
                         {isUser ? (
                           <p className="m-0 whitespace-pre-wrap">
                             {msg.content}
                           </p>
-                        ) : (
+                        ) : msg.content.trim() ? (
                           <MarkdownContent content={msg.content} />
+                        ) : (
+                          <p className="m-0 text-xs italic text-muted-foreground">
+                            No reply recorded for this message.
+                          </p>
                         )}
                       </div>
                     </div>
@@ -354,8 +397,14 @@ export function ShareViewClient() {
         <section
           ref={nbContainerRef}
           className={`flex min-h-0 min-w-0 flex-1 flex-col md:flex-row ${
-            splitView ? "lg:flex" : activeTab === "notebook" ? "flex" : "hidden"
-          } ${activeTab === "notebook" ? "flex" : "hidden"}`}
+            splitView
+              ? activeTab === "notebook"
+                ? "flex"
+                : "hidden lg:flex"
+              : activeTab === "notebook"
+                ? "flex"
+                : "hidden"
+          }`}
         >
           {/* Resizable Version Rail */}
           <aside

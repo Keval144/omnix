@@ -1,22 +1,36 @@
 ﻿"use client";
 
 import {
+  Check,
   ChevronUp,
   LayoutDashboard,
   Loader2,
   LogOut,
   MessageSquare,
+  Pencil,
   Search,
+  Trash2,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Logo } from "@/components/common/logo";
 import {
   Avatar,
   AvatarFallback,
   AvatarImage,
 } from "@/components/shadcn-ui/avatar";
+import { Button } from "@/components/shadcn-ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/shadcn-ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,9 +50,10 @@ import {
   SidebarProvider,
 } from "@/components/shadcn-ui/sidebar";
 import { NewChatModal } from "@/features/chat/components/new-chat-modal";
-import { clearAuthTokenCache } from "@/lib/api";
+import { clearAuthTokenCache, type Project } from "@/lib/api";
 import { authClient } from "@/lib/auth/client";
-import { useProjects } from "@/lib/hooks";
+import { handleApiError } from "@/lib/errors";
+import { deleteProject, renameProject, useProjects } from "@/lib/hooks";
 
 const navItems = [
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
@@ -59,6 +74,21 @@ export function AppSidebar({
   const currentProjectId = searchParams.get("project_id");
   const { projects, isLoading, refresh } = useProjects();
   const [searchQuery, setSearchQuery] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [isSavingRename, setIsSavingRename] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const editInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingId) {
+      requestAnimationFrame(() => {
+        editInputRef.current?.focus();
+        editInputRef.current?.select();
+      });
+    }
+  }, [editingId]);
 
   const filteredProjects = projects.filter((project) => {
     const name =
@@ -70,6 +100,63 @@ export function AppSidebar({
     clearAuthTokenCache();
     await authClient.signOut();
     router.push("/sign-in");
+  };
+
+  const startEditing = (project: Project, currentName: string) => {
+    setEditingId(project.project_id);
+    setEditingName(currentName);
+  };
+
+  const cancelEditing = () => {
+    if (isSavingRename) return;
+    setEditingId(null);
+    setEditingName("");
+  };
+
+  const handleSaveRename = async (project: Project) => {
+    const trimmed = editingName.trim();
+    const currentName =
+      project.metadata?.name || project.project_slug || "Untitled Chat";
+    if (!trimmed) {
+      toast.error("Project name cannot be empty");
+      return;
+    }
+    if (trimmed === currentName) {
+      setEditingId(null);
+      setEditingName("");
+      return;
+    }
+    setIsSavingRename(true);
+    try {
+      await renameProject(project.project_id, trimmed);
+      await refresh();
+      toast.success("Project renamed");
+      setEditingId(null);
+      setEditingName("");
+    } catch (error) {
+      handleApiError(error, "Failed to rename project");
+    } finally {
+      setIsSavingRename(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    const targetId = deleteTarget.project_id;
+    try {
+      await deleteProject(targetId);
+      await refresh();
+      toast.success("Project deleted");
+      setDeleteTarget(null);
+      if (currentProjectId === targetId) {
+        router.push("/dashboard");
+      }
+    } catch (error) {
+      handleApiError(error, "Failed to delete project");
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -142,27 +229,112 @@ export function AppSidebar({
                       project.metadata?.name ||
                       project.project_slug ||
                       "Untitled Chat";
+                    const isEditing = editingId === project.project_id;
+                    const isActive =
+                      pathname === "/dashboard/chat" &&
+                      currentProjectId === project.project_id;
+
+                    if (isEditing) {
+                      return (
+                        <SidebarMenuItem
+                          key={project.project_id}
+                          className="mb-1"
+                        >
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleSaveRename(project);
+                            }}
+                            className="flex items-center gap-1 rounded-md border border-primary/50 bg-background px-1.5 py-1"
+                          >
+                            <Input
+                              ref={editInputRef}
+                              type="text"
+                              value={editingName}
+                              disabled={isSavingRename}
+                              aria-label="Rename project"
+                              onChange={(e) => setEditingName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  cancelEditing();
+                                }
+                              }}
+                              className="h-6 min-w-0 flex-1 border-0 bg-transparent px-1 text-xs shadow-none focus-visible:ring-0"
+                            />
+                            <button
+                              type="submit"
+                              disabled={isSavingRename || !editingName.trim()}
+                              aria-label="Save project name"
+                              title="Save (Enter)"
+                              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-emerald-600 hover:bg-emerald-500/10 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
+                            >
+                              {isSavingRename ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingRename}
+                              onClick={cancelEditing}
+                              aria-label="Cancel rename"
+                              title="Cancel (Esc)"
+                              className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </form>
+                        </SidebarMenuItem>
+                      );
+                    }
 
                     return (
                       <SidebarMenuItem
                         key={project.project_id}
-                        className="mb-1"
+                        className="group/item relative mb-1"
                       >
                         <SidebarMenuButton
-                          isActive={
-                            pathname === "/dashboard/chat" &&
-                            currentProjectId === project.project_id
-                          }
-                          className="h-7.5 px-2"
+                          isActive={isActive}
+                          className="h-7.5 px-2 pr-14"
                         >
                           <Link
                             href={`/dashboard/chat?project_id=${project.project_id}`}
-                            className="flex items-center gap-2 w-full"
+                            className="flex min-w-0 w-full items-center gap-2"
                           >
                             <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <span className="truncate">{itemName}</span>
                           </Link>
                         </SidebarMenuButton>
+                        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-hover/item:pointer-events-auto group-hover/item:opacity-100 group-focus-within/item:pointer-events-auto group-focus-within/item:opacity-100">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              startEditing(project, itemName);
+                            }}
+                            aria-label={`Rename ${itemName}`}
+                            title="Rename project"
+                            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDeleteTarget(project);
+                            }}
+                            aria-label={`Delete ${itemName}`}
+                            title="Delete project"
+                            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
                       </SidebarMenuItem>
                     );
                   })}
@@ -238,6 +410,48 @@ export function AppSidebar({
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !isDeleting) setDeleteTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete project?</DialogTitle>
+            <DialogDescription>
+              This will permanently delete{" "}
+              <span className="font-medium text-foreground">
+                {deleteTarget?.metadata?.name ||
+                  deleteTarget?.project_slug ||
+                  "this project"}
+              </span>{" "}
+              along with its datasets, chat history, and notebooks.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              className="cursor-pointer"
+              disabled={isDeleting}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="cursor-pointer gap-1.5"
+              disabled={isDeleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {isDeleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {children}
     </SidebarProvider>
   );

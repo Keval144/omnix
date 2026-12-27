@@ -591,81 +591,148 @@ export function ChatPageView() {
               ) : (
                 <Lock className="h-4 w-4 text-muted-foreground" />
               )}
-              Share Workspace
+              Share this workspace
             </DialogTitle>
             <DialogDescription>
-              Share a read-only link containing{" "}
-              <span className="font-medium text-foreground">
-                only notebook versions and chat
-              </span>
-              . Your dataset, account details, and editing remain private. Share
-              links are never indexed by Google.
+              Send a read-only link so others can view your notebooks and chat
+              without signing in.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 pt-1">
-            <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium">
-                  {project?.is_public ? "Shareable link active" : "Private"}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {project?.is_public
-                    ? "Anyone with the link can view notebooks & chat without logging in."
-                    : "Only you can access this workspace."}
-                </p>
+            {/* Access Status Card */}
+            <div
+              className={`rounded-xl border p-3.5 transition-colors ${
+                project?.is_public
+                  ? "border-primary/35 bg-primary/5"
+                  : "border-border bg-muted/30"
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                    project?.is_public
+                      ? "bg-primary/15 text-primary"
+                      : "bg-muted text-muted-foreground"
+                  }`}
+                >
+                  {project?.is_public ? (
+                    <Globe className="h-4 w-4" />
+                  ) : (
+                    <Lock className="h-4 w-4" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold">
+                      {project?.is_public
+                        ? "Anyone with the link can view"
+                        : "Only you can access this"}
+                    </p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        project?.is_public
+                          ? "bg-primary/15 text-primary"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {project?.is_public ? "Link active" : "Private"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {project?.is_public
+                      ? "Viewers can read notebooks & chat. Hidden from Google search."
+                      : "Create a link whenever you're ready to share this workspace."}
+                  </p>
+                </div>
               </div>
-              <Button
-                size="sm"
-                variant={project?.is_public ? "outline" : "default"}
-                className="shrink-0 cursor-pointer gap-1.5"
-                disabled={isUpdatingShare}
-                onClick={() => handleToggleShare(!project?.is_public)}
-              >
-                {isUpdatingShare && (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                )}
-                {project?.is_public ? "Make Private" : "Enable Link"}
-              </Button>
             </div>
 
-            {project?.is_public && shareUrl && (
-              <div className="space-y-2">
+            {/* Clear "What viewers see" summary */}
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-lg border bg-background p-2.5">
+                <p className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <Check className="h-3.5 w-3.5 text-primary" />
+                  Visible
+                </p>
+                <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                  Notebook versions &amp; chat history
+                </p>
+              </div>
+              <div className="rounded-lg border bg-background p-2.5">
+                <p className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <Lock className="h-3.5 w-3.5 text-muted-foreground" />
+                  Always hidden
+                </p>
+                <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                  Your dataset, account &amp; editing
+                </p>
+              </div>
+            </div>
+
+            {/* Action Area */}
+            {project?.is_public && shareUrl ? (
+              <div className="space-y-2.5">
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     readOnly
                     value={shareUrl}
                     aria-label="Share link URL"
-                    className="h-9 min-w-0 flex-1 rounded-md border bg-muted/40 px-3 font-mono text-xs text-foreground focus:outline-none"
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="h-9 min-w-0 flex-1 rounded-md border bg-muted/40 px-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
                   />
                   <Button
                     size="sm"
-                    variant="outline"
                     className="h-9 shrink-0 cursor-pointer gap-1.5"
                     onClick={handleCopyShareUrl}
                   >
                     {copiedShareUrl ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <Check className="h-3.5 w-3.5" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}
-                    {copiedShareUrl ? "Copied" : "Copy"}
+                    {copiedShareUrl ? "Copied!" : "Copy link"}
                   </Button>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>noindex · hidden from search engines</span>
+
+                <div className="flex items-center justify-between pt-1">
                   <a
                     href={shareUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                   >
-                    Open preview
+                    Preview shared page
                     <ExternalLink className="h-3 w-3" />
                   </a>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 cursor-pointer gap-1.5 px-2 text-xs text-muted-foreground hover:text-destructive"
+                    disabled={isUpdatingShare}
+                    onClick={() => handleToggleShare(false)}
+                  >
+                    {isUpdatingShare && (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    Stop sharing
+                  </Button>
                 </div>
               </div>
+            ) : (
+              <Button
+                className="w-full cursor-pointer gap-2"
+                disabled={isUpdatingShare}
+                onClick={() => handleToggleShare(true)}
+              >
+                {isUpdatingShare ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Share2 className="h-4 w-4" />
+                )}
+                Create share link
+              </Button>
             )}
           </div>
         </DialogContent>

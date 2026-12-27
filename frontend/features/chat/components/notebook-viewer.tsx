@@ -31,6 +31,7 @@ import { trackEvent } from "@/lib/analytics";
 import {
   type DatasetSummaryResponse,
   exportNotebookPython,
+  getDatasetEda,
   getNotebookDetail,
   healNotebookCell,
   type NotebookCell,
@@ -336,6 +337,7 @@ export function NotebookViewer({
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isExportingPy, setIsExportingPy] = useState(false);
+  const [isExportingEda, setIsExportingEda] = useState(false);
 
   // Resizable version history rail (desktop)
   const [versionRailWidth, setVersionRailWidth] = useState(224);
@@ -510,25 +512,49 @@ export function NotebookViewer({
     setShowVersionDiff(true);
   };
 
-  const handleExportEdaReport = () => {
-    if (!detail) return;
-    const html = buildEdaHtmlReport({
-      notebook: detail,
-      dataset: datasetSummary,
-      metrics: allMetrics,
-      images: allImages,
-    });
-    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `omnix_eda_report_v${detail.version}.html`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    trackEvent("eda_report_exported", { version: detail.version });
-    toast.success("Exported standalone EDA HTML report");
+  const handleExportEdaReport = async () => {
+    if (!detail || isExportingEda) return;
+    setIsExportingEda(true);
+    try {
+      const rawTarget =
+        typeof detail.notebook_metadata?.target_column === "string"
+          ? detail.notebook_metadata.target_column
+          : null;
+      // Avoid passing a legacy unsplit semicolon string to the backend.
+      const cleanTarget =
+        rawTarget && ![";", "\t", "|"].some((d) => rawTarget.includes(d))
+          ? rawTarget
+          : null;
+      const eda = await getDatasetEda(detail.project_id, {
+        targetColumn: cleanTarget,
+        includeAi: true,
+      });
+      const html = buildEdaHtmlReport({
+        notebook: detail,
+        dataset: datasetSummary,
+        eda,
+        metrics: allMetrics,
+        images: allImages,
+      });
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `omnix_eda_report_v${detail.version}.html`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      trackEvent("eda_report_exported", {
+        version: detail.version,
+        ai_enriched: eda.technical_analysis.source === "ai",
+      });
+      toast.success("Exported Deep EDA HTML report with heatmap & analysis");
+    } catch (error) {
+      handleApiError(error, "Failed to generate EDA report");
+    } finally {
+      setIsExportingEda(false);
+    }
   };
 
   const handleOpenInColab = async () => {
@@ -928,11 +954,15 @@ export function NotebookViewer({
               variant="outline"
               size="sm"
               className="h-8 cursor-pointer gap-1.5 text-xs"
-              disabled={!detail}
-              onClick={handleExportEdaReport}
-              title="Export standalone HTML EDA & metrics report (print to PDF)"
+              disabled={!detail || isExportingEda}
+              onClick={() => void handleExportEdaReport()}
+              title="Generate deep standalone EDA report with correlation heatmap & AI technical analysis"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {isExportingEda ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+              )}
               EDA
             </Button>
             <Button

@@ -2,6 +2,7 @@ import { authClient } from "@/lib/auth/client";
 import type {
   ChatHistoryResponse,
   ChatSessionInfo,
+  DatasetEdaResponse,
   DatasetEditRequest,
   DatasetEditResponse,
   DatasetPresignResponse,
@@ -450,6 +451,19 @@ export async function uploadDatasetFile(
     method: "POST",
     body: formData,
   });
+}
+
+export async function getDatasetEda(
+  projectId: string,
+  options?: { targetColumn?: string | null; includeAi?: boolean },
+): Promise<DatasetEdaResponse> {
+  const params = new URLSearchParams();
+  if (options?.targetColumn) params.set("target_column", options.targetColumn);
+  if (options?.includeAi === false) params.set("include_ai", "false");
+  const qs = params.toString();
+  return authenticatedJsonFetch<DatasetEdaResponse>(
+    `/datasets/${projectId}/eda${qs ? `?${qs}` : ""}`,
+  );
 }
 
 export async function getChatHistory(

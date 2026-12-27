@@ -144,6 +144,22 @@ async def get_dataset_summary(
     return DatasetSummaryResponse(**payload)
 
 
+@router.get("/{project_id}/eda")
+async def get_dataset_eda(
+    project_id: UUID,
+    target_column: str | None = Query(None, max_length=255),
+    include_ai: bool = Query(True),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    return await DatasetService(session).get_dataset_eda(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        target_column=target_column,
+        include_ai=include_ai,
+    )
+
+
 @router.get("/{project_id}/rows", response_model=DatasetRowsResponse)
 async def get_dataset_rows(
     project_id: UUID,

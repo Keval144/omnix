@@ -28,6 +28,7 @@ export type SharedNotebookVersionItem = {
 export type SharedChatMessageItem = {
   role: "user" | "assistant" | string;
   content: string;
+  status?: string | null;
   created_at: string;
 };
 
@@ -269,4 +270,117 @@ export type ChatSessionInfo = {
   message_count?: number;
   last_message_at?: string | null;
   project_metadata: Record<string, unknown> | null;
+};
+
+export type EdaTopValue = {
+  value: string;
+  count: number;
+  pct: number;
+};
+
+export type EdaColumnProfile = {
+  name: string;
+  dtype: string;
+  semantic_type:
+    | "numeric"
+    | "binary"
+    | "categorical"
+    | "datetime"
+    | "id"
+    | "text";
+  non_null_count: number;
+  missing_count: number;
+  missing_pct: number;
+  unique_count: number;
+  cardinality_pct: number;
+  zero_count: number | null;
+  skewness: number | null;
+  outlier_count: number;
+  min: number | null;
+  q25: number | null;
+  median: number | null;
+  mean: number | null;
+  std: number | null;
+  q75: number | null;
+  max: number | null;
+  top_values: EdaTopValue[];
+  recommended_action: string;
+};
+
+export type EdaCorrelationBlock = {
+  columns: string[];
+  matrix: number[][];
+  top_target_correlations: { column: string; r: number }[];
+  multicollinear_pairs: { col_a: string; col_b: string; r: number }[];
+};
+
+export type EdaTargetDistribution = {
+  column: string | null;
+  kind: "classification" | "regression" | "empty" | "unknown";
+  total?: number;
+  unique_count?: number;
+  classes: { label: string; count: number; pct: number }[];
+  imbalance_ratio: number | null;
+  min?: number | null;
+  median?: number | null;
+  mean?: number | null;
+  std?: number | null;
+  max?: number | null;
+  skewness?: number | null;
+};
+
+export type EdaInsight = {
+  severity: "ok" | "info" | "warn";
+  title: string;
+  detail: string;
+  action: string;
+};
+
+export type EdaDecisionCard = {
+  topic: string;
+  choice: string;
+  why: string;
+  where: string;
+  pros: string[];
+  cons: string[];
+};
+
+export type EdaModelCard = {
+  name: string;
+  when_to_use: string;
+  pros: string[];
+  cons: string[];
+};
+
+export type DatasetEdaResponse = {
+  dataset_id: string;
+  project_id: string;
+  file_name: string;
+  rows: number;
+  columns: number;
+  delimiter?: string | null;
+  truncated: boolean;
+  duplicate_rows: number;
+  duplicate_pct: number;
+  memory_kb: number;
+  total_missing_cells: number;
+  completeness_pct: number;
+  problem_type: string;
+  domain: string;
+  complexity: string;
+  target_column: string | null;
+  target_reason: string | null;
+  target_distribution: EdaTargetDistribution;
+  column_profiles: EdaColumnProfile[];
+  correlation: EdaCorrelationBlock;
+  insights: EdaInsight[];
+  technical_analysis: {
+    summary: string;
+    recommendation?: string;
+    source: "ai" | "deterministic";
+    tokens_used: number;
+    decisions: EdaDecisionCard[];
+    models: EdaModelCard[];
+  };
+  sample_rows: Record<string, string | number | boolean | null>[];
 };
