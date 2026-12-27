@@ -2,7 +2,10 @@ import { authClient } from "@/lib/auth/client";
 import type {
   ChatHistoryResponse,
   ChatSessionInfo,
+  DatasetEditRequest,
+  DatasetEditResponse,
   DatasetPresignResponse,
+  DatasetRowsResponse,
   DatasetSummaryResponse,
   DatasetUploadResponse,
   NotebookDetailResponse,
@@ -205,6 +208,48 @@ export async function getDatasetSummary(
     `/datasets/${projectId}/summary`,
     {
       method: "GET",
+    },
+  );
+}
+
+export async function getDatasetRows(
+  projectId: string,
+  options: {
+    page?: number;
+    pageSize?: number;
+    missingOnly?: boolean;
+    missingColumn?: string | null;
+    search?: string;
+    sortBy?: string | null;
+    sortDir?: "asc" | "desc";
+  } = {},
+): Promise<DatasetRowsResponse> {
+  const params = new URLSearchParams();
+  if (options.page) params.set("page", String(options.page));
+  if (options.pageSize) params.set("page_size", String(options.pageSize));
+  if (options.missingOnly) params.set("missing_only", "true");
+  if (options.missingColumn)
+    params.set("missing_column", options.missingColumn);
+  if (options.search?.trim()) params.set("search", options.search.trim());
+  if (options.sortBy) params.set("sort_by", options.sortBy);
+  if (options.sortDir) params.set("sort_dir", options.sortDir);
+
+  const query = params.toString();
+  return authenticatedJsonFetch<DatasetRowsResponse>(
+    `/datasets/${projectId}/rows${query ? `?${query}` : ""}`,
+    { method: "GET" },
+  );
+}
+
+export async function editDatasetCells(
+  projectId: string,
+  payload: DatasetEditRequest,
+): Promise<DatasetEditResponse> {
+  return authenticatedJsonFetch<DatasetEditResponse>(
+    `/datasets/${projectId}/cells`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     },
   );
 }

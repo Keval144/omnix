@@ -1,7 +1,10 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import gc
+import math
+import os
 from pathlib import Path
+import tempfile
 
 import openpyxl
 import pandas as pd
@@ -11,6 +14,7 @@ from utils.storage import download_s3_to_tempfile, is_s3_path
 _executor = ThreadPoolExecutor(max_workers=2)
 MAX_SAMPLE_ROWS = 5000
 MAX_ANALYSIS_ROWS = 50000
+MAX_EDITABLE_ROWS = 50000
 ROW_COUNT_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
 
@@ -230,3 +234,351 @@ def detect_complexity(df: pd.DataFrame, total_rows: int | None = None) -> str:
 
 def analyze_dataset_file(path: str) -> dict:
     return DatasetAnalyzer.analyze(path)
+
+
+def _sanitize_cell_value(value):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value) or math.isinf(value):
+            return None
+        return value
+    if isinstance(value, int):
+        return value
+    if hasattr(value, "item"):
+        try:
+            item = value.item()
+            return _sanitize_cell_value(item)
+        except Exception:
+            pass
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except Exception:
+            pass
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, str):
+        return value if value != "" else None
+    return str(value)
+
+
+def _load_dataframe_for_grid(path: str, max_rows: int = MAX_EDITABLE_ROWS) -> tuple[pd.DataFrame, bool]:
+    suffix = Path(path).suffix.lower()
+    if suffix == ".csv":
+        total_rows = _count_csv_rows(path)
+        truncated = total_rows > max_rows
+        df = pd.read_csv(path, nrows=max_rows, low_memory=False)
+        return df, truncated
+    if suffix in {".xlsx", ".xlsm"}:
+        df = pd.read_excel(path, nrows=max_rows + 1)
+        truncated = len(df) > max_rows
+        if truncated:
+            df = df.iloc[:max_rows].copy()
+        return df, truncated
+    df = pd.read_excel(path, nrows=max_rows + 1)
+    truncated = len(df) > max_rows
+    if truncated:
+        df = df.iloc[:max_rows].copy()
+    return df, truncated
+
+
+def _missing_mask_for_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Boolean DataFrame where True means cell is NaN/None/empty string."""
+    mask = df.isna()
+    for col in df.columns:
+        if df[col].dtype == "object" or str(df[col].dtype) in {"str", "string"}:
+            empty_str = df[col].astype(str).str.strip().eq("") & df[col].notna()
+            mask[col] = mask[col] | empty_str
+    return mask
+
+
+def _read_dataset_rows_local(
+    path: str,
+    page: int = 1,
+    page_size: int = 50,
+    missing_only: bool = False,
+    missing_column: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str = "asc",
+) -> dict:
+    df, truncated = _load_dataframe_for_grid(path)
+    try:
+        df.columns = [str(c) for c in df.columns]
+        columns = list(df.columns)
+        column_types = {col: str(df[col].dtype) for col in columns}
+        total_rows = len(df)
+
+        if columns:
+            missing_mask = _missing_mask_for_dataframe(df)
+            missing_counts = {col: int(missing_mask[col].sum()) for col in columns}
+            any_missing_series = missing_mask.any(axis=1)
+            total_missing_rows = int(any_missing_series.sum())
+        else:
+            missing_mask = pd.DataFrame(index=df.index)
+            missing_counts = {}
+            any_missing_series = pd.Series(dtype=bool)
+            total_missing_rows = 0
+
+        filtered = df.copy()
+        filtered["_orig_row_index"] = df.index.to_numpy()
+
+        if missing_column and missing_column in columns:
+            filtered = filtered[missing_mask[missing_column].to_numpy()]
+        elif missing_only and columns:
+            filtered = filtered[any_missing_series.to_numpy()]
+
+        if search and search.strip() and columns:
+            needle = search.strip().lower()
+            str_match = pd.Series(False, index=filtered.index)
+            for col in columns:
+                str_match = str_match | filtered[col].astype(str).str.lower().str.contains(needle, regex=False, na=False)
+            filtered = filtered[str_match]
+
+        if sort_by and sort_by in columns:
+            ascending = sort_dir != "desc"
+            filtered = filtered.sort_values(by=sort_by, ascending=ascending, na_position="last", kind="mergesort")
+
+        filtered_rows = len(filtered)
+        total_pages = max(1, math.ceil(filtered_rows / page_size)) if filtered_rows > 0 else 1
+        safe_page = min(max(1, page), total_pages)
+        start = (safe_page - 1) * page_size
+        end = start + page_size
+        page_df = filtered.iloc[start:end]
+
+        rows_out = []
+        for _, row in page_df.iterrows():
+            orig_idx = int(row["_orig_row_index"])
+            values = {col: _sanitize_cell_value(row[col]) for col in columns}
+            rows_out.append({"row_index": orig_idx, "values": values})
+
+        return {
+            "columns": columns,
+            "column_types": column_types,
+            "missing_counts": missing_counts,
+            "total_rows": total_rows,
+            "filtered_rows": filtered_rows,
+            "total_missing_rows": total_missing_rows,
+            "page": safe_page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "rows": rows_out,
+            "truncated": truncated,
+        }
+    finally:
+        del df
+        gc.collect()
+
+
+def read_dataset_rows(
+    path: str,
+    page: int = 1,
+    page_size: int = 50,
+    missing_only: bool = False,
+    missing_column: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str = "asc",
+) -> dict:
+    if is_s3_path(path):
+        suffix = Path(path).suffix.lower() or ".csv"
+        with download_s3_to_tempfile(path, suffix=suffix) as temp_path:
+            return _read_dataset_rows_local(
+                temp_path,
+                page=page,
+                page_size=page_size,
+                missing_only=missing_only,
+                missing_column=missing_column,
+                search=search,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+            )
+    return _read_dataset_rows_local(
+        path,
+        page=page,
+        page_size=page_size,
+        missing_only=missing_only,
+        missing_column=missing_column,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
+
+async def read_dataset_rows_async(
+    path: str,
+    page: int = 1,
+    page_size: int = 50,
+    missing_only: bool = False,
+    missing_column: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str = "asc",
+) -> dict:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _executor,
+        lambda: read_dataset_rows(
+            path,
+            page=page,
+            page_size=page_size,
+            missing_only=missing_only,
+            missing_column=missing_column,
+            search=search,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+        ),
+    )
+
+
+def _coerce_edit_value(value, target_dtype):
+    if value is None:
+        return None
+    if isinstance(value, str) and value.strip() == "":
+        return None
+    dtype_str = str(target_dtype).lower()
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.lower() in {"null", "none", "nan"}:
+            return None
+        if any(tok in dtype_str for tok in ("int", "float")):
+            try:
+                num = float(stripped)
+                if "int" in dtype_str and num.is_integer():
+                    return int(num)
+                return num
+            except ValueError:
+                return stripped
+        if "bool" in dtype_str:
+            if stripped.lower() in {"true", "1", "yes"}:
+                return True
+            if stripped.lower() in {"false", "0", "no"}:
+                return False
+        return value
+    return value
+
+
+def _apply_edits_to_dataframe(
+    df: pd.DataFrame,
+    edits: list[dict],
+    delete_rows: list[int],
+    add_rows: list[dict],
+) -> tuple[pd.DataFrame, int, int, int]:
+    df.columns = [str(c) for c in df.columns]
+    valid_columns = set(df.columns)
+    original_dtypes = {col: df[col].dtype for col in df.columns}
+    df_obj = df.astype(object)
+
+    applied_edits = 0
+    for edit in edits:
+        row_idx = int(edit["row_index"])
+        col = str(edit["column"])
+        if col not in valid_columns:
+            raise ValueError(f"Unknown column: {col}")
+        if row_idx < 0 or row_idx >= len(df_obj):
+            raise ValueError(f"Row index out of bounds: {row_idx}")
+        coerced = _coerce_edit_value(edit.get("value"), original_dtypes[col])
+        df_obj.iat[row_idx, df_obj.columns.get_loc(col)] = coerced
+        applied_edits += 1
+
+    rows_to_delete = sorted({int(r) for r in delete_rows if 0 <= int(r) < len(df_obj)}, reverse=True)
+    deleted_count = 0
+    if rows_to_delete:
+        df_obj = df_obj.drop(df_obj.index[rows_to_delete]).reset_index(drop=True)
+        deleted_count = len(rows_to_delete)
+
+    added_count = 0
+    if add_rows:
+        new_records = []
+        for row_payload in add_rows:
+            values = row_payload.get("values") or {}
+            record = {
+                col: _coerce_edit_value(values.get(col), original_dtypes[col])
+                for col in df_obj.columns
+            }
+            new_records.append(record)
+        new_df = pd.DataFrame(new_records, columns=df_obj.columns)
+        df_obj = pd.concat([df_obj, new_df], ignore_index=True)
+        added_count = len(new_records)
+
+    # Restore clean numeric/bool dtypes where possible without failing on mixed strings
+    for col in df_obj.columns:
+        non_null = df_obj[col].dropna()
+        if len(non_null) == 0:
+            continue
+        if any(tok in str(original_dtypes[col]).lower() for tok in ("int", "float")):
+            try:
+                df_obj[col] = pd.to_numeric(df_obj[col], errors="raise")
+            except (ValueError, TypeError):
+                pass
+
+    return df_obj, applied_edits, deleted_count, added_count
+
+
+def _write_dataframe_to_path(df: pd.DataFrame, target_path: str, suffix: str) -> None:
+    if suffix == ".csv":
+        df.to_csv(target_path, index=False)
+    elif suffix in {".xlsx", ".xlsm"}:
+        df.to_excel(target_path, index=False)
+    else:
+        df.to_csv(target_path, index=False)
+
+
+def _edit_local_dataset_file(
+    path: str,
+    edits: list[dict],
+    delete_rows: list[int],
+    add_rows: list[dict],
+) -> dict:
+    suffix = Path(path).suffix.lower() or ".csv"
+    df, truncated = _load_dataframe_for_grid(path)
+    if truncated:
+        raise ValueError(
+            f"Dataset exceeds the inline editing limit of {MAX_EDITABLE_ROWS:,} rows. Download it to edit locally."
+        )
+    try:
+        updated_df, applied_edits, deleted_count, added_count = _apply_edits_to_dataframe(
+            df, edits, delete_rows, add_rows
+        )
+        parent_dir = str(Path(path).parent)
+        fd, temp_out = tempfile.mkstemp(dir=parent_dir, suffix=suffix)
+        os.close(fd)
+        try:
+            _write_dataframe_to_path(updated_df, temp_out, suffix)
+            os.replace(temp_out, path)
+            file_size = os.path.getsize(path)
+        except Exception:
+            if os.path.exists(temp_out):
+                os.remove(temp_out)
+            raise
+
+        summary = DatasetAnalyzer._analyze_local(path)
+        return {
+            "file_size": int(file_size),
+            "applied_edits": applied_edits,
+            "deleted_rows": deleted_count,
+            "added_rows": added_count,
+            "summary": summary,
+        }
+    finally:
+        del df
+        gc.collect()
+
+
+async def edit_dataset_file_async(
+    local_path: str,
+    edits: list[dict],
+    delete_rows: list[int],
+    add_rows: list[dict],
+) -> dict:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _executor,
+        lambda: _edit_local_dataset_file(local_path, edits, delete_rows, add_rows),
+    )

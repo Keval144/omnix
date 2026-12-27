@@ -16,7 +16,11 @@ from constants import (
 )
 from models.dataset import Dataset, DatasetStatus
 from schemas.dataset_schema import DatasetPresignResponse
-from services.dataset_analyzer import analyze_dataset_async
+from services.dataset_analyzer import (
+    analyze_dataset_async,
+    edit_dataset_file_async,
+    read_dataset_rows_async,
+)
 from services.project_service import ProjectService
 from services.sample_datasets import get_sample_dataset
 from utils.storage import (
@@ -27,11 +31,13 @@ from utils.storage import (
     create_presigned_download_url_async,
     create_presigned_upload_url_async,
     delete_storage_object_async,
+    download_s3_to_tempfile,
     ensure_directory,
     extract_s3_key,
     is_s3_configured,
     is_s3_path,
     put_bytes_to_s3_async,
+    resolve_storage_path,
     s3_object_exists_async,
     save_upload_file,
     save_upload_to_tempfile,
@@ -446,3 +452,131 @@ class DatasetService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Failed to load sample dataset: {exc}",
             ) from exc
+
+    async def get_dataset_rows(
+        self,
+        project_id: UUID,
+        user_id: str,
+        page: int = 1,
+        page_size: int = 50,
+        missing_only: bool = False,
+        missing_column: str | None = None,
+        search: str | None = None,
+        sort_by: str | None = None,
+        sort_dir: str = "asc",
+    ) -> dict:
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        if is_s3_path(dataset.file_path):
+            if not is_s3_configured():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Dataset storage is not configured",
+                )
+            storage_ref = dataset.file_path
+        else:
+            resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+            if not Path(resolved_path).exists():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Dataset file not found",
+                )
+            storage_ref = resolved_path
+
+        try:
+            grid = await read_dataset_rows_async(
+                storage_ref,
+                page=page,
+                page_size=page_size,
+                missing_only=missing_only,
+                missing_column=missing_column,
+                search=search,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+            )
+        except Exception as exc:
+            logger.error(f"Failed to read dataset rows for project {project_id}: {exc}", exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to read dataset rows: {exc}",
+            ) from exc
+
+        return {
+            "dataset_id": dataset.dataset_id,
+            "project_id": dataset.project_id,
+            "file_name": dataset.file_name,
+            "file_type": dataset.file_type,
+            **grid,
+        }
+
+    async def edit_dataset(
+        self,
+        project_id: UUID,
+        user_id: str,
+        edits: list[dict],
+        delete_rows: list[int],
+        add_rows: list[dict],
+    ) -> dict:
+        if not edits and not delete_rows and not add_rows:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No edits provided",
+            )
+
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        if is_s3_path(dataset.file_path):
+            if not is_s3_configured():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Dataset storage is not configured",
+                )
+            suffix = Path(dataset.file_name).suffix.lower() or ".csv"
+            try:
+                with download_s3_to_tempfile(dataset.file_path, suffix=suffix) as temp_path:
+                    result = await edit_dataset_file_async(temp_path, edits, delete_rows, add_rows)
+                    updated_bytes = await asyncio.to_thread(Path(temp_path).read_bytes)
+                    storage_key = extract_s3_key(dataset.file_path)
+                    await put_bytes_to_s3_async(
+                        storage_key,
+                        updated_bytes,
+                        content_type=_resolve_dataset_content_type(dataset.file_name),
+                    )
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.error(f"Failed to edit S3 dataset for project {project_id}: {exc}", exc_info=True)
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to save dataset edits: {exc}",
+                ) from exc
+        else:
+            resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+            if not Path(resolved_path).exists():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Dataset file not found",
+                )
+            try:
+                result = await edit_dataset_file_async(resolved_path, edits, delete_rows, add_rows)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            except Exception as exc:
+                logger.error(f"Failed to edit dataset for project {project_id}: {exc}", exc_info=True)
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to save dataset edits: {exc}",
+                ) from exc
+
+        dataset.file_size = result["file_size"]
+        dataset.summary = result["summary"]
+        dataset.status = DatasetStatus.READY
+        await self.session.commit()
+        await self.session.refresh(dataset)
+
+        return {
+            "dataset_id": dataset.dataset_id,
+            "project_id": dataset.project_id,
+            "file_name": dataset.file_name,
+            **result,
+        }

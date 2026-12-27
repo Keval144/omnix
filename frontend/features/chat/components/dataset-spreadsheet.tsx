@@ -1,0 +1,1339 @@
+"use client";
+
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { LoadingSpinner } from "@/components/common/loading-spinner";
+import {
+  buildCleanedDataSyncPrompt,
+  buildOverallMissingDataPrompt,
+  getExcelColumnLetter,
+  getMissingColumnsSummary,
+  getSuggestionsForColumn,
+} from "@/features/chat/components/missing-data-suggestions";
+import {
+  type DatasetCellEdit,
+  type DatasetCellValue,
+  type DatasetEditResponse,
+  type DatasetRowRecord,
+  type DatasetRowsResponse,
+  editDatasetCells,
+  getDatasetRows,
+} from "@/lib/api";
+import { handleApiError } from "@/lib/errors";
+
+type ActiveCell = {
+  kind: "existing" | "new";
+  rowKey: number; // orig row_index for existing, temp index for new
+  displayRowIndex: number; // index inside rendered combined rows array
+  colIndex: number;
+  column: string;
+};
+
+type PendingNewRow = {
+  id: string;
+  values: Record<string, DatasetCellValue>;
+};
+
+type SaveBannerState = {
+  message: string;
+  prompt: string;
+};
+
+function formatCellDisplay(value: DatasetCellValue): string {
+  if (value === null || value === undefined || value === "") return "";
+  return String(value);
+}
+
+function isMissingValue(value: DatasetCellValue): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string" && value.trim() === "") return true;
+  return false;
+}
+
+function editKey(rowIndex: number, column: string): string {
+  return `${rowIndex}::${column}`;
+}
+
+export function DatasetSpreadsheet({
+  projectId,
+  fileName,
+  onAskChat,
+  onDatasetMutated,
+  onDownload,
+}: {
+  projectId: string;
+  fileName: string;
+  onAskChat: (prompt: string, autoSend?: boolean) => void;
+  onDatasetMutated: (result: DatasetEditResponse) => void;
+  onDownload?: () => void;
+}) {
+  const [grid, setGrid] = useState<DatasetRowsResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isFetching, setIsFetching] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [missingOnly, setMissingOnly] = useState(false);
+  const [missingColumn, setMissingColumn] = useState<string | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<string | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  // Pending unsaved changes
+  const [pendingEdits, setPendingEdits] = useState<
+    Record<string, DatasetCellEdit>
+  >({});
+  const [deletedRows, setDeletedRows] = useState<number[]>([]);
+  const [newRows, setNewRows] = useState<PendingNewRow[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveBanner, setSaveBanner] = useState<SaveBannerState | null>(null);
+
+  // Active cell & inline editing
+  const [activeCell, setActiveCell] = useState<ActiveCell | null>(null);
+  const [editingCellKey, setEditingCellKey] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState("");
+  const [suggestionCol, setSuggestionCol] = useState<string | null>(null);
+
+  const inlineInputRef = useRef<HTMLInputElement>(null);
+  const tableContainerRef = useRef<HTMLDivElement>(null);
+  const refreshCounterRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
+  const newRowCounterRef = useRef(0);
+
+  // Debounce search input
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearchQuery(searchInput.trim());
+      setPage(1);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const fetchRows = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const requestId = ++refreshCounterRef.current;
+      if (opts?.silent) {
+        setIsFetching(true);
+      } else {
+        setIsLoading(true);
+      }
+      try {
+        const data = await getDatasetRows(projectId, {
+          page,
+          pageSize,
+          missingOnly: missingOnly || Boolean(missingColumn),
+          missingColumn,
+          search: searchQuery,
+          sortBy,
+          sortDir,
+        });
+        if (requestId === refreshCounterRef.current) {
+          setGrid(data);
+          hasLoadedOnceRef.current = true;
+        }
+      } catch (error) {
+        if (requestId === refreshCounterRef.current) {
+          handleApiError(error, "Failed to load dataset rows");
+        }
+      } finally {
+        if (requestId === refreshCounterRef.current) {
+          setIsLoading(false);
+          setIsFetching(false);
+        }
+      }
+    },
+    [
+      projectId,
+      page,
+      pageSize,
+      missingOnly,
+      missingColumn,
+      searchQuery,
+      sortBy,
+      sortDir,
+    ],
+  );
+
+  useEffect(() => {
+    fetchRows({ silent: hasLoadedOnceRef.current });
+  }, [fetchRows]);
+
+  const columns = grid?.columns ?? [];
+  const rows: DatasetRowRecord[] = grid?.rows ?? [];
+  const deletedSet = useMemo(() => new Set(deletedRows), [deletedRows]);
+
+  const missingSummary = useMemo(() => {
+    if (!grid) return [];
+    return getMissingColumnsSummary(
+      grid.missing_counts,
+      grid.column_types,
+      grid.total_rows,
+    );
+  }, [grid]);
+
+  const pendingChangeCount =
+    Object.keys(pendingEdits).length + deletedRows.length + newRows.length;
+
+  const getCellValue = useCallback(
+    (
+      kind: "existing" | "new",
+      rowKey: number,
+      column: string,
+      original: DatasetCellValue,
+    ): DatasetCellValue => {
+      if (kind === "new") {
+        return newRows[rowKey]?.values[column] ?? null;
+      }
+      const key = editKey(rowKey, column);
+      if (key in pendingEdits) {
+        return pendingEdits[key].value;
+      }
+      return original;
+    },
+    [newRows, pendingEdits],
+  );
+
+  const stageCellEdit = useCallback(
+    (
+      kind: "existing" | "new",
+      rowKey: number,
+      column: string,
+      rawValue: string,
+      originalValue: DatasetCellValue,
+    ) => {
+      const normalized: DatasetCellValue =
+        rawValue.trim() === "" ? null : rawValue;
+
+      if (kind === "new") {
+        setNewRows((prev) =>
+          prev.map((row, idx) =>
+            idx === rowKey
+              ? { ...row, values: { ...row.values, [column]: normalized } }
+              : row,
+          ),
+        );
+        return;
+      }
+
+      const key = editKey(rowKey, column);
+      const originalStr = formatCellDisplay(originalValue);
+      const newStr = formatCellDisplay(normalized);
+
+      setPendingEdits((prev) => {
+        if (newStr === originalStr) {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        }
+        return {
+          ...prev,
+          [key]: { row_index: rowKey, column, value: normalized },
+        };
+      });
+    },
+    [],
+  );
+
+  const getRowOriginalValue = useCallback(
+    (kind: "existing" | "new", rowKey: number, column: string) => {
+      if (kind === "new") return newRows[rowKey]?.values[column] ?? null;
+      const found = rows.find((r) => r.row_index === rowKey);
+      return found?.values[column] ?? null;
+    },
+    [newRows, rows],
+  );
+
+  const beginEdit = useCallback(
+    (cell: ActiveCell, initialText?: string) => {
+      const original = getRowOriginalValue(cell.kind, cell.rowKey, cell.column);
+      const currentVal = getCellValue(
+        cell.kind,
+        cell.rowKey,
+        cell.column,
+        original,
+      );
+      setActiveCell(cell);
+      setEditingCellKey(`${cell.kind}-${cell.rowKey}-${cell.column}`);
+      setEditingDraft(
+        initialText !== undefined ? initialText : formatCellDisplay(currentVal),
+      );
+      requestAnimationFrame(() => {
+        inlineInputRef.current?.focus();
+        if (initialText === undefined) {
+          inlineInputRef.current?.select();
+        }
+      });
+    },
+    [getCellValue, getRowOriginalValue],
+  );
+
+  const commitEdit = useCallback(
+    (cell: ActiveCell | null, nextDraft: string) => {
+      if (!cell) return;
+      const original = getRowOriginalValue(cell.kind, cell.rowKey, cell.column);
+      stageCellEdit(cell.kind, cell.rowKey, cell.column, nextDraft, original);
+      setEditingCellKey(null);
+    },
+    [getRowOriginalValue, stageCellEdit],
+  );
+
+  const moveActiveCell = useCallback(
+    (deltaRow: number, deltaCol: number) => {
+      if (!activeCell || columns.length === 0) return;
+      const totalRendered = rows.length + newRows.length;
+      if (totalRendered === 0) return;
+
+      let nextRowIdx = activeCell.displayRowIndex + deltaRow;
+      let nextColIdx = activeCell.colIndex + deltaCol;
+
+      if (nextColIdx >= columns.length) {
+        nextColIdx = 0;
+        nextRowIdx += 1;
+      } else if (nextColIdx < 0) {
+        nextColIdx = columns.length - 1;
+        nextRowIdx -= 1;
+      }
+
+      nextRowIdx = Math.max(0, Math.min(totalRendered - 1, nextRowIdx));
+      const column = columns[nextColIdx];
+
+      if (nextRowIdx < rows.length) {
+        setActiveCell({
+          kind: "existing",
+          rowKey: rows[nextRowIdx].row_index,
+          displayRowIndex: nextRowIdx,
+          colIndex: nextColIdx,
+          column,
+        });
+      } else {
+        const newIdx = nextRowIdx - rows.length;
+        setActiveCell({
+          kind: "new",
+          rowKey: newIdx,
+          displayRowIndex: nextRowIdx,
+          colIndex: nextColIdx,
+          column,
+        });
+      }
+    },
+    [activeCell, columns, newRows.length, rows],
+  );
+
+  const handleSave = useCallback(async () => {
+    if (pendingChangeCount === 0 || isSaving) return;
+    setIsSaving(true);
+    try {
+      const edits = Object.values(pendingEdits);
+      const result = await editDatasetCells(projectId, {
+        edits,
+        delete_rows: deletedRows,
+        add_rows: newRows.map((row) => ({ values: row.values })),
+      });
+      setPendingEdits({});
+      setDeletedRows([]);
+      setNewRows([]);
+      setEditingCellKey(null);
+
+      const remainingMissing = Object.values(
+        result.summary?.missing_values || {},
+      ).reduce((acc, c) => acc + c, 0);
+
+      toast.success(
+        `Saved ${result.applied_edits} edit(s)${
+          result.deleted_rows ? `, deleted ${result.deleted_rows} row(s)` : ""
+        }${result.added_rows ? `, added ${result.added_rows} row(s)` : ""}`,
+      );
+
+      setSaveBanner({
+        message:
+          remainingMissing === 0
+            ? "Dataset saved — all missing values are resolved!"
+            : `Dataset saved — ${remainingMissing.toLocaleString()} missing cell(s) remaining.`,
+        prompt: buildCleanedDataSyncPrompt(
+          result.file_name,
+          result.applied_edits,
+          result.deleted_rows,
+          result.added_rows,
+          remainingMissing,
+        ),
+      });
+
+      onDatasetMutated(result);
+      await fetchRows({ silent: true });
+    } catch (error) {
+      handleApiError(error, "Failed to save dataset edits");
+    } finally {
+      setIsSaving(false);
+    }
+  }, [
+    deletedRows,
+    fetchRows,
+    isSaving,
+    newRows,
+    onDatasetMutated,
+    pendingChangeCount,
+    pendingEdits,
+    projectId,
+  ]);
+
+  const handleDiscard = () => {
+    setPendingEdits({});
+    setDeletedRows([]);
+    setNewRows([]);
+    setEditingCellKey(null);
+    toast.message("Discarded unsaved changes");
+  };
+
+  const handleAddRow = () => {
+    const blank: Record<string, DatasetCellValue> = {};
+    for (const col of columns) {
+      blank[col] = null;
+    }
+    const id = `new-row-${++newRowCounterRef.current}`;
+    setNewRows((prev) => {
+      const next = [...prev, { id, values: blank }];
+      const newIdx = next.length - 1;
+      if (columns.length > 0) {
+        setActiveCell({
+          kind: "new",
+          rowKey: newIdx,
+          displayRowIndex: rows.length + newIdx,
+          colIndex: 0,
+          column: columns[0],
+        });
+      }
+      return next;
+    });
+    requestAnimationFrame(() => {
+      tableContainerRef.current?.scrollTo({
+        top: tableContainerRef.current.scrollHeight,
+        behavior: "smooth",
+      });
+    });
+  };
+
+  const toggleDeleteRow = (rowIndex: number) => {
+    setDeletedRows((prev) =>
+      prev.includes(rowIndex)
+        ? prev.filter((r) => r !== rowIndex)
+        : [...prev, rowIndex],
+    );
+  };
+
+  const handleSort = (col: string) => {
+    if (sortBy === col) {
+      if (sortDir === "asc") {
+        setSortDir("desc");
+      } else {
+        setSortBy(null);
+        setSortDir("asc");
+      }
+    } else {
+      setSortBy(col);
+      setSortDir("asc");
+    }
+    setPage(1);
+  };
+
+  // Global Cmd/Ctrl+S shortcut when inside spreadsheet
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        if (pendingChangeCount > 0) {
+          e.preventDefault();
+          handleSave();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleSave, pendingChangeCount]);
+
+  const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!activeCell || editingCellKey) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      moveActiveCell(1, 0);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moveActiveCell(-1, 0);
+    } else if (e.key === "ArrowRight" || (e.key === "Tab" && !e.shiftKey)) {
+      e.preventDefault();
+      moveActiveCell(0, 1);
+    } else if (e.key === "ArrowLeft" || (e.key === "Tab" && e.shiftKey)) {
+      e.preventDefault();
+      moveActiveCell(0, -1);
+    } else if (e.key === "Enter" || e.key === "F2") {
+      e.preventDefault();
+      beginEdit(activeCell);
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      const orig = getRowOriginalValue(
+        activeCell.kind,
+        activeCell.rowKey,
+        activeCell.column,
+      );
+      stageCellEdit(
+        activeCell.kind,
+        activeCell.rowKey,
+        activeCell.column,
+        "",
+        orig,
+      );
+    }
+  };
+
+  const activeCellValue: DatasetCellValue = activeCell
+    ? getCellValue(
+        activeCell.kind,
+        activeCell.rowKey,
+        activeCell.column,
+        getRowOriginalValue(
+          activeCell.kind,
+          activeCell.rowKey,
+          activeCell.column,
+        ),
+      )
+    : null;
+
+  const activeCellMissingInfo = activeCell
+    ? missingSummary.find((m) => m.column === activeCell.column)
+    : undefined;
+
+  const activeCellCoord = activeCell
+    ? `${getExcelColumnLetter(activeCell.colIndex)}${
+        activeCell.kind === "existing"
+          ? activeCell.rowKey + 1
+          : (grid?.total_rows ?? 0) + activeCell.rowKey + 1
+      }`
+    : "—";
+
+  const activeSuggestionInfo = suggestionCol
+    ? missingSummary.find((m) => m.column === suggestionCol)
+    : missingSummary[0];
+
+  const activeSuggestions = activeSuggestionInfo
+    ? getSuggestionsForColumn(activeSuggestionInfo)
+    : [];
+
+  const startRowNumber = grid
+    ? grid.filtered_rows === 0
+      ? 0
+      : (grid.page - 1) * grid.page_size + 1
+    : 0;
+  const endRowNumber = grid
+    ? Math.min(grid.page * grid.page_size, grid.filtered_rows)
+    : 0;
+
+  if (isLoading && !grid) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-8">
+        <LoadingSpinner text="Loading spreadsheet..." />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Spontaneous AI Missing Data Suggestion Bar */}
+      {missingSummary.length > 0 && !saveBanner && (
+        <div className="flex flex-col gap-2 border-b bg-amber-50/70 px-3 py-2.5 sm:px-4 dark:bg-amber-950/20">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <Sparkles className="h-3 w-3" />
+              </span>
+              <span className="truncate font-medium text-amber-950 dark:text-amber-200">
+                {(grid?.total_missing_rows ?? 0).toLocaleString()} row
+                {(grid?.total_missing_rows ?? 0) === 1 ? "" : "s"} have missing
+                data across {missingSummary.length} column
+                {missingSummary.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMissingOnly((prev) => {
+                    const next = !prev;
+                    if (!next) setMissingColumn(null);
+                    return next;
+                  });
+                  setPage(1);
+                }}
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  missingOnly || missingColumn
+                    ? "border-amber-500 bg-amber-500 text-white"
+                    : "border-amber-300 bg-background text-amber-900 hover:bg-amber-100/80 dark:border-amber-800 dark:text-amber-200 dark:hover:bg-amber-900/40"
+                }`}
+              >
+                <AlertCircle className="h-3 w-3" />
+                {missingOnly || missingColumn
+                  ? "Showing Missing Only"
+                  : "View Missing Only"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onAskChat(
+                    buildOverallMissingDataPrompt(
+                      fileName,
+                      missingSummary,
+                      grid?.total_missing_rows ?? 0,
+                      grid?.total_rows ?? 0,
+                    ),
+                    true,
+                  )
+                }
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground shadow-xs transition-opacity hover:opacity-90"
+              >
+                <Sparkles className="h-3 w-3" />
+                Ask AI to fix notebook
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {missingSummary.slice(0, 6).map((info) => {
+              const isSelected = missingColumn === info.column;
+              return (
+                <button
+                  key={info.column}
+                  type="button"
+                  onClick={() => {
+                    setSuggestionCol(info.column);
+                    setMissingColumn((prev) =>
+                      prev === info.column ? null : info.column,
+                    );
+                    setMissingOnly(false);
+                    setPage(1);
+                  }}
+                  title={`Click to show only rows missing '${info.column}'`}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                    isSelected
+                      ? "border-amber-500 bg-amber-500/20 font-medium text-amber-950 dark:text-amber-100"
+                      : "border-amber-200/80 bg-background/80 text-muted-foreground hover:border-amber-400 hover:text-foreground dark:border-amber-900/70"
+                  }`}
+                >
+                  <span className="font-mono text-foreground">
+                    {info.column}
+                  </span>
+                  <span className="text-amber-600 dark:text-amber-400">
+                    {info.count.toLocaleString()} ({info.pct}%)
+                  </span>
+                </button>
+              );
+            })}
+
+            {activeSuggestionInfo && activeSuggestions.length > 0 && (
+              <div className="ml-auto flex flex-wrap items-center gap-1">
+                <span className="text-[10px] text-muted-foreground">
+                  Try for{" "}
+                  <code className="font-mono">
+                    {activeSuggestionInfo.column}
+                  </code>
+                  :
+                </span>
+                {activeSuggestions.slice(0, 2).map((suggestion) => (
+                  <button
+                    key={suggestion.id}
+                    type="button"
+                    onClick={() => onAskChat(suggestion.prompt, true)}
+                    title={suggestion.hint}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" />
+                    {suggestion.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Post-save banner offering spontaneous chat/notebook sync */}
+      {saveBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-emerald-50/80 px-3 py-2 text-xs sm:px-4 dark:bg-emerald-950/25">
+          <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200">
+            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="font-medium">{saveBanner.message}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onAskChat(saveBanner.prompt, true)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+            >
+              <Sparkles className="h-3 w-3" />
+              Suggest notebook update
+            </button>
+            <button
+              type="button"
+              onClick={() => setSaveBanner(null)}
+              aria-label="Dismiss banner"
+              className="cursor-pointer rounded p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Spreadsheet Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-md border bg-background p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => {
+                setMissingOnly(false);
+                setMissingColumn(null);
+                setPage(1);
+              }}
+              className={`cursor-pointer rounded px-2 py-1 font-medium transition-colors ${
+                !missingOnly && !missingColumn
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              All ({(grid?.total_rows ?? 0).toLocaleString()})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMissingOnly(true);
+                setMissingColumn(null);
+                setPage(1);
+              }}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 font-medium transition-colors ${
+                missingOnly || missingColumn
+                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>Missing</span>
+              <span
+                className={`rounded px-1 font-mono text-[10px] ${
+                  (grid?.total_missing_rows ?? 0) > 0
+                    ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                    : "bg-muted text-muted-foreground"
+                }`}
+              >
+                {(grid?.total_missing_rows ?? 0).toLocaleString()}
+              </span>
+            </button>
+          </div>
+
+          {missingColumn && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              <span>col: {missingColumn}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMissingColumn(null);
+                  setPage(1);
+                }}
+                className="cursor-pointer hover:text-foreground"
+                aria-label="Clear column filter"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search values..."
+              className="h-7 w-40 rounded-md border bg-background pr-6 pl-7 text-xs outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 sm:w-48"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput("")}
+                aria-label="Clear search"
+                className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          {isFetching && (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleAddRow}
+            disabled={columns.length === 0 || Boolean(grid?.truncated)}
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border bg-background px-2 text-[11px] font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus className="h-3 w-3" />
+            Row
+          </button>
+
+          {pendingChangeCount > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleDiscard}
+                disabled={isSaving}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border bg-background px-2 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Discard
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={isSaving}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground shadow-xs hover:opacity-90 disabled:opacity-60"
+              >
+                {isSaving ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Save className="h-3 w-3" />
+                )}
+                Save ({pendingChangeCount})
+              </button>
+            </>
+          )}
+
+          {onDownload && (
+            <button
+              type="button"
+              onClick={onDownload}
+              title="Download dataset"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border bg-background px-2 text-[11px] font-medium hover:bg-muted"
+            >
+              <Download className="h-3 w-3" />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Excel-like Formula / Active Cell Bar */}
+      <div className="flex items-center gap-2 border-b bg-background px-3 py-1.5 text-xs sm:px-4">
+        <span className="inline-flex h-6 min-w-12 items-center justify-center rounded border bg-muted/60 px-2 font-mono text-[11px] font-semibold text-foreground">
+          {activeCellCoord}
+        </span>
+        <span className="font-mono text-[11px] text-muted-foreground">fx</span>
+        <input
+          type="text"
+          disabled={!activeCell || Boolean(grid?.truncated)}
+          value={activeCell ? formatCellDisplay(activeCellValue) : ""}
+          placeholder={
+            activeCell
+              ? "Type value (empty = missing/NULL)..."
+              : "Select a cell to view or edit"
+          }
+          onChange={(e) => {
+            if (!activeCell) return;
+            const orig = getRowOriginalValue(
+              activeCell.kind,
+              activeCell.rowKey,
+              activeCell.column,
+            );
+            stageCellEdit(
+              activeCell.kind,
+              activeCell.rowKey,
+              activeCell.column,
+              e.target.value,
+              orig,
+            );
+          }}
+          className="h-6 min-w-0 flex-1 rounded border border-transparent bg-muted/30 px-2 font-mono text-xs outline-none focus:border-primary focus:bg-background disabled:opacity-60"
+        />
+        {activeCell && (
+          <div className="hidden items-center gap-1.5 sm:flex">
+            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              {grid?.column_types[activeCell.column] || "unknown"}
+            </span>
+            {isMissingValue(activeCellValue) && activeCellMissingInfo && (
+              <button
+                type="button"
+                onClick={() => {
+                  const s = getSuggestionsForColumn(activeCellMissingInfo)[0];
+                  if (s) onAskChat(s.prompt, true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/20"
+              >
+                <Sparkles className="h-2.5 w-2.5" />
+                Ask AI to fill {activeCell.column}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {grid?.truncated && (
+        <div className="border-b bg-amber-50 px-4 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+          Showing first {grid.total_rows.toLocaleString()} rows. Inline editing
+          is disabled for very large files — download to edit locally.
+        </div>
+      )}
+
+      {/* Excel-like Grid Viewport */}
+      <div
+        ref={tableContainerRef}
+        role="application"
+        aria-label="Editable dataset spreadsheet"
+        onKeyDown={handleGridKeyDown}
+        className="min-h-0 flex-1 overflow-auto bg-background outline-none"
+      >
+        <table className="w-max min-w-full border-collapse text-left text-xs">
+          <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-xs">
+            <tr>
+              <th className="sticky left-0 z-30 w-14 border-r border-b bg-muted px-2 py-1.5 text-center font-mono text-[10px] font-medium text-muted-foreground">
+                #
+              </th>
+              {columns.map((col, colIdx) => {
+                const missingCount = grid?.missing_counts[col] ?? 0;
+                const isSorted = sortBy === col;
+                const dtype = grid?.column_types[col] || "";
+                const isColFiltered = missingColumn === col;
+                return (
+                  <th
+                    key={col}
+                    className={`group min-w-32 max-w-64 border-r border-b px-2 py-1 align-top transition-colors ${
+                      isColFiltered
+                        ? "bg-amber-100/70 dark:bg-amber-950/40"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-medium text-muted-foreground/70">
+                      <span className="font-mono">
+                        {getExcelColumnLetter(colIdx)}
+                      </span>
+                      <span className="truncate font-mono">{dtype}</span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSort(col)}
+                        className="flex min-w-0 cursor-pointer items-center gap-1 truncate font-mono text-[11px] font-semibold text-foreground hover:text-primary"
+                        title={`Sort by ${col}`}
+                      >
+                        <span className="truncate">{col}</span>
+                        {isSorted ? (
+                          sortDir === "asc" ? (
+                            <ArrowUp className="h-3 w-3 shrink-0 text-primary" />
+                          ) : (
+                            <ArrowDown className="h-3 w-3 shrink-0 text-primary" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
+                        )}
+                      </button>
+                      {missingCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSuggestionCol(col);
+                            setMissingColumn((prev) =>
+                              prev === col ? null : col,
+                            );
+                            setMissingOnly(false);
+                            setPage(1);
+                          }}
+                          title={`${missingCount} missing — click to filter`}
+                          className="shrink-0 cursor-pointer rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[9px] font-semibold text-amber-700 hover:bg-amber-500/30 dark:text-amber-300"
+                        >
+                          {missingCount}
+                        </button>
+                      )}
+                    </div>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+
+          <tbody>
+            {rows.length === 0 && newRows.length === 0 && (
+              <tr>
+                <td
+                  colSpan={Math.max(1, columns.length + 1)}
+                  className="px-6 py-14 text-center text-xs text-muted-foreground"
+                >
+                  {missingOnly || missingColumn
+                    ? "No missing values match this filter. Great job!"
+                    : "No rows match your search query."}
+                </td>
+              </tr>
+            )}
+
+            {rows.map((row, rIdx) => {
+              const isDeleted = deletedSet.has(row.row_index);
+              return (
+                <tr
+                  key={`existing-${row.row_index}`}
+                  className={`group/row transition-colors ${
+                    isDeleted
+                      ? "bg-red-50/70 line-through opacity-60 dark:bg-red-950/25"
+                      : rIdx % 2 === 1
+                        ? "bg-muted/15 hover:bg-muted/35"
+                        : "hover:bg-muted/35"
+                  }`}
+                >
+                  <td className="sticky left-0 z-10 border-r border-b bg-muted/60 px-1.5 py-0 text-center font-mono text-[10px] text-muted-foreground">
+                    <div className="flex h-7 items-center justify-between gap-1">
+                      <span className="flex-1 text-center">
+                        {row.row_index + 1}
+                      </span>
+                      {!grid?.truncated && (
+                        <button
+                          type="button"
+                          onClick={() => toggleDeleteRow(row.row_index)}
+                          title={
+                            isDeleted ? "Restore row" : "Mark row for deletion"
+                          }
+                          className={`cursor-pointer rounded p-0.5 transition-opacity ${
+                            isDeleted
+                              ? "text-red-600 opacity-100 hover:bg-red-100 dark:text-red-400"
+                              : "opacity-0 hover:bg-red-100 hover:text-red-600 group-hover/row:opacity-100 dark:hover:bg-red-950/50"
+                          }`}
+                        >
+                          {isDeleted ? (
+                            <Undo2 className="h-3 w-3" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </td>
+
+                  {columns.map((col, colIdx) => {
+                    const original = row.values[col] ?? null;
+                    const key = editKey(row.row_index, col);
+                    const isDirty = key in pendingEdits;
+                    const displayValue = isDirty
+                      ? pendingEdits[key].value
+                      : original;
+                    const isMissing = isMissingValue(displayValue);
+                    const isActive =
+                      activeCell?.kind === "existing" &&
+                      activeCell.rowKey === row.row_index &&
+                      activeCell.column === col;
+                    const cellEditId = `existing-${row.row_index}-${col}`;
+                    const isEditing = editingCellKey === cellEditId;
+
+                    return (
+                      <td
+                        key={col}
+                        onClick={() =>
+                          !isDeleted &&
+                          setActiveCell({
+                            kind: "existing",
+                            rowKey: row.row_index,
+                            displayRowIndex: rIdx,
+                            colIndex: colIdx,
+                            column: col,
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (
+                            !isDeleted &&
+                            !grid?.truncated &&
+                            (e.key === "Enter" || e.key === "F2") &&
+                            !isEditing
+                          ) {
+                            e.preventDefault();
+                            beginEdit({
+                              kind: "existing",
+                              rowKey: row.row_index,
+                              displayRowIndex: rIdx,
+                              colIndex: colIdx,
+                              column: col,
+                            });
+                          }
+                        }}
+                        onDoubleClick={() => {
+                          if (isDeleted || grid?.truncated) return;
+                          beginEdit({
+                            kind: "existing",
+                            rowKey: row.row_index,
+                            displayRowIndex: rIdx,
+                            colIndex: colIdx,
+                            column: col,
+                          });
+                        }}
+                        className={`relative h-7 max-w-64 border-r border-b p-0 font-mono text-xs ${
+                          isDirty
+                            ? "bg-emerald-50/70 dark:bg-emerald-950/30"
+                            : isMissing
+                              ? "bg-amber-50/75 dark:bg-amber-950/25"
+                              : ""
+                        } ${
+                          isActive ? "z-10 ring-2 ring-inset ring-primary" : ""
+                        }`}
+                      >
+                        {isDirty && (
+                          <span
+                            title="Unsaved edit"
+                            className="pointer-events-none absolute top-0 right-0 h-0 w-0 border-t-[6px] border-l-[6px] border-t-emerald-500 border-l-transparent"
+                          />
+                        )}
+                        {isEditing ? (
+                          <input
+                            ref={inlineInputRef}
+                            type="text"
+                            value={editingDraft}
+                            onChange={(e) => setEditingDraft(e.target.value)}
+                            onBlur={() => commitEdit(activeCell, editingDraft)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitEdit(activeCell, editingDraft);
+                                moveActiveCell(1, 0);
+                              } else if (e.key === "Tab") {
+                                e.preventDefault();
+                                commitEdit(activeCell, editingDraft);
+                                moveActiveCell(0, e.shiftKey ? -1 : 1);
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                setEditingCellKey(null);
+                              }
+                            }}
+                            className="h-7 w-full bg-background px-2 font-mono text-xs outline-none"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-7 items-center truncate px-2"
+                            title={
+                              isMissing
+                                ? "Missing value — double-click to edit"
+                                : String(displayValue)
+                            }
+                          >
+                            {isMissing ? (
+                              <span className="italic text-[11px] text-amber-600/80 dark:text-amber-400/80">
+                                empty
+                              </span>
+                            ) : (
+                              <span className="truncate">
+                                {String(displayValue)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+
+            {/* Pending newly added rows */}
+            {newRows.map((newRow, nIdx) => (
+              <tr
+                key={newRow.id}
+                className="bg-emerald-50/50 dark:bg-emerald-950/20"
+              >
+                <td className="sticky left-0 z-10 border-r border-b bg-emerald-100/80 px-1.5 py-0 text-center font-mono text-[10px] text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <div className="flex h-7 items-center justify-between gap-1">
+                    <span className="flex-1">+</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewRows((prev) =>
+                          prev.filter((r) => r.id !== newRow.id),
+                        )
+                      }
+                      title="Remove new row"
+                      className="cursor-pointer rounded p-0.5 hover:bg-emerald-200 dark:hover:bg-emerald-900"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </td>
+                {columns.map((col, colIdx) => {
+                  const val = newRow.values[col] ?? null;
+                  const isMissing = isMissingValue(val);
+                  const displayRowIndex = rows.length + nIdx;
+                  const isActive =
+                    activeCell?.kind === "new" &&
+                    activeCell.rowKey === nIdx &&
+                    activeCell.column === col;
+                  const cellEditId = `new-${nIdx}-${col}`;
+                  const isEditing = editingCellKey === cellEditId;
+                  return (
+                    <td
+                      key={col}
+                      onClick={() =>
+                        setActiveCell({
+                          kind: "new",
+                          rowKey: nIdx,
+                          displayRowIndex,
+                          colIndex: colIdx,
+                          column: col,
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        if (
+                          (e.key === "Enter" || e.key === "F2") &&
+                          !isEditing
+                        ) {
+                          e.preventDefault();
+                          beginEdit({
+                            kind: "new",
+                            rowKey: nIdx,
+                            displayRowIndex,
+                            colIndex: colIdx,
+                            column: col,
+                          });
+                        }
+                      }}
+                      onDoubleClick={() =>
+                        beginEdit({
+                          kind: "new",
+                          rowKey: nIdx,
+                          displayRowIndex,
+                          colIndex: colIdx,
+                          column: col,
+                        })
+                      }
+                      className={`relative h-7 max-w-64 border-r border-b p-0 font-mono text-xs ${
+                        isActive ? "z-10 ring-2 ring-inset ring-primary" : ""
+                      }`}
+                    >
+                      {isEditing ? (
+                        <input
+                          ref={inlineInputRef}
+                          type="text"
+                          value={editingDraft}
+                          onChange={(e) => setEditingDraft(e.target.value)}
+                          onBlur={() => commitEdit(activeCell, editingDraft)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitEdit(activeCell, editingDraft);
+                              moveActiveCell(1, 0);
+                            } else if (e.key === "Tab") {
+                              e.preventDefault();
+                              commitEdit(activeCell, editingDraft);
+                              moveActiveCell(0, e.shiftKey ? -1 : 1);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              setEditingCellKey(null);
+                            }
+                          }}
+                          className="h-7 w-full bg-background px-2 font-mono text-xs outline-none"
+                        />
+                      ) : (
+                        <div className="flex h-7 items-center truncate px-2">
+                          {isMissing ? (
+                            <span className="italic text-[11px] text-emerald-700/60 dark:text-emerald-400/60">
+                              new
+                            </span>
+                          ) : (
+                            <span className="truncate">{String(val)}</span>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Pagination & Shortcuts Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground sm:px-4">
+        <div className="flex items-center gap-3">
+          <span>
+            Showing{" "}
+            <strong className="font-medium text-foreground">
+              {startRowNumber.toLocaleString()}–{endRowNumber.toLocaleString()}
+            </strong>{" "}
+            of{" "}
+            <strong className="font-medium text-foreground">
+              {(grid?.filtered_rows ?? 0).toLocaleString()}
+            </strong>
+            {grid && grid.filtered_rows !== grid.total_rows
+              ? ` (filtered from ${grid.total_rows.toLocaleString()})`
+              : ""}
+          </span>
+          <span className="hidden text-[10px] text-muted-foreground/70 lg:inline">
+            Arrows navigate · Enter/Dbl-click edit · Tab next · Del clear ·
+            Cmd+S save
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+            aria-label="Rows per page"
+            className="h-6 rounded border bg-background px-1.5 text-[11px] outline-none"
+          >
+            <option value={25}>25 / page</option>
+            <option value={50}>50 / page</option>
+            <option value={100}>100 / page</option>
+          </select>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={!grid || grid.page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              aria-label="Previous page"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border bg-background hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <span className="min-w-14 text-center font-mono text-[11px] text-foreground">
+              {grid?.page ?? 1} / {grid?.total_pages ?? 1}
+            </span>
+            <button
+              type="button"
+              disabled={!grid || grid.page >= grid.total_pages}
+              onClick={() =>
+                setPage((p) => Math.min(grid?.total_pages ?? 1, p + 1))
+              }
+              aria-label="Next page"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border bg-background hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

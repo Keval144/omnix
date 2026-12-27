@@ -205,6 +205,21 @@ export function ChatPageView() {
     }
   };
 
+  const handleAskChatFromDataset = (prompt: string, autoSend = false) => {
+    setActiveTab("chat");
+    if (autoSend) {
+      void sendMessage(prompt);
+    } else {
+      setInput(prompt);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  };
+
+  const handleDatasetMutated = () => {
+    refreshDataset();
+    refreshProject();
+  };
+
   if (!projectId) {
     return (
       <EmptyState
@@ -305,9 +320,17 @@ export function ChatPageView() {
 
         {activeTab === "dataset" && (
           <DatasetInspector
+            projectId={projectId}
             dataset={datasetSummary}
             isLoading={isLoadingDataset}
             hasDataset={hasDataset}
+            onAskChat={handleAskChatFromDataset}
+            onDatasetMutated={handleDatasetMutated}
+            onDownload={
+              project?.dataset_path
+                ? () => handleDownload(project.dataset_path as string)
+                : undefined
+            }
           />
         )}
 

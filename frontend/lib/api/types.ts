@@ -106,6 +106,58 @@ export type DatasetSummaryResponse = {
   summary: DatasetSummaryData | null;
 };
 
+export type DatasetCellValue = string | number | boolean | null;
+
+export type DatasetRowRecord = {
+  row_index: number;
+  values: Record<string, DatasetCellValue>;
+};
+
+export type DatasetRowsResponse = {
+  dataset_id: string;
+  project_id: string;
+  file_name: string;
+  file_type: string;
+  columns: string[];
+  column_types: Record<string, string>;
+  missing_counts: Record<string, number>;
+  total_rows: number;
+  filtered_rows: number;
+  total_missing_rows: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  rows: DatasetRowRecord[];
+  truncated: boolean;
+};
+
+export type DatasetCellEdit = {
+  row_index: number;
+  column: string;
+  value: DatasetCellValue;
+};
+
+export type DatasetRowAppend = {
+  values: Record<string, DatasetCellValue>;
+};
+
+export type DatasetEditRequest = {
+  edits?: DatasetCellEdit[];
+  delete_rows?: number[];
+  add_rows?: DatasetRowAppend[];
+};
+
+export type DatasetEditResponse = {
+  dataset_id: string;
+  project_id: string;
+  file_name: string;
+  file_size: number;
+  applied_edits: number;
+  deleted_rows: number;
+  added_rows: number;
+  summary: DatasetSummaryData;
+};
+
 export type SampleDatasetInfo = {
   id: string;
   name: string;

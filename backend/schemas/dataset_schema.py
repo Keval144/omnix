@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -72,3 +73,53 @@ class SampleDatasetInfo(BaseModel):
 class UseSampleDatasetRequest(BaseModel):
     project_id: UUID
     sample_id: str = Field(..., min_length=1, max_length=64)
+
+
+class DatasetRowRecord(BaseModel):
+    row_index: int
+    values: dict[str, str | int | float | bool | None]
+
+
+class DatasetRowsResponse(BaseModel):
+    dataset_id: UUID
+    project_id: UUID
+    file_name: str
+    file_type: str
+    columns: list[str]
+    column_types: dict[str, str]
+    missing_counts: dict[str, int]
+    total_rows: int
+    filtered_rows: int
+    total_missing_rows: int
+    page: int
+    page_size: int
+    total_pages: int
+    rows: list[DatasetRowRecord]
+    truncated: bool = False
+
+
+class DatasetCellEdit(BaseModel):
+    row_index: int = Field(..., ge=0)
+    column: str = Field(..., min_length=1)
+    value: str | int | float | bool | None = None
+
+
+class DatasetRowAppend(BaseModel):
+    values: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+
+
+class DatasetEditRequest(BaseModel):
+    edits: list[DatasetCellEdit] = Field(default_factory=list, max_length=2000)
+    delete_rows: list[int] = Field(default_factory=list, max_length=500)
+    add_rows: list[DatasetRowAppend] = Field(default_factory=list, max_length=100)
+
+
+class DatasetEditResponse(BaseModel):
+    dataset_id: UUID
+    project_id: UUID
+    file_name: str
+    file_size: int
+    applied_edits: int
+    deleted_rows: int
+    added_rows: int
+    summary: dict

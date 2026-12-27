@@ -1,0 +1,117 @@
+import pandas as pd
+import pytest
+
+from services.dataset_analyzer import (
+    _edit_local_dataset_file,
+    read_dataset_rows,
+)
+
+
+def _create_sample_csv(tmp_path) -> str:
+    path = tmp_path / "customers.csv"
+    df = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5],
+            "name": ["Alice", "Bob", None, "Diana", "Eve"],
+            "age": [30.0, None, 25.0, 40.0, None],
+            "city": ["NYC", "LA", "NYC", "", "SF"],
+            "churn": [0, 1, 0, 0, 1],
+        }
+    )
+    df.to_csv(path, index=False)
+    return str(path)
+
+
+def test_read_dataset_rows_and_missing_filters(tmp_path):
+    csv_path = _create_sample_csv(tmp_path)
+
+    full = read_dataset_rows(csv_path, page=1, page_size=10)
+    assert full["total_rows"] == 5
+    assert full["filtered_rows"] == 5
+    assert full["total_missing_rows"] == 4
+    assert full["missing_counts"]["name"] == 1
+    assert full["missing_counts"]["age"] == 2
+    assert full["missing_counts"]["city"] == 1
+    assert full["missing_counts"]["churn"] == 0
+    assert [r["row_index"] for r in full["rows"]] == [0, 1, 2, 3, 4]
+
+    missing_only = read_dataset_rows(csv_path, missing_only=True)
+    assert missing_only["filtered_rows"] == 4
+    assert [r["row_index"] for r in missing_only["rows"]] == [1, 2, 3, 4]
+
+    missing_age = read_dataset_rows(csv_path, missing_column="age")
+    assert missing_age["filtered_rows"] == 2
+    assert [r["row_index"] for r in missing_age["rows"]] == [1, 4]
+
+    searched = read_dataset_rows(csv_path, search="diana")
+    assert searched["filtered_rows"] == 1
+    assert searched["rows"][0]["row_index"] == 3
+    assert searched["rows"][0]["values"]["name"] == "Diana"
+
+    sorted_desc = read_dataset_rows(csv_path, sort_by="id", sort_dir="desc")
+    assert [r["row_index"] for r in sorted_desc["rows"]] == [4, 3, 2, 1, 0]
+
+
+def test_edit_local_dataset_file_cells_add_delete(tmp_path):
+    csv_path = _create_sample_csv(tmp_path)
+
+    result = _edit_local_dataset_file(
+        csv_path,
+        edits=[
+            {"row_index": 1, "column": "age", "value": "29"},
+            {"row_index": 2, "column": "name", "value": "Charlie"},
+            {"row_index": 3, "column": "city", "value": "Austin"},
+            {"row_index": 4, "column": "age", "value": 33.5},
+        ],
+        delete_rows=[0],
+        add_rows=[{"values": {"id": 6, "name": "Frank", "age": 28, "city": "Boston", "churn": 0}}],
+    )
+
+    assert result["applied_edits"] == 4
+    assert result["deleted_rows"] == 1
+    assert result["added_rows"] == 1
+    assert result["summary"]["rows"] == 5
+    assert result["summary"]["missing_values"]["name"] == 0
+    assert result["summary"]["missing_values"]["age"] == 0
+    assert result["summary"]["missing_values"]["city"] == 0
+
+    after = read_dataset_rows(csv_path, missing_only=True)
+    assert after["total_missing_rows"] == 0
+    assert after["total_rows"] == 5
+
+    all_after = read_dataset_rows(csv_path, page=1, page_size=10)
+    names = [r["values"]["name"] for r in all_after["rows"]]
+    assert names == ["Bob", "Charlie", "Diana", "Eve", "Frank"]
+
+
+def test_edit_local_dataset_file_invalid_column_raises(tmp_path):
+    csv_path = _create_sample_csv(tmp_path)
+    with pytest.raises(ValueError, match="Unknown column"):
+        _edit_local_dataset_file(
+            csv_path,
+            edits=[{"row_index": 0, "column": "does_not_exist", "value": "x"}],
+            delete_rows=[],
+            add_rows=[],
+        )
+
+
+def test_read_and_edit_xlsx(tmp_path):
+    xlsx_path = tmp_path / "sales.xlsx"
+    df = pd.DataFrame({"region": ["East", "West", None], "revenue": [100.0, None, 300.0]})
+    df.to_excel(xlsx_path, index=False)
+
+    grid = read_dataset_rows(str(xlsx_path), missing_only=True)
+    assert grid["total_rows"] == 3
+    assert grid["total_missing_rows"] == 2
+
+    res = _edit_local_dataset_file(
+        str(xlsx_path),
+        edits=[
+            {"row_index": 1, "column": "revenue", "value": 200},
+            {"row_index": 2, "column": "region", "value": "North"},
+        ],
+        delete_rows=[],
+        add_rows=[],
+    )
+    assert res["summary"]["missing_values"]["region"] == 0
+    assert res["summary"]["missing_values"]["revenue"] == 0

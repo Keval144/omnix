@@ -1,8 +1,9 @@
 import logging
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,8 +11,11 @@ from db.session import get_db_session
 from schemas.dataset_schema import (
     DatasetConfirmRequest,
     DatasetDownloadUrlResponse,
+    DatasetEditRequest,
+    DatasetEditResponse,
     DatasetPresignRequest,
     DatasetPresignResponse,
+    DatasetRowsResponse,
     DatasetSummaryResponse,
     DatasetUploadResponse,
     SampleDatasetInfo,
@@ -147,6 +151,54 @@ async def get_dataset_summary(
         uploaded_at=dataset.uploaded_at,
         summary=dataset.summary,
     )
+
+
+@router.get("/{project_id}/rows", response_model=DatasetRowsResponse)
+async def get_dataset_rows(
+    project_id: UUID,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=10, le=200),
+    missing_only: bool = Query(False),
+    missing_column: str | None = Query(None, max_length=255),
+    search: str | None = Query(None, max_length=200),
+    sort_by: str | None = Query(None, max_length=255),
+    sort_dir: Literal["asc", "desc"] = Query("asc"),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetRowsResponse:
+    payload = await DatasetService(session).get_dataset_rows(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        page=page,
+        page_size=page_size,
+        missing_only=missing_only,
+        missing_column=missing_column,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+    return DatasetRowsResponse(**payload)
+
+
+@router.patch(
+    "/{project_id}/cells",
+    response_model=DatasetEditResponse,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
+async def edit_dataset_cells(
+    project_id: UUID,
+    payload: DatasetEditRequest,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetEditResponse:
+    result = await DatasetService(session).edit_dataset(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        edits=[e.model_dump() for e in payload.edits],
+        delete_rows=payload.delete_rows,
+        add_rows=[r.model_dump() for r in payload.add_rows],
+    )
+    return DatasetEditResponse(**result)
 
 
 @router.get("/{project_id}/download-url", response_model=DatasetDownloadUrlResponse)
