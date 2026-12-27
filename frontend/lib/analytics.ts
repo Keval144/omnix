@@ -18,6 +18,8 @@ export type AnalyticsEventName =
   | "notebook_cell_healed"
   | "notebook_shared"
   | "notebook_share_revoked"
+  | "workspace_share_enabled"
+  | "workspace_share_disabled"
   | "notebook_exported_py"
   | "notebook_opened_colab"
   | "eda_report_exported";

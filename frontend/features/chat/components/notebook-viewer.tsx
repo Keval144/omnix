@@ -47,7 +47,12 @@ import {
 import { buildEdaHtmlReport } from "@/lib/reports/eda-report";
 
 function cellSourceToString(source: NotebookCell["source"]): string {
-  return Array.isArray(source) ? source.join("") : source || "";
+  if (Array.isArray(source)) {
+    return source
+      .map((part) => (typeof part === "string" ? part : ""))
+      .join("");
+  }
+  return typeof source === "string" ? source : "";
 }
 
 function NotebookCodeCell({
