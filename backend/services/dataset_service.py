@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import get_settings
@@ -17,6 +17,7 @@ from constants import (
     SUPPORTED_DATASET_EXTENSIONS,
 )
 from models.dataset import Dataset, DatasetStatus
+from models.project import Project
 from schemas.dataset_schema import DatasetPresignResponse
 from services.dataset_analyzer import (
     analyze_dataset_async,
@@ -78,90 +79,101 @@ async def analyze_dataset_background(
     analysis_path: str,
     cleanup_local_path: bool = False,
 ):
+    from contextlib import ExitStack
     from db.session import SessionLocal
 
     async with SessionLocal() as session:
-        try:
-            logger.info(f"Starting parallel background analysis + EDA for dataset {dataset_id}")
-            stmt = select(Dataset).where(Dataset.dataset_id == dataset_id)
-            dataset = await session.scalar(stmt)
-            display_name = dataset.file_name if dataset else Path(analysis_path).name
-
-            # Run summary profiling, deterministic deep EDA, and top-50 spreadsheet preview
-            # concurrently on the same local file (zero duplicate S3 download; warms all caches).
-            summary_task = analyze_dataset_async(analysis_path)
-            eda_task = compute_dataset_eda_async(
-                analysis_path,
-                file_name=display_name,
-                include_ai=False,
-            )
-            rows_task = read_dataset_rows_async(analysis_path, page=1, page_size=50)
-            summary, eda_result, rows_result = await asyncio.gather(
-                summary_task, eda_task, rows_task, return_exceptions=True
-            )
-
-            if isinstance(summary, Exception):
-                raise summary
-
-            if dataset:
-                project_id = dataset.project_id
-                dataset.summary = summary
-                dataset.status = DatasetStatus.READY
-                await session.commit()
-                await invalidate_dataset_cache(project_id)
-                if not isinstance(eda_result, Exception) and isinstance(eda_result, dict):
-                    try:
-                        await set_cached_dataset_eda(project_id, eda_result, variant="default")
-                    except Exception:
-                        pass
-                if not isinstance(rows_result, Exception) and isinstance(rows_result, dict):
-                    try:
-                        top50_descriptor = json.dumps(
-                            {
-                                "dataset_id": str(dataset.dataset_id),
-                                "page": 1,
-                                "page_size": 50,
-                                "missing_only": False,
-                                "missing_column": "",
-                                "search": "",
-                                "search_mode": "contains",
-                                "column_filters": [],
-                                "sort_by": "",
-                                "sort_dir": "asc",
-                            },
-                            sort_keys=True,
-                        )
-                        top50_hash = hashlib.sha256(top50_descriptor.encode("utf-8")).hexdigest()[:24]
-                        await set_cached_dataset_rows(
-                            project_id,
-                            top50_hash,
-                            {
-                                "dataset_id": dataset.dataset_id,
-                                "project_id": dataset.project_id,
-                                "file_name": dataset.file_name,
-                                "file_type": dataset.file_type,
-                                **rows_result,
-                            },
-                        )
-                    except Exception:
-                        pass
-                logger.info(f"Dataset {dataset_id} analysis + EDA + top-50 rows cache warm-up completed")
-        except Exception as e:
-            logger.error(f"Background analysis failed for dataset {dataset_id}: {e}")
+        local_cleanup_path: str | None = analysis_path if cleanup_local_path else None
+        with ExitStack() as stack:
             try:
+                logger.info(f"Starting parallel background analysis + EDA for dataset {dataset_id}")
                 stmt = select(Dataset).where(Dataset.dataset_id == dataset_id)
                 dataset = await session.scalar(stmt)
+                display_name = dataset.file_name if dataset else Path(analysis_path).name
+
+                # Download S3 objects ONCE so summary, EDA, and top-50 rows share one local file.
+                local_path = analysis_path
+                if is_s3_path(analysis_path):
+                    suffix = Path(display_name or analysis_path).suffix.lower() or ".csv"
+                    local_path = await asyncio.to_thread(
+                        lambda: stack.enter_context(download_s3_to_tempfile(analysis_path, suffix=suffix))
+                    )
+
+                # Run summary profiling, deterministic deep EDA, and top-50 spreadsheet preview
+                # concurrently on the same local file (zero duplicate S3 download; warms all caches).
+                summary_task = analyze_dataset_async(local_path)
+                eda_task = compute_dataset_eda_async(
+                    local_path,
+                    file_name=display_name,
+                    include_ai=False,
+                )
+                rows_task = read_dataset_rows_async(local_path, page=1, page_size=50)
+                summary, eda_result, rows_result = await asyncio.gather(
+                    summary_task, eda_task, rows_task, return_exceptions=True
+                )
+
+                if isinstance(summary, Exception):
+                    raise summary
+
                 if dataset:
-                    dataset.status = DatasetStatus.FAILED
+                    project_id = dataset.project_id
+                    dataset.summary = summary
+                    dataset.status = DatasetStatus.READY
                     await session.commit()
-            except Exception:
-                pass
-        finally:
-            if cleanup_local_path and analysis_path and os.path.exists(analysis_path):
+                    await invalidate_dataset_cache(project_id)
+                    if not isinstance(eda_result, Exception) and isinstance(eda_result, dict):
+                        try:
+                            await set_cached_dataset_eda(project_id, eda_result, variant="default")
+                        except Exception:
+                            pass
+                    if not isinstance(rows_result, Exception) and isinstance(rows_result, dict):
+                        try:
+                            top50_descriptor = json.dumps(
+                                {
+                                    "dataset_id": str(dataset.dataset_id),
+                                    "page": 1,
+                                    "page_size": 50,
+                                    "missing_only": False,
+                                    "missing_column": "",
+                                    "search": "",
+                                    "search_mode": "contains",
+                                    "column_filters": [],
+                                    "sort_by": "",
+                                    "sort_dir": "asc",
+                                },
+                                sort_keys=True,
+                            )
+                            top50_hash = hashlib.sha256(top50_descriptor.encode("utf-8")).hexdigest()[:24]
+                            await set_cached_dataset_rows(
+                                project_id,
+                                top50_hash,
+                                {
+                                    "dataset_id": dataset.dataset_id,
+                                    "project_id": dataset.project_id,
+                                    "file_name": dataset.file_name,
+                                    "file_type": dataset.file_type,
+                                    **rows_result,
+                                },
+                            )
+                        except Exception:
+                            pass
+                    logger.info(f"Dataset {dataset_id} analysis + EDA + top-50 rows cache warm-up completed")
+            except Exception as e:
+                logger.error(f"Background analysis failed for dataset {dataset_id}: {e}")
                 try:
-                    os.remove(analysis_path)
-                except OSError as exc:
-                    logger.warning(f"Failed to remove temp upload {analysis_path}: {exc}")
+                    stmt = select(Dataset).where(Dataset.dataset_id == dataset_id)
+                    dataset = await session.scalar(stmt)
+                    if dataset:
+                        dataset.status = DatasetStatus.FAILED
+                        await session.commit()
+                except Exception:
+                    pass
+            finally:
+                if local_cleanup_path and os.path.exists(local_cleanup_path):
+                    try:
+                        os.remove(local_cleanup_path)
+                    except OSError as exc:
+                        logger.warning(f"Failed to remove temp upload {local_cleanup_path}: {exc}")
 
 
 class DatasetService:
@@ -403,31 +415,25 @@ class DatasetService:
                     pass
 
     async def get_latest_dataset_for_download(self, project_id: UUID, user_id: str) -> Dataset:
+        # Single joined query verifies ownership and prefers the project's active dataset_path.
+        dataset = await self.session.scalar(
+            select(Dataset)
+            .join(Project, Dataset.project_id == Project.project_id)
+            .where(Project.project_id == project_id, Project.user_id == user_id)
+            .order_by(
+                case((Dataset.file_path == Project.dataset_path, 0), else_=1).asc(),
+                Dataset.uploaded_at.desc(),
+            )
+            .limit(1)
+        )
+        if dataset is not None:
+            return dataset
+
+        # Disambiguate missing/unauthorized project vs. project with no dataset only on miss.
         project = await self.project_service.get_project_for_user(project_id, user_id)
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-
-        dataset = None
-        if project.dataset_path:
-            dataset = await self.session.scalar(
-                select(Dataset)
-                .where(
-                    Dataset.project_id == project.project_id,
-                    Dataset.file_path == project.dataset_path,
-                )
-                .order_by(Dataset.uploaded_at.desc())
-                .limit(1)
-            )
-        if not dataset:
-            dataset = await self.session.scalar(
-                select(Dataset)
-                .where(Dataset.project_id == project.project_id)
-                .order_by(Dataset.uploaded_at.desc())
-                .limit(1)
-            )
-        if not dataset:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
-        return dataset
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
 
     async def get_dataset_download_url(
         self, project_id: UUID, user_id: str

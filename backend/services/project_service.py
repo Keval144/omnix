@@ -99,8 +99,11 @@ class ProjectService:
         await self.session.delete(project)
         await self.session.commit()
 
-        for path in paths_to_delete:
-            await delete_storage_object_async(path, allowed_user_id=user_id)
+        if paths_to_delete:
+            await asyncio.gather(
+                *(delete_storage_object_async(path, allowed_user_id=user_id) for path in paths_to_delete),
+                return_exceptions=True,
+            )
 
         return True
 

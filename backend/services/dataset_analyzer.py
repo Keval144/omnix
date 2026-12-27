@@ -255,8 +255,10 @@ class DatasetAnalyzer:
 
             return dataset_info
         finally:
+            should_gc = dataframe is not None and len(dataframe) >= 20000
             del dataframe
-            gc.collect()
+            if should_gc:
+                gc.collect()
 
 
 async def analyze_dataset_async(path: str) -> dict:
@@ -697,9 +699,7 @@ def _read_dataset_rows_local(
                 )
                 row_mask = row_mask & col_mask
 
-        filtered = df.copy()
-        filtered["_orig_row_index"] = df.index.to_numpy()
-        filtered = filtered[row_mask.to_numpy()]
+        filtered = df.loc[row_mask]
 
         if search and search.strip() and columns:
             raw_search = search.strip()
@@ -722,7 +722,7 @@ def _read_dataset_rows_local(
             else:
                 for col in columns:
                     str_match = str_match | filtered[col].astype(str).str.lower().str.contains(needle, regex=False, na=False)
-            filtered = filtered[str_match]
+            filtered = filtered.loc[str_match]
 
         if sort_by and sort_by in columns:
             ascending = sort_dir != "desc"
@@ -735,11 +735,15 @@ def _read_dataset_rows_local(
         end = start + page_size
         page_df = filtered.iloc[start:end]
 
-        rows_out = []
-        for _, row in page_df.iterrows():
-            orig_idx = int(row["_orig_row_index"])
-            values = {col: _sanitize_cell_value(row[col]) for col in columns}
-            rows_out.append({"row_index": orig_idx, "values": values})
+        orig_indices = page_df.index.tolist()
+        records = page_df.to_dict(orient="records")
+        rows_out = [
+            {
+                "row_index": int(orig_idx),
+                "values": {col: _sanitize_cell_value(rec[col]) for col in columns},
+            }
+            for orig_idx, rec in zip(orig_indices, records)
+        ]
 
         return {
             "columns": columns,
@@ -756,8 +760,10 @@ def _read_dataset_rows_local(
             "truncated": truncated,
         }
     finally:
+        should_gc = len(df) >= 20000
         del df
-        gc.collect()
+        if should_gc:
+            gc.collect()
 
 
 def read_dataset_rows(

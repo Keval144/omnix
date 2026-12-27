@@ -192,6 +192,74 @@ def notebook_to_python_script(content: dict, title: str = "Generated ML Pipeline
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _summarize_previous_notebook(
+    previous_notebook: Notebook,
+    content: dict | None,
+    max_chars: int = 1600,
+) -> str:
+    """Build a compact internal summary of the previous notebook version for prompt-only iteration."""
+    meta = previous_notebook.notebook_metadata if isinstance(previous_notebook.notebook_metadata, dict) else {}
+    lines: list[str] = [f"Previous version: v{previous_notebook.version}"]
+    prev_problem = meta.get("problem_type")
+    prev_target = meta.get("target_column")
+    if prev_problem:
+        lines.append(f"Previous problem type: {prev_problem}")
+    if prev_target:
+        lines.append(f"Previous target column: {prev_target}")
+
+    cells = content.get("cells") if isinstance(content, dict) else None
+    if isinstance(cells, list) and cells:
+        headlines: list[str] = []
+        current_heading: str | None = None
+        section_notes: list[str] = []
+
+        for cell in cells:
+            if not isinstance(cell, dict):
+                continue
+            source = cell.get("source", "")
+            text = "".join(str(part) for part in source) if isinstance(source, list) else str(source)
+            cell_type = cell.get("cell_type")
+
+            if cell_type == "markdown":
+                for raw_line in text.splitlines():
+                    stripped = raw_line.strip()
+                    if stripped.startswith("#"):
+                        heading = stripped.lstrip("#").strip()
+                        if heading:
+                            current_heading = heading[:120]
+                            headlines.append(current_heading)
+                            break
+            elif cell_type == "code":
+                # Grab up to 2 concise intent comments from the code cell.
+                hints: list[str] = []
+                for raw_line in text.splitlines():
+                    stripped = raw_line.strip()
+                    if not stripped:
+                        continue
+                    if stripped.startswith("#"):
+                        comment = stripped.lstrip("#").strip()
+                        if len(comment) >= 8:
+                            hints.append(comment[:120])
+                    if len(hints) >= 2:
+                        break
+                if hints:
+                    prefix = f"[{current_heading}] " if current_heading else ""
+                    section_notes.append(f"- {prefix}{'; '.join(hints)}")
+
+        if headlines:
+            lines.append("Previous section headlines:")
+            for h in headlines[:12]:
+                lines.append(f"- {h}")
+        if section_notes:
+            lines.append("What previous version attempted:")
+            lines.extend(section_notes[:8])
+
+    summary = "\n".join(lines).strip()
+    if len(summary) > max_chars:
+        summary = summary[: max_chars - 3].rstrip() + "..."
+    return summary
+
+
 class NotebookService:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -238,14 +306,18 @@ class NotebookService:
                 detail="Upload a dataset before generating notebook",
             )
 
-        next_version = (
-            await self.session.scalar(
-                select(func.coalesce(func.max(Notebook.version), 0)).where(
-                    Notebook.project_id == project.project_id
-                )
-            )
-            or 0
-        ) + 1
+        previous_notebook = await self.session.scalar(
+            select(Notebook)
+            .where(Notebook.project_id == project.project_id)
+            .order_by(Notebook.version.desc())
+            .limit(1)
+        )
+        next_version = (previous_notebook.version if previous_notebook else 0) + 1
+
+        previous_version_context: str | None = None
+        if previous_notebook is not None:
+            prev_content = await self._load_notebook_content_safe(previous_notebook, user_id)
+            previous_version_context = _summarize_previous_notebook(previous_notebook, prev_content)
 
         clean_target = target_column.strip() if target_column and target_column.strip() else None
         clean_problem_type = problem_type.strip() if problem_type and problem_type.strip() else None
@@ -278,6 +350,7 @@ class NotebookService:
             target_column=clean_target,
             problem_type_override=clean_problem_type,
             instructions=clean_instructions,
+            previous_version_context=previous_version_context,
         )
         notebook_json_text = nbformat.writes(notebook_node)
         filename = f"notebook_v{next_version}.ipynb"
@@ -668,6 +741,25 @@ class NotebookService:
     def _summary_looks_unsplit(summary: dict | None) -> bool:
         return summary_looks_unsplit(summary)
 
+    async def _load_notebook_content_safe(self, notebook: Notebook, user_id: str) -> dict | None:
+        """Best-effort loader for previous notebook JSON; never blocks regeneration on read errors."""
+        try:
+            if notebook.content is not None:
+                return notebook.content
+            if is_s3_path(notebook.notebook_path) and is_s3_configured():
+                raw_bytes = await asyncio.to_thread(
+                    lambda: b"".join(stream_s3_object(notebook.notebook_path))
+                )
+                return json.loads(raw_bytes.decode("utf-8"))
+            resolved_path = resolve_storage_path(notebook.notebook_path, allowed_user_id=user_id)
+            path_obj = Path(resolved_path)
+            if path_obj.exists():
+                raw_text = await asyncio.to_thread(path_obj.read_text, encoding="utf-8")
+                return json.loads(raw_text)
+        except Exception as exc:
+            logger.warning(f"Could not read previous notebook v{notebook.version} for iteration context: {exc}")
+        return None
+
     @staticmethod
     async def _build_notebook_async(
         dataset_path: str,
@@ -677,6 +769,7 @@ class NotebookService:
         target_column: str | None = None,
         problem_type_override: str | None = None,
         instructions: str | None = None,
+        previous_version_context: str | None = None,
     ) -> tuple[nbformat.NotebookNode, str | None, str]:
         if (
             cached_summary
@@ -738,13 +831,15 @@ class NotebookService:
             problem_type=problem_type,
             instructions=instructions,
         )
-        cached_sections = await cache_get_json(sections_cache_key)
-        if isinstance(cached_sections, dict) and cached_sections:
-            logger.info(f"Notebook generation cache hit for {file_name} (target={effective_target})")
-            notebook_node = NotebookService._build_notebook_cells(
-                file_name, cached_sections, problem_type, domain
-            )
-            return notebook_node, effective_target, problem_type
+        # Skip the shared sections cache when iterating on a previous version so the model can actually improve it.
+        if not previous_version_context:
+            cached_sections = await cache_get_json(sections_cache_key)
+            if isinstance(cached_sections, dict) and cached_sections:
+                logger.info(f"Notebook generation cache hit for {file_name} (target={effective_target})")
+                notebook_node = NotebookService._build_notebook_cells(
+                    file_name, cached_sections, problem_type, domain
+                )
+                return notebook_node, effective_target, problem_type
 
         rag_context = await asyncio.to_thread(retrieve_ml_context, dataset_info)
         prompt = build_notebook_prompt(
@@ -753,6 +848,7 @@ class NotebookService:
             file_name,
             target_column=effective_target,
             instructions=instructions,
+            previous_version_context=previous_version_context,
         )
 
         used_fallback = False
@@ -779,7 +875,7 @@ class NotebookService:
                 target_column=effective_target,
             )
 
-        if not used_fallback and sections:
+        if not used_fallback and sections and not previous_version_context:
             await cache_set_json(sections_cache_key, sections, ttl_seconds=1800)
 
         notebook_node = NotebookService._build_notebook_cells(file_name, sections, problem_type, domain)

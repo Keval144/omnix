@@ -24,6 +24,7 @@ from services.dataset_analyzer import (
     detect_complexity,
     detect_domain,
     detect_problem_type,
+    get_fast_readable_path,
     suggest_target_column,
 )
 from utils.storage import download_s3_to_tempfile, is_s3_path
@@ -45,15 +46,16 @@ def _safe_float(val: Any, digits: int = 4) -> float | None:
 
 
 def _load_eda_dataframe(path: str) -> tuple[pd.DataFrame, str | None, bool]:
-    suffix = Path(path).suffix.lower()
+    fast_path = get_fast_readable_path(path)
+    suffix = Path(fast_path).suffix.lower()
     if suffix == ".csv":
-        delimiter = _detect_csv_delimiter(path)
-        df = pd.read_csv(path, sep=delimiter, nrows=MAX_EDA_ROWS + 1, low_memory=False)
+        delimiter = _detect_csv_delimiter(fast_path)
+        df = pd.read_csv(fast_path, sep=delimiter, nrows=MAX_EDA_ROWS + 1, low_memory=False)
         truncated = len(df) > MAX_EDA_ROWS
         if truncated:
             df = df.iloc[:MAX_EDA_ROWS].copy()
         return df, delimiter, truncated
-    df = pd.read_excel(path, nrows=MAX_EDA_ROWS + 1)
+    df = pd.read_excel(fast_path, nrows=MAX_EDA_ROWS + 1)
     truncated = len(df) > MAX_EDA_ROWS
     if truncated:
         df = df.iloc[:MAX_EDA_ROWS].copy()

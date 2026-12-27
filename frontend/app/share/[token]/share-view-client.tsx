@@ -218,7 +218,7 @@ export function ShareViewClient() {
 
   if (error || !data) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
         <div className="rounded-full bg-muted p-4">
           <Lock className="h-6 w-6 text-muted-foreground" />
         </div>

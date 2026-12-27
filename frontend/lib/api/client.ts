@@ -345,7 +345,7 @@ export async function listGalleryNotebooks(
   const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
   const response = await fetch(
     `${baseUrl.replace(/\/$/, "")}/notebook/gallery?limit=${limit}`,
-    { method: "GET", cache: "no-store" },
+    { method: "GET" },
   );
   if (!response.ok) {
     return [];

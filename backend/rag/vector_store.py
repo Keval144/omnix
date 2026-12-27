@@ -19,6 +19,7 @@ _doc_tokens: dict[str, Counter[str]] = {}
 _doc_tags: dict[str, set[str]] = {}
 _doc_lengths: dict[str, int] = {}
 _doc_freq: Counter[str] = Counter()
+_total_doc_length: int = 0
 
 # Section-level chunk index for token-budgeted RAG retrieval.
 _doc_chunks: dict[str, list[dict]] = {}
@@ -119,12 +120,13 @@ def is_vector_store_available() -> bool:
 
 
 def reset_vector_store() -> None:
-    global _total_chunks, _total_chunk_length
+    global _total_doc_length, _total_chunks, _total_chunk_length
     _documents.clear()
     _doc_tokens.clear()
     _doc_tags.clear()
     _doc_lengths.clear()
     _doc_freq.clear()
+    _total_doc_length = 0
     _doc_chunks.clear()
     _chunk_freq.clear()
     _total_chunks = 0
@@ -143,9 +145,10 @@ def _load_text_fallback() -> list[str]:
 
 def add_document(doc_text: str, doc_id: str, retry: bool = True) -> None:
     """Index a document and its section chunks in the in-memory BM25 store (idempotent by doc_id)."""
-    global _total_chunks, _total_chunk_length
+    global _total_doc_length, _total_chunks, _total_chunk_length
 
     if doc_id in _doc_tokens:
+        _total_doc_length = max(0, _total_doc_length - _doc_lengths.get(doc_id, 0))
         for token in _doc_tokens[doc_id]:
             _doc_freq[token] = max(0, _doc_freq[token] - 1)
             if _doc_freq[token] == 0:
@@ -168,6 +171,7 @@ def add_document(doc_text: str, doc_id: str, retry: bool = True) -> None:
     _doc_tokens[doc_id] = counts
     _doc_tags[doc_id] = tags
     _doc_lengths[doc_id] = len(tokens)
+    _total_doc_length += len(tokens)
     for token in counts:
         _doc_freq[token] += 1
 
@@ -308,7 +312,7 @@ def search_documents_with_metadata(query: str, k: int = 4, retry: bool = True) -
         ]
 
     num_docs = len(_documents)
-    avg_dl = sum(_doc_lengths.values()) / max(1, num_docs)
+    avg_dl = _total_doc_length / max(1, num_docs)
     k1 = 1.5
     b = 0.75
 

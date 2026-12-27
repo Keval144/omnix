@@ -8,6 +8,7 @@ from utils.chat_cache import cache_delete_keys, cache_get_json, cache_set_json, 
 
 
 SESSION_INFO_CACHE_TTL = 300
+SESSION_INFO_L1_TTL = 15
 
 
 @dataclass
@@ -86,14 +87,18 @@ class AsyncSafeCache:
             self._cleanup_task = None
 
 
-session_info_cache = AsyncSafeCache(ttl=SESSION_INFO_CACHE_TTL, max_size=1000)
+session_info_cache = AsyncSafeCache(ttl=SESSION_INFO_L1_TTL, max_size=1000)
 
 
 async def get_session_info_cached(cache_key: str) -> dict | None:
+    local_val = await session_info_cache.get(cache_key)
+    if local_val is not None:
+        return local_val
     redis_val = await cache_get_json(f"omnix:chat:session_info:{cache_key}")
     if redis_val is not None:
+        await session_info_cache.set(cache_key, redis_val)
         return redis_val
-    return await session_info_cache.get(cache_key)
+    return None
 
 
 async def set_session_info_cached(cache_key: str, value: Any) -> None:

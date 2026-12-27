@@ -410,7 +410,7 @@ export function ChatInput({
   const canSendOrQueue = Boolean(value.trim()) && (!disabled || isStreaming);
 
   return (
-    <div className="bg-linear-to-t from-background via-background/95 to-transparent px-3 pt-2 pb-3 sm:px-5 sm:pb-4">
+    <div className="bg-linear-to-t from-background via-background/95 to-transparent px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4">
       <form onSubmit={onSubmit} className="relative mx-auto w-full max-w-3xl">
         {/* Queued follow-up prompts */}
         {queuedPrompts.length > 0 && (
@@ -478,7 +478,10 @@ export function ChatInput({
                 ↑↓ navigate · ↵ select · esc close
               </span>
             </div>
-            <div ref={menuListRef} className="max-h-72 overflow-y-auto pr-0.5">
+            <div
+              ref={menuListRef}
+              className="max-h-[min(18rem,42dvh)] overflow-y-auto pr-0.5"
+            >
               {menuMode === "slash"
                 ? matchedSlashCommands.map((cmd, idx) => {
                     const prevCategory =

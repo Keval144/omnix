@@ -24,15 +24,21 @@ from services.chat_tools import (
     PREFERENCES_METADATA_KEY,
     TOOL_ROUTER_SYSTEM_PROMPT,
     build_notebook_action_payload,
+    build_tool_router_messages,
     detect_fallback_project_task,
     extract_preferences_from_metadata,
     fallback_detect_notebook_preference,
     format_preferences_for_prompt,
     format_project_task_for_prompt,
+    is_generic_notebook_instruction,
     merge_preferences,
     normalize_problem_type,
     remove_preferences,
     should_run_tool_router,
+)
+from services.dataset_query_service import (
+    format_dataset_query_for_prompt,
+    run_dataset_query_async,
 )
 from services.experiment_service import (
     detect_requested_experiments,
@@ -319,6 +325,7 @@ class ChatService:
         task_updates: dict[str, str] = {}
         removed_preferences: list[str] = []
         experiments_to_run: list[str] = []
+        dataset_query_args: dict | None = None
         notebook_action_args: dict | None = None
 
         # Phase 1.5: Run RAG citation search in parallel with optional LLM tool routing.
@@ -327,9 +334,18 @@ class ChatService:
             if not should_run_tool_router(content):
                 return []
             try:
+                router_system = TOOL_ROUTER_SYSTEM_PROMPT
+                if saved_preferences:
+                    prefs_preview = "\n".join(f"- {p}" for p in saved_preferences[-10:])
+                    router_system = (
+                        f"{TOOL_ROUTER_SYSTEM_PROMPT}\n\n"
+                        f"Already saved preferences (do not re-save duplicates or treat them as the new request):\n"
+                        f"{prefs_preview}"
+                    )
+                router_messages = build_tool_router_messages(content, conversation_history)
                 tool_resp = await IFlowClient.generate_with_tools_async(
-                    messages=[{"role": "user", "content": content}],
-                    system_prompt=TOOL_ROUTER_SYSTEM_PROMPT,
+                    messages=router_messages,
+                    system_prompt=router_system,
                     tools=CHAT_TOOLS,
                     temperature=0.0,
                     model=get_settings().iflow_chat_model,
@@ -348,14 +364,16 @@ class ChatService:
         for tc in tool_calls:
             tc_name = tc.get("name")
             tc_args = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
-            if tc_name == "run_dataset_experiment":
+            if tc_name == "query_dataset":
+                dataset_query_args = tc_args
+            elif tc_name == "run_dataset_experiment":
                 raw_exps = tc_args.get("experiments") or []
                 for exp in raw_exps:
                     if isinstance(exp, str) and exp not in experiments_to_run:
                         experiments_to_run.append(exp)
             elif tc_name == "save_notebook_preference":
                 pref = tc_args.get("preference")
-                if isinstance(pref, str) and pref.strip():
+                if isinstance(pref, str) and pref.strip() and not is_generic_notebook_instruction(pref):
                     new_preferences.append(pref.strip())
             elif tc_name == "remove_notebook_preference":
                 match = tc_args.get("match")
@@ -394,11 +412,15 @@ class ChatService:
             experiments_to_run = detect_requested_experiments(content)
         if not new_preferences and notebook_action_args is None:
             fb_pref, fb_propose = fallback_detect_notebook_preference(content)
-            if fb_pref:
+            if fb_pref and not is_generic_notebook_instruction(fb_pref):
                 new_preferences.append(fb_pref)
             if fb_propose:
                 notebook_action_args = {
-                    "summary": f"Generate v{next_notebook_version} incorporating your latest preference."
+                    "summary": (
+                        f"Includes: {fb_pref}"
+                        if fb_pref and not is_generic_notebook_instruction(fb_pref)
+                        else f"Ready to generate Notebook v{next_notebook_version}."
+                    )
                 }
 
         # Execute set_project_task tool if requested.
@@ -418,6 +440,29 @@ class ChatService:
             )
             saved_preferences = updated_prefs
             yield f"data: {json.dumps({'type': 'preference_saved', 'preferences': new_preferences, 'removed': removed_preferences, 'all_preferences': saved_preferences})}\n\n"
+
+        # Execute query_dataset tool if requested and dataset exists.
+        if dataset_query_args is not None and dataset_file_path:
+            try:
+                query_payload = await run_dataset_query_async(
+                    file_path=dataset_file_path,
+                    file_type=dataset_file_type,
+                    operation=str(dataset_query_args.get("operation") or "count"),
+                    column=dataset_query_args.get("column"),
+                    filters=dataset_query_args.get("filters"),
+                    logic=str(dataset_query_args.get("logic") or "and"),
+                    top_n=int(dataset_query_args.get("top_n") or 10),
+                )
+                query_text = format_dataset_query_for_prompt(query_payload)
+                if query_text:
+                    experiment_context = (
+                        f"{experiment_context}\n\n{query_text}"
+                        if experiment_context
+                        else query_text
+                    )
+                    yield f"data: {json.dumps({'type': 'dataset_query_results', 'payload': query_payload})}\n\n"
+            except Exception as exc:
+                logger.warning(f"Dataset query failed for session {chat_session_id}: {exc}")
 
         # Execute run_dataset_experiment tool if requested and dataset exists.
         if experiments_to_run and dataset_file_path:
@@ -718,7 +763,7 @@ class ChatService:
                 except Exception as exc:
                     logger.warning(f"Experiment execution failed during non-stream chat: {exc}")
 
-            citations = search_guide_citations(prompt, k=3)
+            citations = await asyncio.to_thread(search_guide_citations, prompt, 3)
             chat_messages, system_prompt = build_chat_messages(
                 prompt,
                 context,

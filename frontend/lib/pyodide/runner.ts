@@ -50,6 +50,15 @@ declare global {
   }
 }
 
+import {
+  clearPyodideCache,
+  getCachedDataset,
+  installPyodideFetchCache,
+  putCachedDataset,
+} from "./cache";
+
+export { clearPyodideCache };
+
 const PYODIDE_VERSION = "v0.27.4";
 const PYODIDE_CDN = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/`;
 
@@ -118,7 +127,8 @@ export async function getPyodide(
   if (pyodidePromise) return pyodidePromise;
 
   pyodidePromise = (async () => {
-    onStatus?.("Loading Python WebAssembly runtime...");
+    installPyodideFetchCache(PYODIDE_CDN, PYODIDE_VERSION);
+    onStatus?.("Loading Python WebAssembly runtime (cached locally)...");
     await loadScript(`${PYODIDE_CDN}pyodide.js`);
     if (!window.loadPyodide) {
       throw new Error("Pyodide runtime failed to initialize");
@@ -178,10 +188,19 @@ export async function mountDatasetInPyodide(
     if (exists) return;
   }
 
+  const cachedBytes = await getCachedDataset(datasetKey);
+  if (cachedBytes) {
+    onStatus?.(`Restored ${safeName} from browser cache...`);
+    pyodide.FS.writeFile(safeName, cachedBytes);
+    mountedDatasetKeys.add(datasetKey);
+    return;
+  }
+
   onStatus?.(`Mounting dataset ${safeName}...`);
   const bytes = await fetchBytes();
   pyodide.FS.writeFile(safeName, bytes);
   mountedDatasetKeys.add(datasetKey);
+  void putCachedDataset(datasetKey, safeName, bytes);
 }
 
 function detectImportedPackages(code: string): {
@@ -296,8 +315,14 @@ export async function runNotebookCell(
   pyodide.globals.set("__omnix_user_code__", cleanedCode);
 
   const rawJson = (await pyodide.runPythonAsync(`
-import ast, io, json, math, base64, traceback, contextlib
+import ast, io, json, math, base64, traceback, contextlib, warnings
 import matplotlib.pyplot as plt
+
+warnings.filterwarnings(
+    "ignore",
+    message=".*FigureCanvasAgg is non-interactive.*",
+    category=UserWarning,
+)
 
 _stdout = io.StringIO()
 _stderr = io.StringIO()

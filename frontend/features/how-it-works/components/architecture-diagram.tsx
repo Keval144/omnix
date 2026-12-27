@@ -86,8 +86,8 @@ export function ArchitectureDiagram() {
         <DiagramNode
           icon={<Globe className="size-4" />}
           title="Browser / Next.js 16"
-          subtitle="React 19 App Router, dashboard, SSE chat UI"
-          meta="SWR · Direct PUT"
+          subtitle="React 19, Pyodide WASM runner, SSE chat & grid UI"
+          meta="Pyodide v0.27.4 · Direct PUT"
         />
 
         <FlowArrow label="JWT" />
@@ -105,7 +105,7 @@ export function ArchitectureDiagram() {
           accent
           icon={<Cpu className="size-4" />}
           title="FastAPI Backend"
-          subtitle="Async routers, services, Pydantic validation"
+          subtitle="Async routers, services, GZip & Pydantic validation"
           meta="SSE · asyncio.to_thread"
         />
       </div>
@@ -127,19 +127,19 @@ export function ArchitectureDiagram() {
         <DiagramNode
           icon={<BookOpen className="size-4" />}
           title="BM25 Retriever"
-          subtitle="In-memory index over 15 ML .txt guides"
-          meta="k1=1.5 · b=0.75"
+          subtitle="Chunked in-memory index over 18 ML .txt guides"
+          meta="k1=1.5 · b=0.75 · opt pgvector"
         />
         <DiagramNode
           icon={<Sparkles className="size-4" />}
           title="LLM Client"
-          subtitle="OpenAI-compatible async HTTP streaming"
-          meta="gemini-3.8-flash"
+          subtitle="OpenAI-compatible async HTTP + fallback list"
+          meta="gemini-3.8-flash · 3.5-lite"
         />
         <DiagramNode
           icon={<Database className="size-4" />}
           title="PostgreSQL"
-          subtitle="Projects, datasets, chats, notebook JSON fallback"
+          subtitle="Projects, datasets, EDA, chats, notebook JSON"
           meta="SQLAlchemy · Alembic"
         />
         <DiagramNode
@@ -150,22 +150,37 @@ export function ArchitectureDiagram() {
         />
       </div>
 
-      {/* Optional cache strip */}
-      <div className="mt-4 flex flex-col items-start justify-between gap-2 rounded-xl border border-dashed border-border/90 bg-background/60 px-4 py-3 sm:flex-row sm:items-center">
-        <div className="flex items-center gap-2.5 text-sm">
-          <Zap className="size-4 shrink-0 text-primary" />
-          <span className="font-medium text-foreground">
-            Optional Redis / Upstash cache
-          </span>
-          <span className="hidden text-muted-foreground sm:inline">—</span>
-          <span className="text-xs text-muted-foreground">
-            Caches recent chat sessions when REDIS_URL is configured; gracefully
-            skipped otherwise.
+      {/* Optional cache & sandbox strip */}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="flex flex-col items-start justify-between gap-2 rounded-xl border border-dashed border-border/90 bg-background/60 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5 text-sm">
+            <Zap className="size-4 shrink-0 text-primary" />
+            <span className="text-xs text-muted-foreground">
+              <strong className="font-medium text-foreground">
+                Optional Redis / Upstash
+              </strong>{" "}
+              — caches recent chat sessions when REDIS_URL is set.
+            </span>
+          </div>
+          <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+            TTL 300s · 50 msgs
           </span>
         </div>
-        <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-          TTL 300s · max 50 msgs
-        </span>
+
+        <div className="flex flex-col items-start justify-between gap-2 rounded-xl border border-dashed border-border/90 bg-background/60 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5 text-sm">
+            <ShieldCheck className="size-4 shrink-0 text-primary" />
+            <span className="text-xs text-muted-foreground">
+              <strong className="font-medium text-foreground">
+                Optional E2B Sandbox
+              </strong>{" "}
+              — Firecracker microVMs for server-side cell execution.
+            </span>
+          </div>
+          <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+            Default: disabled
+          </span>
+        </div>
       </div>
     </div>
   );

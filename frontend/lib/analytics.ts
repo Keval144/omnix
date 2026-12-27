@@ -1,9 +1,10 @@
 "use client";
 
-import posthog from "posthog-js";
+import type { PostHog } from "posthog-js";
 
 /**
  * Privacy-friendly product analytics helper backed by PostHog.
+ * Lazily bound by PostHogProvider so posthog-js never bloats the root bundle.
  * No-ops gracefully when NEXT_PUBLIC_POSTHOG_KEY is unset.
  * Never pass dataset contents, prompts, or sensitive values in props.
  */
@@ -26,12 +27,18 @@ export type AnalyticsEventName =
 
 type AnalyticsProps = Record<string, string | number | boolean | undefined>;
 
+let activePostHog: PostHog | null = null;
+
+export function setPostHogClient(client: PostHog | null) {
+  activePostHog = client;
+}
+
 export function trackEvent(name: AnalyticsEventName, props?: AnalyticsProps) {
   if (typeof window === "undefined") return;
 
   try {
-    if (process.env.NEXT_PUBLIC_POSTHOG_KEY && posthog.__loaded) {
-      posthog.capture(name, props);
+    if (process.env.NEXT_PUBLIC_POSTHOG_KEY && activePostHog?.__loaded) {
+      activePostHog.capture(name, props);
     }
     window.dispatchEvent(
       new CustomEvent("omnix:analytics", { detail: { name, props } }),

@@ -1,6 +1,7 @@
 """Structured chat tools, persistent notebook preferences, and action card helpers.
 
 Allows the Omnix chat LLM to autonomously invoke safe server-side tools:
+- ``query_dataset``: Run safe structured filters, counts, missing checks, and summaries on the dataset.
 - ``run_dataset_experiment``: Run deterministic ML checks on the uploaded dataset.
 - ``save_notebook_preference``: Remember user choices for future notebook versions
   (e.g., "Do not include testing section", "Use XGBoost", "Skip SMOTE").
@@ -21,6 +22,61 @@ MAX_PREFERENCE_LEN = 240
 PREFERENCES_METADATA_KEY = "notebook_preferences"
 
 CHAT_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "query_dataset",
+            "description": (
+                "Run safe, deterministic filter/count/summary/missing/value_counts/sample queries directly "
+                "on the user's uploaded dataset. Call this whenever the user asks a factual question about "
+                "rows, ranges, invalid values, outliers, counts, missing values, unique counts, value_counts, "
+                "or pastes a pandas filter like df[(df['age'] < 10957) | (df['age'] > 43830)] expecting the "
+                "actual output instead of code."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "operation": {
+                        "type": "string",
+                        "enum": ["count", "summary", "value_counts", "missing", "sample", "nunique"],
+                        "description": "What to compute over the matching rows.",
+                    },
+                    "column": {
+                        "type": "string",
+                        "description": "Optional target column name for summary, value_counts, missing, or nunique.",
+                    },
+                    "filters": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "column": {"type": "string"},
+                                "op": {
+                                    "type": "string",
+                                    "enum": ["lt", "lte", "gt", "gte", "eq", "neq", "contains", "isnull", "notnull"],
+                                },
+                                "value": {
+                                    "description": "Threshold or value to compare against (omit for isnull/notnull).",
+                                },
+                            },
+                            "required": ["column", "op"],
+                        },
+                        "description": "Optional structured filter conditions.",
+                    },
+                    "logic": {
+                        "type": "string",
+                        "enum": ["and", "or"],
+                        "description": "How to combine multiple filters ('and' or 'or'). Default 'and'.",
+                    },
+                    "top_n": {
+                        "type": "integer",
+                        "description": "Limit for value_counts or sample rows (default 10).",
+                    },
+                },
+                "required": ["operation"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -128,9 +184,9 @@ CHAT_TOOLS: list[dict[str, Any]] = [
             "name": "propose_notebook_generation",
             "description": (
                 "Display an inline 'Generate Notebook v{N}' action box in the chat UI so the user can "
-                "click once to generate a new notebook version with their remembered preferences pre-filled. "
+                "click once to generate a new notebook version with their concrete instructions pre-filled. "
                 "Call this whenever the user asks to create/update a notebook version (v2, v3, etc.) or "
-                "gives notebook change instructions that warrant regenerating."
+                "asks to add a specific step/change to the next notebook."
             ),
             "parameters": {
                 "type": "object",
@@ -141,11 +197,19 @@ CHAT_TOOLS: list[dict[str, Any]] = [
                     },
                     "summary": {
                         "type": "string",
-                        "description": "1-sentence summary of what will change in this version.",
+                        "description": (
+                            "1 concise sentence naming the SPECIFIC change for this version "
+                            "(never write generic filler like 'incorporating latest project preferences')."
+                        ),
                     },
                     "instructions": {
                         "type": "string",
-                        "description": "Concrete generation instructions combining remembered preferences.",
+                        "description": (
+                            "Optional concrete generation instruction(s) ONLY for specific requested changes "
+                            "(e.g., 'Add age sanitization check for < 10957 or > 43830 days before converting to years'). "
+                            "Leave empty if no specific new change was requested. "
+                            "NEVER write placeholder text like 'Apply latest user instructions and remembered preferences'."
+                        ),
                     },
                     "target_column": {
                         "type": "string",
@@ -164,17 +228,100 @@ CHAT_TOOLS: list[dict[str, Any]] = [
 
 TOOL_ROUTER_SYSTEM_PROMPT = (
     "You are Omnix's tool dispatcher. Decide which tools (if any) to call for the user's latest message.\n"
+    "You are given recent conversation turns so you can resolve references like 'that', 'this', 'it', or 'both'.\n"
+    "- If the user asks for an exact count, range check, invalid values, outliers, missing count, unique values, "
+    "value counts, min/max/mean/median, sample rows, OR pastes a pandas filter expression expecting computed output "
+    "(e.g., `df[(df['age'] < 10957) | (df['age'] > 43830)]`) -> call query_dataset.\n"
     "- If the user asks to test SMOTE, check imbalance, compare XGBoost/models, or audit bias -> call run_dataset_experiment.\n"
     "- If the user asks to remember, add, include, exclude, prioritize, or change anything specific to this project or notebook "
-    "(e.g., 'remember recall matters most', 'add BMI feature', 'don't include testing in v3', 'use XGBoost', 'include SHAP') "
-    "-> call save_notebook_preference (and also call propose_notebook_generation if it changes the next notebook version).\n"
+    "(e.g., 'remember recall matters most', 'add BMI feature', 'don't include testing in v3', 'use XGBoost', 'include SHAP', "
+    "OR 'add that to next notebook' referring to a concrete check/step in the previous message) "
+    "-> resolve the CONCRETE rule from the recent conversation and call save_notebook_preference with that specific, actionable rule "
+    "(and also call propose_notebook_generation with that specific change in summary and instructions if it targets the next notebook).\n"
     "- If the user asks to forget/undo/revert a previously saved preference -> call remove_notebook_preference.\n"
     "- If the user asks to switch/change the ML problem type (e.g., 'switch to regression', 'make this classification', 'change to time series') "
     "or set/change the target column (e.g., 'set target to weight', 'predict salary instead') -> call set_project_task.\n"
     "- If the user asks to generate/regenerate/create a new notebook version -> call propose_notebook_generation.\n"
+    "- NEVER write generic placeholder instructions or summaries like 'Apply latest user instructions and remembered preferences', "
+    "'incorporating the latest project preferences', or 'update notebook with latest changes'. "
+    "If there is no concrete new change, omit `instructions`.\n"
     "- For general conceptual/educational questions or greetings, call NO tools.\n"
-    "You may call multiple tools in one turn. Keep arguments concise and accurate."
+    "You may call multiple tools in one turn. Keep arguments concise and concrete."
 )
+
+_GENERIC_INSTRUCTION_RE = re.compile(
+    r"^(?:[-*•]\s*)?"
+    r"(?:"
+    r"apply\s+(?:the\s+)?(?:latest|all|saved|remembered|current|project)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?|changes?|updates?|settings?)"
+    r"|incorporat(?:e|ing)\s+(?:the\s+|your\s+)?(?:latest|all|saved|remembered|current|project)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?|changes?|updates?)"
+    r"|generate\s+(?:a\s+)?new\s+notebook(?:\s+version)?\s+(?:incorporating|with|applying)\s+(?:the\s+|your\s+)?(?:latest|all|saved|remembered|project)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?|changes?)"
+    r"|update\s+(?:the\s+)?notebook\s+with\s+(?:the\s+|your\s+)?(?:latest|all|saved|remembered)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?|changes?)"
+    r"|follow\s+(?:the\s+)?(?:latest|all|saved|remembered)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?)"
+    r"|include\s+(?:the\s+)?(?:latest|all|saved|remembered)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?|changes?)"
+    r"|use\s+(?:the\s+)?(?:latest|all|saved|remembered)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?|changes?)"
+    r")"
+    r"(?:\s+(?:and|or|plus)\s+(?:the\s+|your\s+)?(?:latest|all|saved|remembered|project)(?:\s+(?:user|project))?\s+(?:instructions?|preferences?|changes?|updates?))*"
+    r"(?:\s+(?:to|in|for|into)\s+(?:the\s+)?(?:new|next)\s+notebook(?:\s+version)?|\s+(?:to|in|for)\s+v\d+)?"
+    r"[\s.!]*$",
+    re.I,
+)
+
+
+def is_generic_notebook_instruction(text: str | None) -> bool:
+    """Return True if text is vague boilerplate slop rather than a concrete ML/notebook step."""
+    if not text or not isinstance(text, str):
+        return True
+    cleaned = re.sub(r"\s+", " ", text.strip())
+    if not cleaned:
+        return True
+    return bool(_GENERIC_INSTRUCTION_RE.match(cleaned))
+
+
+def _normalize_instruction_lines(raw: str | None) -> list[str]:
+    """Split bulleted/multiline instruction text into clean, non-boilerplate items."""
+    if not raw or not isinstance(raw, str):
+        return []
+    items: list[str] = []
+    for line in raw.splitlines():
+        cleaned = re.sub(r"^\s*(?:[-*•]+|\d+[.)])\s*", "", line).strip()
+        if not cleaned or is_generic_notebook_instruction(cleaned):
+            continue
+        items.append(cleaned)
+    return items
+
+
+def build_tool_router_messages(
+    current_content: str,
+    conversation_history: list[dict[str, Any]] | None = None,
+    *,
+    max_prior_messages: int = 4,
+    max_chars_per_message: int = 700,
+) -> list[dict[str, str]]:
+    """Build compact message context for tool routing so anaphora ('add that') resolves accurately."""
+    prior: list[dict[str, str]] = []
+    if conversation_history:
+        history = list(conversation_history)
+        # create_message_stream flushes the current user message before fetching context; avoid duplicating it.
+        if (
+            history
+            and str(history[-1].get("role", "")).lower() == "user"
+            and str(history[-1].get("content", "")).strip() == current_content.strip()
+        ):
+            history = history[:-1]
+
+        for msg in history[-max_prior_messages:]:
+            role = str(msg.get("role", "")).lower()
+            if role not in {"user", "assistant"}:
+                continue
+            text = str(msg.get("content", "")).strip()
+            if not text:
+                continue
+            if len(text) > max_chars_per_message:
+                text = text[:max_chars_per_message].rstrip() + "…"
+            prior.append({"role": role, "content": text})
+
+    prior.append({"role": "user", "content": current_content})
+    return prior
 
 
 def extract_preferences_from_metadata(metadata_json: dict | None) -> list[str]:
@@ -236,14 +383,16 @@ def build_notebook_action_payload(
     target_column: str | None = None,
     problem_type: str | None = None,
 ) -> dict[str, Any]:
+    clean_preferences = [
+        p.strip() for p in preferences if isinstance(p, str) and p.strip() and not is_generic_notebook_instruction(p)
+    ]
     combined_parts: list[str] = []
-    for p in preferences:
-        if p and p.strip():
-            combined_parts.append(p.strip())
-    if instructions and instructions.strip():
-        clean_extra = instructions.strip()
-        if not any(clean_extra.lower() == p.lower() for p in combined_parts):
-            combined_parts.append(clean_extra)
+    seen: set[str] = set()
+    for part in [*clean_preferences, *_normalize_instruction_lines(instructions)]:
+        key = part.lower().strip()
+        if key not in seen:
+            seen.add(key)
+            combined_parts.append(part)
 
     combined_instructions = "\n".join(f"- {part}" for part in combined_parts) if combined_parts else None
     raw_title = (title or "").strip()
@@ -251,17 +400,22 @@ def build_notebook_action_payload(
         resolved_title = re.sub(r"\bv\d+\b", f"v{next_version}", raw_title, flags=re.I)
     else:
         resolved_title = f"Generate Notebook v{next_version}"
-    resolved_summary = (
-        summary.strip()
-        if summary and summary.strip()
-        else f"Ready to generate v{next_version} with your saved preferences."
-    )
+
+    raw_summary = (summary or "").strip()
+    if raw_summary and not is_generic_notebook_instruction(raw_summary):
+        resolved_summary = raw_summary
+    elif combined_parts:
+        extra_lines = _normalize_instruction_lines(instructions)
+        focus = extra_lines[0] if extra_lines else clean_preferences[-1]
+        resolved_summary = f"Includes: {focus}"
+    else:
+        resolved_summary = f"Ready to generate Notebook v{next_version}."
     return {
         "next_version": next_version,
         "title": resolved_title,
         "summary": resolved_summary,
         "instructions": combined_instructions,
-        "preferences": preferences,
+        "preferences": clean_preferences,
         "target_column": target_column.strip() if isinstance(target_column, str) and target_column.strip() else None,
         "problem_type": problem_type.strip() if isinstance(problem_type, str) and problem_type.strip() else None,
     }
@@ -382,6 +536,6 @@ def fallback_detect_notebook_preference(prompt: str) -> tuple[str | None, bool]:
     if mentions_notebook and mentions_pref:
         cleaned = re.sub(r"\s+", " ", prompt.strip())[:MAX_PREFERENCE_LEN]
         return cleaned, True
-    if mentions_notebook and re.search(r"\b(?:generate|create|build|make|regenerate)\b", prompt, re.I):
+    if mentions_notebook and re.search(r"\b(?:generate|create|build|make|regenerate|add|include|put)\b", prompt, re.I):
         return None, True
     return None, False

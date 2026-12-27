@@ -44,7 +44,7 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
     <AppSidebar defaultOpen={defaultOpen} user={safeUser}>
       <div className="flex h-dvh w-full min-w-0 flex-col overflow-x-hidden bg-background">
-        <header className="flex h-16 shrink-0 items-center gap-2 border-b px-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
+        <header className="flex h-16 shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)] transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             <BreadcrumbNav />
           </div>
@@ -57,7 +57,7 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
             />
           </div>
         </header>
-        <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-3 pt-0 sm:p-4 sm:pt-0">
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-3 pt-0 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-4 sm:pt-0 sm:pb-4">
           <div className="flex flex-1 min-h-0 min-w-0 flex-col rounded-lg overflow-hidden">
             {children}
           </div>

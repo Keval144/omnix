@@ -24,6 +24,7 @@ security = HTTPBearer()
 
 _jwks_cache: dict | None = None
 _jwks_cache_time: datetime | None = None
+_parsed_jwk_cache: dict[str, tuple[Any, str]] = {}
 _jwks_lock = asyncio.Lock()
 JWKS_CACHE_TTL = timedelta(hours=1)
 JWKS_MIN_REFRESH_INTERVAL = timedelta(seconds=60)
@@ -69,6 +70,7 @@ async def _get_jwks(force_refresh: bool = False) -> dict:
         response.raise_for_status()
         _jwks_cache = response.json()
         _jwks_cache_time = datetime.now()
+        _parsed_jwk_cache.clear()
         return _jwks_cache
 
 
@@ -76,16 +78,24 @@ def clear_jwks_cache() -> None:
     global _jwks_cache, _jwks_cache_time
     _jwks_cache = None
     _jwks_cache_time = None
+    _parsed_jwk_cache.clear()
 
 
 def _find_jwk_for_kid(jwks: dict, kid: str) -> tuple[Any, str | None]:
+    cached = _parsed_jwk_cache.get(kid)
+    if cached is not None:
+        return cached
     for jwk in jwks.get("keys", []):
         if jwk.get("kid") == kid:
             kty = jwk.get("kty")
             if kty == "RSA":
-                return jwt.algorithms.RSAAlgorithm.from_jwk(jwk), "RS256"
+                parsed = (jwt.algorithms.RSAAlgorithm.from_jwk(jwk), "RS256")
+                _parsed_jwk_cache[kid] = parsed
+                return parsed
             if kty == "OKP":
-                return jwt.algorithms.OKPAlgorithm.from_jwk(jwk), "EdDSA"
+                parsed = (jwt.algorithms.OKPAlgorithm.from_jwk(jwk), "EdDSA")
+                _parsed_jwk_cache[kid] = parsed
+                return parsed
             return None, None
     return None, None
 

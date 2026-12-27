@@ -106,10 +106,15 @@ type StreamMetaPayload = {
 
 export function useChat(
   projectId: string | null,
-  options?: { onProjectTaskUpdated?: () => void },
+  options?: {
+    onProjectTaskUpdated?: () => void;
+    onPreferencesUpdated?: () => void;
+  },
 ) {
   const onProjectTaskUpdatedRef = useRef(options?.onProjectTaskUpdated);
   onProjectTaskUpdatedRef.current = options?.onProjectTaskUpdated;
+  const onPreferencesUpdatedRef = useRef(options?.onPreferencesUpdated);
+  onPreferencesUpdatedRef.current = options?.onPreferencesUpdated;
   const [messages, setMessages] = useState<Message[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessionInfo, setSessionInfo] = useState<ChatSessionInfo | null>(null);
@@ -418,6 +423,7 @@ export function useChat(
                     continue;
                   }
                   if (parsed.type === "preference_saved") {
+                    onPreferencesUpdatedRef.current?.();
                     const added = Array.isArray(parsed.preferences)
                       ? parsed.preferences.filter(
                           (p): p is string => typeof p === "string",

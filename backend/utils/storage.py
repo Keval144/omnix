@@ -84,7 +84,7 @@ def get_s3_client():
             aws_access_key_id=settings.s3_access_key_id,
             aws_secret_access_key=settings.s3_secret_access_key,
             region_name=settings.s3_region or "auto",
-            config=Config(signature_version="s3v4"),
+            config=Config(signature_version="s3v4", max_pool_connections=25),
         )
         _s3_client_signature = sig
     return _s3_client

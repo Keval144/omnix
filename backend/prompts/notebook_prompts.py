@@ -545,6 +545,7 @@ def build_notebook_prompt(
     file_name: str,
     target_column: str | None = None,
     instructions: str | None = None,
+    previous_version_context: str | None = None,
 ) -> str:
     import textwrap
 
@@ -569,6 +570,13 @@ def build_notebook_prompt(
         extra_lines.append(f"Selected Target Column: {target_column} (use this exact column as y)")
     if instructions and instructions.strip():
         extra_lines.append(f"Additional User Instructions:\n{instructions.strip()}")
+    if previous_version_context and previous_version_context.strip():
+        extra_lines.append(
+            "Internal Iteration Context (do NOT mention or quote this note as user instructions in the notebook):\n"
+            "Try to meaningfully improve upon the previous version by refining feature engineering, preprocessing, "
+            "validation strategy, model selection/tuning, or diagnostics—while keeping the code clean and runnable.\n"
+            f"{previous_version_context.strip()}"
+        )
     prompt = f"{prompt}\n\n" + "\n\n".join(extra_lines)
 
     return prompt

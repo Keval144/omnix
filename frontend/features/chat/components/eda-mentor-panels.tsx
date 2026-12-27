@@ -10,8 +10,6 @@ import {
   RotateCcw,
   ShieldAlert,
   Sigma,
-  Volume2,
-  VolumeX,
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -260,38 +258,9 @@ function buildDatasetQuizzes(eda: DatasetEdaResponse): DatasetQuiz[] {
   return quizzes;
 }
 
-function playQuizFeedbackSound(isCorrect: boolean) {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = isCorrect ? "sine" : "triangle";
-    osc.frequency.setValueAtTime(isCorrect ? 523.25 : 220, ctx.currentTime);
-    if (isCorrect) {
-      osc.frequency.exponentialRampToValueAtTime(659.25, ctx.currentTime + 0.1);
-    } else {
-      osc.frequency.exponentialRampToValueAtTime(165, ctx.currentTime + 0.14);
-    }
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.24);
-  } catch {
-    // Web Audio unavailable
-  }
-}
-
 function QuizStepper({ quizzes }: { quizzes: DatasetQuiz[] }) {
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
-  const [soundOn, setSoundOn] = useState(true);
 
   const total = quizzes.length;
   const safeIdx = Math.min(currentIdx, Math.max(0, total - 1));
@@ -304,9 +273,6 @@ function QuizStepper({ quizzes }: { quizzes: DatasetQuiz[] }) {
   const handleSelect = (idx: number) => {
     if (selected !== null) return;
     setAnswers((prev) => ({ ...prev, [safeIdx]: idx }));
-    if (soundOn) {
-      playQuizFeedbackSound(idx === quiz.answerIndex);
-    }
   };
 
   return (
@@ -333,19 +299,6 @@ function QuizStepper({ quizzes }: { quizzes: DatasetQuiz[] }) {
               Restart
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setSoundOn((prev) => !prev)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            aria-pressed={soundOn}
-          >
-            {soundOn ? (
-              <Volume2 className="h-3.5 w-3.5" />
-            ) : (
-              <VolumeX className="h-3.5 w-3.5" />
-            )}
-            <span>{soundOn ? "Sound on" : "Muted"}</span>
-          </button>
           <span className="rounded-full border border-border/80 bg-background px-2.5 py-0.5 font-mono text-xs font-medium text-muted-foreground">
             {safeIdx + 1}/{total}
           </span>

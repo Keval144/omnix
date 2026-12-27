@@ -185,21 +185,27 @@ async def readiness() -> JSONResponse:
     checks: dict[str, str] = {"database": "ok", "redis": "ok"}
     healthy = True
 
-    try:
-        async with SessionLocal() as session:
-            await session.execute(text("SELECT 1"))
-    except Exception as exc:
-        checks["database"] = f"error: {type(exc).__name__}"
-        healthy = False
+    async def _check_db() -> tuple[str, bool]:
+        try:
+            async with SessionLocal() as session:
+                await session.execute(text("SELECT 1"))
+            return "ok", True
+        except Exception as exc:
+            return f"error: {type(exc).__name__}", False
 
-    redis_client = await get_redis_client()
-    if redis_client is not None:
+    async def _check_redis() -> str:
+        redis_client = get_redis_client()
+        if redis_client is None:
+            return "in_memory"
         try:
             await redis_client.ping()
+            return "ok"
         except Exception as exc:
-            checks["redis"] = f"degraded: {type(exc).__name__}"
-    else:
-        checks["redis"] = "in_memory"
+            return f"degraded: {type(exc).__name__}"
+
+    (db_status, healthy), redis_status = await asyncio.gather(_check_db(), _check_redis())
+    checks["database"] = db_status
+    checks["redis"] = redis_status
 
     status_code = 200 if healthy else 503
     return JSONResponse(

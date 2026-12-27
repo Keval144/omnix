@@ -2,8 +2,8 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Omnix — Next-Gen Feature, UI/UX &amp; Infra Roadmap</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Omnix Roadmap — Features, UI/UX, Mobile &amp; Infra</title>
   <style>
     :root {
       --bg: #f6faf7;
@@ -11,587 +11,803 @@
       --surface-2: #edf4ef;
       --fg: #0b1910;
       --muted: #3d5646;
-      --subtle: #5f7a68;
-      --border: #d7e5dc;
+      --subtle: #5c7565;
+      --border: #d5e3da;
       --primary: #16a34a;
       --primary-strong: #15803d;
       --primary-soft: #dcfce7;
       --info: #0284c7;
       --info-soft: #e0f2fe;
-      --warning: #d97706;
+      --warning: #b45309;
       --warning-soft: #fef3c7;
-      --danger: #dc2626;
-      --danger-soft: #fee2e2;
-      --violet: #7c3aed;
+      --violet: #6d28d9;
       --violet-soft: #ede9fe;
-      --shadow: 0 1px 2px rgba(11, 25, 16, 0.05), 0 8px 24px -14px rgba(11, 25, 16, 0.16);
-      --radius: 16px;
-      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
-      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --shadow: 0 1px 2px rgba(11, 25, 16, 0.05), 0 8px 24px rgba(11, 25, 16, 0.04);
+      --radius: 14px;
     }
 
     [data-theme="dark"] {
-      --bg: #070f0a;
-      --surface: #0e1912;
-      --surface-2: #15251b;
-      --fg: #eff8f2;
-      --muted: #c2d6c9;
-      --subtle: #8ca896;
-      --border: #1e3326;
-      --primary: #4ade80;
-      --primary-strong: #86efac;
-      --primary-soft: rgba(74, 222, 128, 0.14);
+      --bg: #08120c;
+      --surface: #0f1d14;
+      --surface-2: #16291d;
+      --fg: #ebf5ee;
+      --muted: #b1c9b9;
+      --subtle: #7fa08a;
+      --border: #203929;
+      --primary: #22c55e;
+      --primary-strong: #4ade80;
+      --primary-soft: rgba(34, 197, 94, 0.14);
       --info: #38bdf8;
       --info-soft: rgba(56, 189, 248, 0.14);
       --warning: #fbbf24;
       --warning-soft: rgba(251, 191, 36, 0.14);
-      --danger: #f87171;
-      --danger-soft: rgba(248, 113, 113, 0.14);
       --violet: #a78bfa;
-      --violet-soft: rgba(167, 139, 250, 0.14);
-      --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 28px -14px rgba(0, 0, 0, 0.7);
+      --violet-soft: rgba(167, 139, 250, 0.16);
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.28);
     }
 
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html, body { margin: 0; padding: 0; }
     body {
-      margin: 0;
-      font-family: var(--font);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--fg);
-      line-height: 1.55;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
-      transition: background-color 0.2s, color 0.2s;
-    }
-    code {
-      font-family: var(--mono);
-      font-size: 0.84em;
-      background: var(--surface-2);
-      padding: 0.12em 0.38em;
-      border-radius: 6px;
-      border: 1px solid var(--border);
+      padding-bottom: max(2rem, env(safe-area-inset-bottom));
     }
 
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 50;
-      backdrop-filter: blur(12px);
-      background: color-mix(in srgb, var(--bg) 82%, transparent);
-      border-bottom: 1px solid var(--border);
-    }
-    .topbar-inner {
-      max-width: 1200px;
+    .container {
+      max-width: 1180px;
       margin: 0 auto;
-      padding: 0.75rem 1.25rem;
+      padding: 1.25rem max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left));
+    }
+
+    header {
       display: flex;
-      align-items: center;
+      flex-wrap: wrap;
+      align-items: flex-start;
       justify-content: space-between;
       gap: 1rem;
+      padding: 0.75rem 0 1.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--primary-strong);
+      background: var(--primary-soft);
+      padding: 0.28rem 0.65rem;
+      border-radius: 999px;
+      margin-bottom: 0.65rem;
+    }
+
+    h1 {
+      font-size: clamp(1.5rem, 3.2vw, 2.25rem);
+      line-height: 1.15;
+      margin: 0 0 0.4rem;
+      letter-spacing: -0.025em;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+      max-width: 68ch;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
       flex-wrap: wrap;
     }
-    .brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; font-size: 0.96rem; }
-    .brand-dot {
-      width: 10px; height: 10px; border-radius: 999px;
+
+    button, .pill {
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      border-radius: 10px;
+      padding: 0.55rem 0.85rem;
+      min-height: 40px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn-primary {
       background: var(--primary);
-      box-shadow: 0 0 0 4px var(--primary-soft);
+      border-color: var(--primary);
+      color: #ffffff;
     }
-    .nav { display: flex; align-items: center; gap: 0.2rem; flex-wrap: wrap; }
-    .nav a {
-      color: var(--muted); text-decoration: none; font-size: 0.84rem; font-weight: 500;
-      padding: 0.35rem 0.65rem; border-radius: 8px;
-    }
-    .nav a:hover { background: var(--surface-2); color: var(--fg); }
+    [data-theme="dark"] .btn-primary { color: #052010; }
+    .btn-primary:hover { opacity: 0.92; background: var(--primary); }
 
-    .theme-wrap { position: relative; display: inline-flex; }
-    .theme-btn {
-      width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--border);
-      background: var(--surface); color: var(--fg); cursor: pointer;
-      display: inline-flex; align-items: center; justify-content: center;
-    }
-    .theme-btn:hover { border-color: var(--primary); color: var(--primary-strong); }
-    .icon-moon { display: none; }
-    [data-theme="dark"] .icon-sun { display: none; }
-    [data-theme="dark"] .icon-moon { display: block; }
-    .theme-tip {
-      position: absolute; top: calc(100% + 8px); right: 0; white-space: nowrap;
-      padding: 5px 9px; border-radius: 8px; background: var(--fg); color: var(--bg);
-      font-size: 11px; font-weight: 500; opacity: 0; pointer-events: none;
-      display: inline-flex; align-items: center; gap: 6px; transition: opacity 0.15s;
-    }
-    .theme-wrap:hover .theme-tip, .theme-btn:focus-visible + .theme-tip { opacity: 1; }
-    .theme-tip kbd {
-      border: 1px solid rgba(128,128,128,0.45); border-radius: 4px;
-      padding: 0 4px; font-family: var(--mono); font-size: 10px;
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 0.85rem;
+      margin: 1.25rem 0;
     }
 
-    .container { max-width: 1200px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
-    .hero { display: grid; grid-template-columns: 1.5fr 1fr; gap: 1.5rem; align-items: start; padding: 1.25rem 0; }
-    .eyebrow {
-      display: inline-flex; align-items: center; font-size: 0.72rem; font-weight: 700;
-      letter-spacing: 0.1em; text-transform: uppercase;
-      color: var(--primary-strong); background: var(--primary-soft);
-      padding: 0.32rem 0.78rem; border-radius: 999px; margin-bottom: 0.9rem;
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.1rem;
+      box-shadow: var(--shadow);
     }
-    h1 { margin: 0 0 0.7rem; font-size: clamp(1.9rem, 4vw, 2.85rem); line-height: 1.08; letter-spacing: -0.03em; }
-    .accent { color: var(--primary); }
-    .hero p { margin: 0; color: var(--muted); font-size: 1rem; max-width: 62ch; }
 
-    .panel {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 1.25rem; box-shadow: var(--shadow);
+    .kpi-label {
+      font-size: 0.78rem;
+      color: var(--subtle);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
     }
-    .audit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; font-size: 0.84rem; }
-    .audit-list li {
-      display: flex; justify-content: space-between; gap: 0.75rem;
-      border-bottom: 1px dashed var(--border); padding-bottom: 0.42rem;
-    }
-    .audit-list li:last-child { border-bottom: 0; padding-bottom: 0; }
-    .audit-list strong { font-family: var(--mono); font-size: 0.8rem; text-align: right; }
 
-    .kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.85rem; margin: 1.4rem 0 2.4rem; }
-    .kpi {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 1rem; box-shadow: var(--shadow);
+    .kpi-value {
+      font-size: 1.65rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin: 0.2rem 0 0.15rem;
     }
-    .kpi-val { font-size: 1.7rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
-    .kpi-val.green { color: var(--primary); }
-    .kpi-lbl { font-size: 0.78rem; color: var(--subtle); margin-top: 0.25rem; font-weight: 600; }
-    .kpi-note { font-size: 0.72rem; color: var(--muted); margin-top: 0.25rem; }
 
-    section { margin-top: 2.6rem; scroll-margin-top: 4.5rem; }
-    .section-head { margin-bottom: 1rem; }
-    .section-head h2 { margin: 0; font-size: 1.45rem; letter-spacing: -0.02em; }
-    .section-head p { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.9rem; max-width: 74ch; }
+    .kpi-note {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
 
-    .two-col { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1rem; }
-    .controls { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.9rem; }
-    .search-input {
-      flex: 1 1 220px; padding: 0.52rem 0.85rem; border-radius: 10px;
-      border: 1px solid var(--border); background: var(--surface); color: var(--fg);
-      font: inherit; font-size: 0.88rem;
+    .progress-bar {
+      height: 8px;
+      width: 100%;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 0.5rem;
     }
-    .pill-btn {
-      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
-      padding: 0.38rem 0.72rem; border-radius: 999px; font: inherit;
-      font-size: 0.76rem; font-weight: 600; cursor: pointer;
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      width: 0%;
+      transition: width 0.2s ease;
     }
-    .pill-btn:hover { border-color: var(--primary); color: var(--fg); }
-    .pill-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-    [data-theme="dark"] .pill-btn.active { color: #052e16; }
 
-    .feature-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(335px, 1fr)); gap: 0.9rem; }
-    .feat-card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-      padding: 1rem; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 0.6rem;
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      margin: 1.25rem 0 1.5rem;
     }
-    .feat-card:hover { border-color: var(--primary); }
-    .feat-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
-    .feat-id { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; color: var(--subtle); }
-    .feat-title { margin: 0.15rem 0 0; font-size: 0.98rem; font-weight: 700; line-height: 1.3; }
-    .feat-summary { margin: 0; font-size: 0.83rem; color: var(--muted); }
+
+    .search-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      align-items: center;
+    }
+
+    input[type="search"] {
+      flex: 1 1 240px;
+      min-height: 44px;
+      padding: 0.55rem 0.9rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font: inherit;
+      font-size: 0.92rem;
+    }
+    input[type="search"]:focus {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      align-items: center;
+    }
+
+    .pill {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 0.38rem 0.78rem;
+      min-height: 36px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .pill:hover { background: var(--surface-2); color: var(--fg); }
+    .pill.active {
+      background: var(--primary-soft);
+      border-color: var(--primary);
+      color: var(--primary-strong);
+    }
+
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.75rem;
+    }
+
+    .chart-title {
+      font-size: 0.92rem;
+      font-weight: 700;
+      margin: 0 0 0.8rem;
+    }
+
+    .bar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 96px 1fr 34px;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 0.82rem;
+    }
+
+    .bar-track {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--primary);
+    }
+    .bar-fill.info { background: var(--info); }
+    .bar-fill.violet { background: var(--violet); }
+    .bar-fill.warning { background: var(--warning); }
+
+    section.wave {
+      margin-bottom: 1.75rem;
+    }
+
+    .wave-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .wave-header h2 {
+      margin: 0;
+      font-size: 1.15rem;
+      letter-spacing: -0.015em;
+    }
+
+    .wave-count {
+      font-size: 0.82rem;
+      color: var(--subtle);
+      font-weight: 600;
+    }
+
+    .item-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .item-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.95rem 1rem;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      transition: border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .item-card.done {
+      opacity: 0.68;
+      border-color: var(--primary);
+    }
+
+    .item-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.65rem;
+    }
+
+    .item-top input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      min-width: 20px;
+      margin-top: 0.1rem;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    .item-title {
+      font-weight: 700;
+      font-size: 0.94rem;
+      line-height: 1.3;
+      cursor: pointer;
+    }
+    .item-card.done .item-title { text-decoration: line-through; }
+
+    .item-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--subtle);
+      margin-right: 0.35rem;
+    }
+
+    .item-desc {
+      margin: 0;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: auto;
+      padding-top: 0.25rem;
+    }
+
     .badge {
-      display: inline-flex; font-size: 0.68rem; font-weight: 700; padding: 0.16rem 0.5rem;
-      border-radius: 999px; white-space: nowrap;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 0.2rem 0.52rem;
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--muted);
+      white-space: nowrap;
     }
-    .b-w1 { background: var(--primary-soft); color: var(--primary-strong); }
-    .b-w2 { background: var(--info-soft); color: var(--info); }
-    .b-w3 { background: var(--violet-soft); color: var(--violet); }
-    .b-w4 { background: var(--warning-soft); color: var(--warning); }
-    .b-free { background: var(--surface-2); color: var(--muted); }
+    .badge.mobile { background: var(--info-soft); color: var(--info); }
+    .badge.cost { background: var(--primary-soft); color: var(--primary-strong); }
+    .badge.ml { background: var(--violet-soft); color: var(--violet); }
+    .badge.infra { background: var(--warning-soft); color: var(--warning); }
 
-    .bar-row { display: grid; grid-template-columns: 82px 1fr 20px; gap: 0.45rem; align-items: center; font-size: 0.72rem; color: var(--subtle); }
-    .bar-track { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-    .bar-fill { height: 100%; border-radius: 999px; background: var(--primary); }
-    .bar-fill.diff { background: var(--violet); }
-    .bar-fill.effort { background: var(--warning); }
-
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; min-width: 720px; }
-    th, td { padding: 0.58rem 0.65rem; border-bottom: 1px solid var(--border); text-align: left; }
-    th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--subtle); background: var(--surface-2); }
-    td.center, th.center { text-align: center; }
-    .dot-yes { color: var(--primary); font-weight: 800; }
-    .dot-mid { color: var(--warning); font-weight: 800; }
-    .dot-no { color: var(--subtle); opacity: 0.4; }
-    tr.highlight td { background: color-mix(in srgb, var(--primary-soft) 45%, transparent); }
-
-    .calc-grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 1.2rem; align-items: start; }
-    .slider-box { margin-bottom: 1rem; }
-    .slider-label { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; }
-    .slider-label span:last-child { font-family: var(--mono); color: var(--primary-strong); }
-    input[type="range"] { width: 100%; accent-color: var(--primary); cursor: pointer; }
-    .cost-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
-    .cost-card { border: 1px solid var(--border); background: var(--surface-2); border-radius: 12px; padding: 0.85rem; }
-    .cost-card.best { border-color: var(--primary); background: color-mix(in srgb, var(--primary-soft) 40%, var(--surface)); }
-    .cost-name { font-size: 0.72rem; font-weight: 700; color: var(--subtle); text-transform: uppercase; }
-    .cost-price { font-size: 1.45rem; font-weight: 800; margin: 0.2rem 0; font-family: var(--mono); }
-    .cost-note { font-size: 0.74rem; color: var(--muted); }
-
-    .sprint-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.85rem; }
-    .sprint-body { display: grid; gap: 0.5rem; }
-    .sprint-item {
-      display: flex; gap: 0.7rem; align-items: center; padding: 0.65rem 0.85rem;
-      border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font-size: 0.85rem;
+    .table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow);
     }
-    .sprint-item input { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
-    .sprint-item.done { opacity: 0.58; text-decoration: line-through; }
 
-    .svg-box { width: 100%; height: auto; display: block; }
-    .tooltip {
-      position: fixed; pointer-events: none; background: var(--fg); color: var(--bg);
-      padding: 0.45rem 0.65rem; border-radius: 8px; font-size: 0.75rem; max-width: 240px;
-      z-index: 100; opacity: 0; transition: opacity 0.12s;
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 600px;
+      font-size: 0.85rem;
     }
+
+    th, td {
+      text-align: left;
+      padding: 0.7rem 0.85rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-2);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--subtle);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .section-title {
+      font-size: 1.15rem;
+      margin: 2rem 0 0.75rem;
+      letter-spacing: -0.015em;
+    }
+
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 2rem 1rem;
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+    }
+
     footer {
-      margin-top: 3rem; padding-top: 1.2rem; border-top: 1px solid var(--border);
-      font-size: 0.8rem; color: var(--subtle); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem;
     }
-    @media (max-width: 960px) {
-      .hero, .two-col, .calc-grid { grid-template-columns: 1fr; }
-      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-      .cost-cards { grid-template-columns: 1fr; }
+
+    @media (max-width: 640px) {
+      .item-grid { grid-template-columns: 1fr; }
+      .header-actions { width: 100%; }
+      .header-actions .btn { flex: 1 1 auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
     }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand"><span class="brand-dot"></span><span>Omnix · Next-Gen Product Blueprint</span></div>
-      <nav class="nav">
-        <a href="#charts">Prioritization</a>
-        <a href="#backlog">20 Bets</a>
-        <a href="#competitors">Competitors</a>
-        <a href="#calculator">Cost Model</a>
-        <a href="#waves">Waves</a>
-      </nav>
-      <div class="theme-wrap">
-        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle theme">
-          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-        </button>
-        <span class="theme-tip">Toggle theme <kbd>D</kbd></span>
-      </div>
-    </div>
-  </header>
-
-  <main class="container">
-    <div class="hero">
+  <div class="container">
+    <header>
       <div>
-        <span class="eyebrow">Fresh Reset · Replaces P0–P7 · Dec 2026</span>
-        <h1>Build the smartest <span class="accent">$0-compute ML studio</span></h1>
-        <p>
-          Modeled on the <strong>snapshot-first, cost-cliff, Impact × Differentiation × Effort</strong> methodology:
-          no legacy P0–P7 sprawl. Just <strong>20 high-leverage bets</strong> across Chat UX, Data UX, Core ML,
-          Education, and Infrastructure designed to out-class paid AI data tools.
+        <span class="eyebrow">Omnix Engineering Roadmap</span>
+        <h1>Features, UI/UX, Mobile &amp; Infrastructure</h1>
+        <p class="subtitle">
+          Rebuilt against the live repository (Next.js 16.5.3, FastAPI 0.168.5, Pyodide v0.27.4, 9,949 lines across chat workspace components). Checkboxes persist in your browser's local storage.
         </p>
       </div>
-      <aside class="panel">
-        <h3 style="margin:0 0 0.65rem;font-size:0.8rem;text-transform:uppercase;letter-spacing:0.08em;color:var(--subtle);">Verified Repo Snapshot</h3>
-        <ul class="audit-list">
-          <li><span>Frontend</span><strong>Next.js 16.5.3 · React 19</strong></li>
-          <li><span>Backend</span><strong>FastAPI 0.168.5 · Starlette 1.11</strong></li>
-          <li><span>ML Knowledge</span><strong>18 curated guides + pgvector opt.</strong></li>
-          <li><span>Sandbox</span><strong>Pyodide v0.27.4 (FS + seaborn)</strong></li>
-          <li><span>Data &amp; EDA</span><strong>Col filters · In-app EDA · Share</strong></li>
-          <li><span>Streaming</span><strong>GZip (SSE-safe) + Redis cache</strong></li>
-        </ul>
-      </aside>
-    </div>
+      <div class="header-actions">
+        <button class="btn" id="themeToggle" type="button">Dark mode</button>
+        <button class="btn" id="resetBtn" type="button">Reset progress</button>
+      </div>
+    </header>
 
     <div class="kpi-grid">
-      <div class="kpi"><div class="kpi-val green">20</div><div class="kpi-lbl">High-Leverage Bets</div><div class="kpi-note">4 Waves · Zero legacy P0–P7</div></div>
-      <div class="kpi"><div class="kpi-val">$0</div><div class="kpi-lbl">Execution Cost</div><div class="kpi-note">Browser WASM (Pyodide) + IndexedDB</div></div>
-      <div class="kpi"><div class="kpi-val">16.5.3</div><div class="kpi-lbl">Next.js Version</div><div class="kpi-note">Turbopack + Cache Components</div></div>
-      <div class="kpi"><div class="kpi-val">0.168.5</div><div class="kpi-lbl">FastAPI Version</div><div class="kpi-note">Latest PyPI + GZipMiddleware</div></div>
-      <div class="kpi"><div class="kpi-val green">$240–540</div><div class="kpi-lbl">Competitor Cost/yr</div><div class="kpi-note">ChatGPT ADA · Julius AI · Hex</div></div>
+      <div class="card">
+        <div class="kpi-label">Progress</div>
+        <div class="kpi-value" id="kpiDone">0 / 24</div>
+        <div class="kpi-note" id="kpiPct">0% complete</div>
+        <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Wave 1 Mobile</div>
+        <div class="kpi-value">6 items</div>
+        <div class="kpi-note">dvh, bottom tabs, sheets, touch</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">$0 Browser-First</div>
+        <div class="kpi-value" id="kpiFree">22 / 24</div>
+        <div class="kpi-note">Offloaded to Pyodide &amp; client state</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Chat Workspace Debt</div>
+        <div class="kpi-value">9,949 LOC</div>
+        <div class="kpi-note">Top 2 files: 1,547 &amp; 1,535 lines</div>
+      </div>
     </div>
 
-    <section id="charts">
-      <div class="section-head">
-        <h2>Impact vs. Effort &amp; Competitor Coverage</h2>
-        <p>Top-left bubbles in the scatter plot are the fastest, highest-leverage wins (O01, O02, O03, O04, O07, O09).</p>
+    <div class="controls">
+      <div class="search-row">
+        <input type="search" id="searchInput" placeholder="Search items, files, or keywords (e.g. dvh, sheet, leakage, drizzle)..." aria-label="Search roadmap items" />
+        <button class="pill" id="mobileOnlyBtn" type="button">Mobile only</button>
       </div>
-      <div class="two-col">
-        <div class="panel">
-          <h3 style="margin:0 0 0.5rem;font-size:0.95rem;">Impact vs. Effort Matrix (20 Bets)</h3>
-          <svg id="scatterSvg" class="svg-box" viewBox="0 0 560 320"></svg>
-        </div>
-        <div class="panel">
-          <h3 style="margin:0 0 0.5rem;font-size:0.95rem;">Capability Breadth (out of 10)</h3>
-          <svg id="coverageSvg" class="svg-box" viewBox="0 0 460 320"></svg>
-        </div>
-      </div>
-    </section>
+      <div class="pill-row" id="waveFilters" aria-label="Filter by wave"></div>
+      <div class="pill-row" id="pillarFilters" aria-label="Filter by pillar"></div>
+    </div>
 
-    <section id="backlog">
-      <div class="section-head">
-        <h2>Interactive Backlog Explorer (20 Bets)</h2>
-        <p>Filter by rollout wave, pillar, or keyword.</p>
+    <div class="charts-grid">
+      <div class="card">
+        <h3 class="chart-title">Items by Pillar</h3>
+        <div class="bar-list" id="pillarChart"></div>
       </div>
-      <div class="controls">
-        <input id="featSearch" class="search-input" type="search" placeholder="Search (e.g., leakage, arena, R2, slash, quiz)..." />
-        <button class="pill-btn active" data-wave="ALL">All (20)</button>
-        <button class="pill-btn" data-wave="Wave 1">Wave 1</button>
-        <button class="pill-btn" data-wave="Wave 2">Wave 2</button>
-        <button class="pill-btn" data-wave="Wave 3">Wave 3</button>
-        <button class="pill-btn" data-wave="Wave 4">Wave 4</button>
+      <div class="card">
+        <h3 class="chart-title">Completion by Wave</h3>
+        <div class="bar-list" id="waveChart"></div>
       </div>
-      <div class="controls" style="margin-top:-0.35rem;">
-        <button class="pill-btn active" data-pillar="ALL">All Pillars</button>
-        <button class="pill-btn" data-pillar="Chat UX">Chat UX</button>
-        <button class="pill-btn" data-pillar="Data UX">Data UX</button>
-        <button class="pill-btn" data-pillar="Core ML">Core ML</button>
-        <button class="pill-btn" data-pillar="Learning">Learning</button>
-        <button class="pill-btn" data-pillar="Infra">Infra</button>
-      </div>
-      <div class="feature-grid" id="featureGrid"></div>
-    </section>
+    </div>
 
-    <section id="competitors">
-      <div class="section-head">
-        <h2>Competitor Gap Matrix</h2>
-        <p>● Built-in &nbsp;·&nbsp; ◐ Partial &nbsp;·&nbsp; ○ Missing</p>
-      </div>
-      <div class="panel table-wrap"><table id="compTable"></table></div>
-    </section>
+    <main id="wavesContainer"></main>
 
-    <section id="calculator">
-      <div class="section-head">
-        <h2>Scaling &amp; Cost Estimator</h2>
-        <p>Compare keeping execution in-browser (Pyodide + R2) versus paying for server sandboxes and egress.</p>
-      </div>
-      <div class="panel">
-        <div class="calc-grid">
-          <div>
-            <div class="slider-box">
-              <div class="slider-label"><span>Monthly Active Users</span><span id="mauOut">2,000</span></div>
-              <input id="mauSlider" type="range" min="100" max="50000" step="100" value="2000" />
-            </div>
-            <div class="slider-box">
-              <div class="slider-label"><span>Avg Dataset Size (MB)</span><span id="dsOut">4 MB</span></div>
-              <input id="dsSlider" type="range" min="1" max="50" step="1" value="4" />
-            </div>
-            <div class="slider-box">
-              <div class="slider-label"><span>Notebook Runs / User / Month</span><span id="runsOut">6</span></div>
-              <input id="runsSlider" type="range" min="1" max="40" step="1" value="6" />
-            </div>
-          </div>
-          <div class="cost-cards" id="costCards"></div>
-        </div>
-      </div>
-    </section>
-
-    <section id="waves">
-      <div class="section-head">
-        <h2>4-Wave Rollout Checklist</h2>
-        <p>Checkboxes persist locally in your browser.</p>
-      </div>
-      <div class="panel">
-        <div class="sprint-tabs" id="sprintTabs"></div>
-        <div class="sprint-body" id="sprintBody"></div>
-      </div>
-    </section>
+    <h2 class="section-title">Mobile Responsiveness Acceptance Matrix</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Viewport</th>
+            <th>Device Class</th>
+            <th>Must Pass</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>360×800</strong></td>
+            <td>Compact Android</td>
+            <td>Zero horizontal page overflow; readable prose &amp; code blocks; bottom tab bar reachable with thumb; modals fit cleanly without clipping.</td>
+          </tr>
+          <tr>
+            <td><strong>390×844</strong></td>
+            <td>Modern iPhone</td>
+            <td><code>dvh</code> + <code>safe-area-inset-bottom</code> respected; virtual keyboard keeps composer visible; touch-accessible rename/delete menus (no hover-only dead ends).</td>
+          </tr>
+          <tr>
+            <td><strong>768×1024</strong></td>
+            <td>Tablet Portrait</td>
+            <td>Layout collapses cleanly; filter &amp; inspector sheets open smoothly; spreadsheet columns and notebook outputs scroll inside their own containers.</td>
+          </tr>
+          <tr>
+            <td><strong>1024px+</strong></td>
+            <td>Desktop / Laptop</td>
+            <td>Full multi-panel workspace with keyboard shortcuts, hover actions, and fast switching between Chat, Data, EDA, and Notebook.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
 
     <footer>
-      <span>Omnix Next-Gen Blueprint · Fresh reset replacing legacy P0–P7</span>
-      <span>Companion Markdown: <code>docs/roadmap.md</code></span>
+      <span>Source of truth: <code>docs/roadmap.md</code></span>
+      <span>Zero external CDN dependencies • Works offline</span>
     </footer>
-  </main>
-
-  <div class="tooltip" id="tooltip"></div>
+  </div>
 
   <script>
-    const FEATURES = [
-      { id: "O01", title: "Ask AI → Deterministic Filter Chips", pillar: "Data UX", wave: "Wave 1", i: 5, d: 5, e: 2, cost: "$0", desc: "Turn plain-English queries into visible, reversible spreadsheet filter chips." },
-      { id: "O02", title: "Dataset Undo/Redo & Original CSV Revert", pillar: "Data UX", wave: "Wave 1", i: 5, d: 4, e: 2, cost: "$0", desc: "Track cell edits with snapshot history and instant revert to original file." },
-      { id: "O03", title: "Chat Branching, Prompt Edit & Fork", pillar: "Chat UX", wave: "Wave 1", i: 5, d: 4, e: 2, cost: "$0", desc: "Edit previous prompts, regenerate alternatives, and fork ML hypothesis branches." },
-      { id: "O04", title: "Composer /Slash Commands & @column Mentions", pillar: "Chat UX", wave: "Wave 1", i: 5, d: 5, e: 2, cost: "$0", desc: "Instant autocomplete for /eda, /leakage, /features, /notebook and dataset columns." },
-      { id: "O05", title: "Fix Failing Test + Playwright Smoke CI", pillar: "Infra", wave: "Wave 1", i: 4, d: 2, e: 1, cost: "$0", desc: "Resolve notebook metadata test mismatch and run automated E2E smoke checks." },
-      { id: "O06", title: "Visual Model Arena (Side-by-Side)", pillar: "Core ML", wave: "Wave 2", i: 5, d: 5, e: 3, cost: "$0", desc: "Race 2–4 models in Pyodide with leaderboard, ROC/PR curves & winner explanation." },
-      { id: "O07", title: "Target Leakage & Bias Detective", pillar: "Core ML", wave: "Wave 2", i: 5, d: 5, e: 2, cost: "$0", desc: "Auto-flag suspicious target correlations, duplicate leaks & subgroup skew in EDA." },
-      { id: "O08", title: "Notebook Cell Drag-Reorder, Add & Delete", pillar: "Data UX", wave: "Wave 2", i: 4, d: 3, e: 2, cost: "$0", desc: "Full lightweight notebook IDE editing with reorder, insert, delete & autosave." },
-      { id: "O09", title: "IndexedDB Cache for Pyodide & Wheels", pillar: "Infra", wave: "Wave 2", i: 5, d: 4, e: 2, cost: "$0", desc: "Cache WASM runtime, seaborn/scipy wheels & datasets locally for instant cold starts." },
-      { id: "O10", title: "Interactive No-Code Chart Builder", pillar: "Data UX", wave: "Wave 2", i: 5, d: 4, e: 3, cost: "$0", desc: "Pick X, Y, hue, and chart type visually with one-click export to Python code." },
-      { id: "O11", title: "Dataset-Grounded Mentor Quizzes", pillar: "Learning", wave: "Wave 3", i: 4, d: 5, e: 2, cost: "$0", desc: "Generate conceptual ML checkpoints tied directly to the user's real columns & skew." },
-      { id: "O12", title: "What-If Feature Prediction Simulator", pillar: "Core ML", wave: "Wave 3", i: 5, d: 5, e: 3, cost: "$0", desc: "Sliders driving live inference on the trained Pyodide model in real time." },
-      { id: "O13", title: "Dataset Diff & Cleaning Impact Report", pillar: "Data UX", wave: "Wave 3", i: 4, d: 4, e: 2, cost: "$0", desc: "Compare distributions & missingness before vs. after imputation or clipping." },
-      { id: "O14", title: "Inline Glossary & Formula Hover Peeks", pillar: "Learning", wave: "Wave 3", i: 4, d: 4, e: 2, cost: "$0", desc: "Hover ROC-AUC, Simpson's Paradox, or Regularization for crisp intuition & math." },
-      { id: "O15", title: "Mobile & Tablet Responsive Workspace", pillar: "Chat UX", wave: "Wave 3", i: 4, d: 3, e: 2, cost: "$0", desc: "Bottom-sheet filters, compact notebook controls & touch-friendly spreadsheet." },
-      { id: "O16", title: "Cloudflare R2 Direct Storage & Lifecycle", pillar: "Infra", wave: "Wave 4", i: 5, d: 3, e: 2, cost: "$0-low", desc: "Zero egress fees for large CSV/XLSX/notebook downloads with auto-expiry." },
-      { id: "O17", title: "Background Queue (ARQ / Redis Streams)", pillar: "Infra", wave: "Wave 4", i: 4, d: 2, e: 3, cost: "$0", desc: "Decouple heavy profiling & AI generation from HTTP timeouts with SSE progress." },
-      { id: "O18", title: "Embeddable EDA & Notebook Widgets", pillar: "Growth", wave: "Wave 4", i: 4, d: 5, e: 2, cost: "$0", desc: "Chromeless /embed/[token] iframes for Notion, blogs & courses." },
-      { id: "O19", title: "Multi-Model & BYOK Selector in Composer", pillar: "Chat UX", wave: "Wave 4", i: 4, d: 4, e: 2, cost: "$0", desc: "Switch fast/reasoning models or bring your own OpenAI/Anthropic/Groq key." },
-      { id: "O20", title: "Automated axe-core A11y & Perf Budgets", pillar: "Infra", wave: "Wave 4", i: 4, d: 2, e: 1, cost: "$0", desc: "CI guardrails for WCAG contrast, keyboard access & JS bundle size." },
+    const STORAGE_KEY = "omnix_roadmap_v2_done";
+    const THEME_KEY = "omnix_roadmap_v2_theme";
+
+    const WAVES = [
+      { id: "W1", title: "Wave 1 — Mobile Responsiveness & Core UI/UX Polish", short: "Wave 1: Mobile" },
+      { id: "W2", title: "Wave 2 — High-Leverage AI, Chat & Data UX", short: "Wave 2: AI & Data" },
+      { id: "W3", title: "Wave 3 — ML Depth, Notebooks & Guided Learning", short: "Wave 3: ML & Edu" },
+      { id: "W4", title: "Wave 4 — Performance, Maintainability, Infra & Growth", short: "Wave 4: Infra" },
     ];
 
-    const COMP_HEADERS = ["Capability", "Omnix (Now)", "Omnix (Plan)", "ChatGPT ADA", "Julius AI", "Hex", "Kaggle", "Colab"];
-    const COMP_ROWS = [
-      ["Creative Educator AI Chat", 1, 1, 1, 0.5, 0.5, 0, 0.5],
-      ["Excel Per-Column Filters", 1, 1, 0, 0.5, 1, 0, 0],
-      ["Ask AI → Filter Chips", 0, 1, 0, 0.5, 0, 0, 0],
-      ["In-App EDA + Public Share", 1, 1, 0, 0.5, 1, 0, 0],
-      ["Zero-Cost Browser WASM", 1, 1, 0, 0, 0, 0, 0],
-      ["AI Self-Healing Cells", 1, 1, 0.5, 0.5, 0.5, 0, 0.5],
-      ["Leakage & Bias Detective", 0, 1, 0.5, 0, 0, 0, 0],
-      ["Model Arena & What-If", 0, 1, 0, 0, 0.5, 0, 0],
-      [".ipynb + .py Export", 1, 1, 1, 0.5, 1, 1, 1],
-      ["Embeddable Widgets", 0, 1, 0, 0, 1, 0.5, 0],
+    const ITEMS = [
+      { id: "M01", wave: "W1", pillar: "Mobile", title: "Dynamic Viewport (dvh), Safe Areas & Keyboard Handling", desc: "Replace rigid heights with dvh + env(safe-area-inset-*) in chat-page-view.tsx, chat-input.tsx, and sheets so iOS/Android keyboards never clip the composer.", i: 5, d: 3, e: 1, cost: "$0" },
+      { id: "M02", wave: "W1", pillar: "Mobile", title: "Mobile Workspace Bottom Tab Bar & Compact Header", desc: "Swap the cramped top overflow-x-auto switcher on < md for a sticky bottom thumb-zone tab bar (Chat / Data / EDA / Notebook) with >= 44px tap targets.", i: 5, d: 4, e: 2, cost: "$0" },
+      { id: "M03", wave: "W1", pillar: "Mobile", title: "Bottom-Sheet Filter & Inspector Drawers", desc: "Convert column-filter-popover.tsx, dataset-inspector.tsx, and generate-notebook-dialog.tsx into slide-up Sheet drawers on narrow viewports.", i: 5, d: 4, e: 2, cost: "$0" },
+      { id: "M04", wave: "W1", pillar: "Mobile", title: "Touch-Friendly Spreadsheet & Scroll Affordances", desc: "Pin row index/primary column cleanly, add subtle left/right scroll shadows, prevent horizontal body leak, and widen touch targets in dataset-spreadsheet.tsx.", i: 4, d: 3, e: 2, cost: "$0" },
+      { id: "M05", wave: "W1", pillar: "Mobile", title: "Mobile Notebook Viewer & Rich Output Polish", desc: "Collapse secondary notebook actions into an overflow menu, tighten cell chrome on < md, and make charts/tables in stdout-renderer.tsx scroll cleanly.", i: 4, d: 3, e: 2, cost: "$0" },
+      { id: "M06", wave: "W1", pillar: "Mobile", title: "Sidebar, Dashboard, Gallery & Share Mobile Pass", desc: "Eliminate hover-only actions on touch devices, tighten spacing/truncation, and polish responsive grids across /dashboard, /gallery, and /share/[token].", i: 4, d: 3, e: 1, cost: "$0" },
+
+      { id: "F01", wave: "W2", pillar: "Data UX", title: "Ask AI → Deterministic Filter Chips", desc: "Turn plain-English queries into visible, reversible columnFilters chips in dataset-spreadsheet.tsx.", i: 5, d: 5, e: 2, cost: "$0" },
+      { id: "F02", wave: "W2", pillar: "Chat UX", title: "Slash Commands & @column Mentions", desc: "Add /eda, /leakage, /features, /notebook, and @column_name autocomplete in chat-input.tsx grounded in the active dataset schema.", i: 5, d: 5, e: 2, cost: "$0" },
+      { id: "F03", wave: "W2", pillar: "Data UX", title: "Dataset Undo/Redo & Original CSV Revert", desc: "Full undo/redo stack for cell edits and row changes plus one-click revert to the original uploaded file.", i: 5, d: 4, e: 2, cost: "$0" },
+      { id: "F04", wave: "W2", pillar: "Chat UX", title: "Prompt Editing, Regenerate & Branching", desc: "Edit the last user prompt, regenerate alternatives, and fork a conversation branch to test rival ML hypotheses.", i: 5, d: 4, e: 2, cost: "$0" },
+      { id: "F05", wave: "W2", pillar: "Data UX", title: "Before / After Cleaning Diff Report", desc: "Extend diff-view.tsx to compare missingness, row counts, and distributions before vs. after cleaning steps.", i: 4, d: 4, e: 2, cost: "$0" },
+      { id: "F06", wave: "W2", pillar: "Chat UX", title: "Command Palette Workspace Actions", desc: "Add Cmd/Ctrl+K shortcuts to switch tabs, open filters, run cells, download .ipynb/.py, and toggle theme.", i: 3, d: 3, e: 1, cost: "$0" },
+
+      { id: "L01", wave: "W3", pillar: "Core ML", title: "Target Leakage & Bias Detective", desc: "Flag near-perfect target correlations, duplicate IDs, temporal lookahead, and subgroup skew inside eda-view.tsx.", i: 5, d: 5, e: 2, cost: "$0" },
+      { id: "L02", wave: "W3", pillar: "Core ML", title: "Visual Model Arena (Side-by-Side)", desc: "Run 2–4 models (LogReg, RF, Gradient Boosting, SVM) in Pyodide with leaderboard, ROC/PR curves, and confusion matrices.", i: 5, d: 5, e: 3, cost: "$0" },
+      { id: "L03", wave: "W3", pillar: "Core ML", title: "Notebook Cell Insert, Delete & Drag-Reorder", desc: "Turn notebook-viewer.tsx into a lightweight editor with markdown/code cell creation, reordering, and autosave.", i: 4, d: 3, e: 2, cost: "$0" },
+      { id: "L04", wave: "W3", pillar: "Data UX", title: "Interactive No-Code Chart Builder", desc: "Pick X, Y, Hue, and Chart Type (Histogram, Box, Scatter, Bar, Heatmap) with one-click export to Python.", i: 5, d: 4, e: 3, cost: "$0" },
+      { id: "L05", wave: "W3", pillar: "Core ML", title: "\"What If?\" Feature Simulator", desc: "Sliders and dropdowns for top features running live inference on the trained Pyodide model.", i: 5, d: 5, e: 3, cost: "$0" },
+      { id: "L06", wave: "W3", pillar: "Learning", title: "Inline ML Glossary & Formula Peeks", desc: "Hover/tap terms (ROC-AUC, SHAP, Leakage, Regularization) inside Chat & EDA for concise intuition and mini formulas.", i: 4, d: 4, e: 2, cost: "$0" },
+
+      { id: "I01", wave: "W4", pillar: "Infra", title: "Persistent Pyodide Cache (IndexedDB)", desc: "Cache Pyodide runtime, wheels (seaborn, scipy, joblib), and mounted datasets so repeat runs feel instant.", i: 5, d: 4, e: 2, cost: "$0" },
+      { id: "I02", wave: "W4", pillar: "Infra", title: "Decompose Large Chat Components", desc: "Split dataset-spreadsheet.tsx (1,547 LOC) and notebook-viewer.tsx (1,535 LOC) into focused sub-modules and hooks.", i: 4, d: 2, e: 2, cost: "$0" },
+      { id: "I03", wave: "W4", pillar: "Infra", title: "Strict Dual-ORM Schema Cleanup", desc: "Remove mirrored Alembic tables from frontend/drizzle/schema.ts and add include_object in backend/alembic/env.py.", i: 4, d: 2, e: 1, cost: "$0" },
+      { id: "I04", wave: "W4", pillar: "QA", title: "Playwright E2E + Mobile + axe-core", desc: "Automate smoke flows on 1440×900 and 390×844 viewports covering auth, upload, filters, EDA, Pyodide, and contrast.", i: 5, d: 3, e: 2, cost: "$0" },
+      { id: "I05", wave: "W4", pillar: "Infra", title: "Cloudflare R2 Zero-Egress Storage", desc: "Direct uploads, zero egress fees for CSV/XLSX/notebook downloads, and lifecycle cleanup for temp files.", i: 5, d: 3, e: 2, cost: "$0–low" },
+      { id: "I06", wave: "W4", pillar: "Growth", title: "Embeddable Widgets & BYOK Models", desc: "Chromeless /embed/[token] iframe mode for Notion/READMEs/courses, plus optional BYOK model selector.", i: 4, d: 5, e: 3, cost: "$0–low" },
     ];
 
-    const root = document.documentElement;
-    const toggleTheme = () => {
-      const next = root.dataset.theme === "dark" ? "light" : "dark";
-      root.dataset.theme = next;
-      try { localStorage.setItem("omnix-roadmap-theme", next); } catch (e) {}
-      renderCharts();
-    };
-    try { const s = localStorage.getItem("omnix-roadmap-theme"); if (s) root.dataset.theme = s; } catch (e) {}
-    document.getElementById("themeToggle").addEventListener("click", toggleTheme);
-    window.addEventListener("keydown", (e) => {
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target?.tagName?.toLowerCase();
-      if (t === "input" || t === "textarea") return;
-      if (e.key.toLowerCase() === "d") { e.preventDefault(); toggleTheme(); }
-    });
+    let doneSet = new Set();
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      if (Array.isArray(saved)) doneSet = new Set(saved);
+    } catch {}
 
-    const tip = document.getElementById("tooltip");
-    const showTip = (e, html) => {
-      tip.innerHTML = html;
-      tip.style.opacity = "1";
-      tip.style.left = Math.min(window.innerWidth - 255, e.clientX + 12) + "px";
-      tip.style.top = Math.min(window.innerHeight - 90, e.clientY + 12) + "px";
-    };
-    const hideTip = () => { tip.style.opacity = "0"; };
+    let activeWave = "ALL";
+    let activePillar = "ALL";
+    let mobileOnly = false;
+    let searchQuery = "";
 
-    let activeWave = "ALL", activePillar = "ALL";
-    const featSearch = document.getElementById("featSearch");
-    const featGrid = document.getElementById("featureGrid");
-    const waveCls = (w) => w === "Wave 1" ? "b-w1" : w === "Wave 2" ? "b-w2" : w === "Wave 3" ? "b-w3" : "b-w4";
-
-    function renderFeatures() {
-      const q = featSearch.value.trim().toLowerCase();
-      const list = FEATURES.filter(f =>
-        (activeWave === "ALL" || f.wave === activeWave) &&
-        (activePillar === "ALL" || f.pillar === activePillar) &&
-        (!q || (f.id + " " + f.title + " " + f.desc + " " + f.pillar).toLowerCase().includes(q))
-      );
-      featGrid.innerHTML = list.map(f => `
-        <article class="feat-card">
-          <div class="feat-head">
-            <div><div class="feat-id">${f.id} · ${f.pillar}</div><h3 class="feat-title">${f.title}</h3></div>
-            <div style="display:flex;gap:0.3rem;"><span class="badge ${waveCls(f.wave)}">${f.wave}</span><span class="badge b-free">${f.cost}</span></div>
-          </div>
-          <p class="feat-summary">${f.desc}</p>
-          <div style="display:grid;gap:0.25rem;">
-            <div class="bar-row"><span>Impact</span><div class="bar-track"><div class="bar-fill" style="width:${f.i*20}%"></div></div><span>${f.i}</span></div>
-            <div class="bar-row"><span>Differentiation</span><div class="bar-track"><div class="bar-fill diff" style="width:${f.d*20}%"></div></div><span>${f.d}</span></div>
-            <div class="bar-row"><span>Effort</span><div class="bar-track"><div class="bar-fill effort" style="width:${f.e*20}%"></div></div><span>${f.e}</span></div>
-          </div>
-        </article>
-      `).join("") || `<div class="panel" style="grid-column:1/-1;text-align:center;color:var(--subtle);">No matching bets.</div>`;
+    function saveDone() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...doneSet])); } catch {}
     }
-    featSearch.addEventListener("input", renderFeatures);
-    document.querySelectorAll("[data-wave]").forEach(btn => btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-wave]").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active"); activeWave = btn.dataset.wave; renderFeatures();
-    }));
-    document.querySelectorAll("[data-pillar]").forEach(btn => btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-pillar]").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active"); activePillar = btn.dataset.pillar; renderFeatures();
-    }));
 
-    document.getElementById("compTable").innerHTML = `
-      <thead><tr>${COMP_HEADERS.map((h, i) => `<th class="${i ? "center" : ""}">${h}</th>`).join("")}</tr></thead>
-      <tbody>${COMP_ROWS.map(row => `<tr>${row.map((v, i) => {
-        if (i === 0) return `<td><strong>${v}</strong></td>`;
-        return `<td class="center">${v === 1 ? '<span class="dot-yes">●</span>' : v === 0.5 ? '<span class="dot-mid">◐</span>' : '<span class="dot-no">○</span>'}</td>`;
-      }).join("")}</tr>`).join("")}
-      <tr class="highlight"><td><strong>Total Score (/10)</strong></td>${COMP_HEADERS.slice(1).map((_, idx) => {
-        const total = COMP_ROWS.reduce((acc, r) => acc + r[idx + 1], 0);
-        return `<td class="center"><strong>${total.toFixed(1)}</strong></td>`;
-      }).join("")}</tr></tbody>`;
+    function badgeClass(pillar) {
+      if (pillar === "Mobile") return "badge mobile";
+      if (pillar === "Core ML" || pillar === "Learning") return "badge ml";
+      if (pillar === "Infra" || pillar === "QA") return "badge infra";
+      return "badge";
+    }
 
-    function renderCharts() {
-      const dark = root.dataset.theme === "dark";
-      const fg = dark ? "#c2d6c9" : "#3d5646";
-      const grid = dark ? "#1e3326" : "#d7e5dc";
-      const scatter = document.getElementById("scatterSvg");
-      const pad = 44, w = 560, h = 320;
-      const sx = (e) => pad + ((e - 0.5) / 3.5) * (w - pad - 24);
-      const sy = (i) => h - pad - ((i - 3) / 2.5) * (h - pad - 24);
-      const color = (wave) => wave === "Wave 1" ? "#22c55e" : wave === "Wave 2" ? "#0ea5e9" : wave === "Wave 3" ? "#8b5cf6" : "#f59e0b";
-      scatter.innerHTML = `
-        <rect x="${pad}" y="20" width="${w-pad-24}" height="${h-pad-20}" fill="none" stroke="${grid}" rx="6"/>
-        <text x="${w/2}" y="${h-10}" text-anchor="middle" fill="${fg}" font-size="11">Effort (1 = easiest, 3 = larger build)</text>
-        <text x="16" y="${h/2}" transform="rotate(-90 16 ${h/2})" text-anchor="middle" fill="${fg}" font-size="11">Impact (3–5)</text>
-        ${FEATURES.map((f, idx) => {
-          const jx = ((idx % 3) - 1) * 14, jy = ((idx % 2) - 0.5) * 10;
-          const cx = sx(f.e) + jx, cy = sy(f.i) + jy;
-          return `<circle cx="${cx}" cy="${cy}" r="11" fill="${color(f.wave)}" fill-opacity="0.82" stroke="${dark ? '#070f0a' : '#fff'}" stroke-width="1.5" style="cursor:pointer" data-id="${f.id}"/>
-                  <text x="${cx}" y="${cy+3}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#fff" pointer-events="none">${f.id}</text>`;
-        }).join("")}`;
-      scatter.querySelectorAll("circle").forEach(c => {
-        const f = FEATURES.find(x => x.id === c.dataset.id);
-        c.addEventListener("mousemove", e => showTip(e, `<strong>${f.id}: ${f.title}</strong><br>${f.wave} · I:${f.i} D:${f.d} E:${f.e}`));
-        c.addEventListener("mouseleave", hideTip);
+    function getFiltered() {
+      const q = searchQuery.trim().toLowerCase();
+      return ITEMS.filter((item) => {
+        if (mobileOnly && item.pillar !== "Mobile") return false;
+        if (activeWave !== "ALL" && item.wave !== activeWave) return false;
+        if (activePillar !== "ALL" && item.pillar !== activePillar) return false;
+        if (q) {
+          const hay = `${item.id} ${item.title} ${item.desc} ${item.pillar}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderFilters() {
+      const waveEl = document.getElementById("waveFilters");
+      waveEl.innerHTML = "";
+      [{ id: "ALL", short: "All waves" }, ...WAVES].forEach((w) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "pill" + (activeWave === w.id ? " active" : "");
+        b.textContent = w.short;
+        b.onclick = () => { activeWave = w.id; render(); };
+        waveEl.appendChild(b);
       });
 
-      const cov = document.getElementById("coverageSvg");
-      const scores = COMP_HEADERS.slice(1).map((name, i) => ({
-        name, val: COMP_ROWS.reduce((a, r) => a + r[i + 1], 0)
-      })).sort((a, b) => b.val - a.val);
-      cov.innerHTML = scores.map((s, idx) => {
-        const y = 26 + idx * 38;
-        const bw = (s.val / 10) * 290;
-        const fill = s.name.includes("Omnix (Plan)") ? "#22c55e" : s.name.includes("Omnix (Now)") ? "#16a34a" : (dark ? "#334e3d" : "#a8c6b3");
-        return `<text x="115" y="${y+15}" text-anchor="end" fill="${fg}" font-size="11" font-weight="${s.name.includes('Omnix') ? 700 : 500}">${s.name}</text>
-                <rect x="125" y="${y}" width="${bw}" height="22" rx="6" fill="${fill}"/>
-                <text x="${132 + bw}" y="${y+15}" fill="${fg}" font-size="11" font-weight="700">${s.val.toFixed(1)}</text>`;
+      const pillars = ["ALL", ...new Set(ITEMS.map((x) => x.pillar))];
+      const pillarEl = document.getElementById("pillarFilters");
+      pillarEl.innerHTML = "";
+      pillars.forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "pill" + (activePillar === p ? " active" : "");
+        b.textContent = p === "ALL" ? "All pillars" : p;
+        b.onclick = () => {
+          activePillar = p;
+          if (p !== "Mobile") mobileOnly = false;
+          render();
+        };
+        pillarEl.appendChild(b);
+      });
+
+      document.getElementById("mobileOnlyBtn").className = "pill" + (mobileOnly ? " active" : "");
+    }
+
+    function renderCharts() {
+      const pillarCounts = {};
+      ITEMS.forEach((x) => { pillarCounts[x.pillar] = (pillarCounts[x.pillar] || 0) + 1; });
+      const maxP = Math.max(...Object.values(pillarCounts), 1);
+      const pillarChart = document.getElementById("pillarChart");
+      pillarChart.innerHTML = Object.entries(pillarCounts)
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, count]) => {
+          const pct = Math.round((count / maxP) * 100);
+          const color = name === "Mobile" ? "info" : (name === "Core ML" || name === "Learning" ? "violet" : (name === "Infra" || name === "QA" ? "warning" : ""));
+          return `<div class="bar-row"><span>${name}</span><div class="bar-track"><div class="bar-fill ${color}" style="width:${pct}%"></div></div><span>${count}</span></div>`;
+        }).join("");
+
+      const waveChart = document.getElementById("waveChart");
+      waveChart.innerHTML = WAVES.map((w) => {
+        const wItems = ITEMS.filter((x) => x.wave === w.id);
+        const wDone = wItems.filter((x) => doneSet.has(x.id)).length;
+        const pct = Math.round((wDone / Math.max(wItems.length, 1)) * 100);
+        return `<div class="bar-row"><span>${w.id}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span>${wDone}/${wItems.length}</span></div>`;
       }).join("");
     }
 
-    const mauSlider = document.getElementById("mauSlider");
-    const dsSlider = document.getElementById("dsSlider");
-    const runsSlider = document.getElementById("runsSlider");
-    function updateCalc() {
-      const mau = +mauSlider.value, ds = +dsSlider.value, runs = +runsSlider.value;
-      document.getElementById("mauOut").textContent = mau.toLocaleString();
-      document.getElementById("dsOut").textContent = ds + " MB";
-      document.getElementById("runsOut").textContent = runs;
-      const gb = (mau * ds * 2) / 1024;
-      const sandboxCost = Math.round(mau * runs * 0.008);
-      const egressCost = Math.round(Math.max(0, gb - 100) * 0.09);
-      document.getElementById("costCards").innerHTML = `
-        <div class="cost-card best"><div class="cost-name">Omnix (Pyodide + R2)</div><div class="cost-price" style="color:var(--primary);">$0/mo</div><div class="cost-note">WASM runs client-side · R2 egress = $0 (${gb.toFixed(1)} GB transfer).</div></div>
-        <div class="cost-card"><div class="cost-name">Server Sandbox (E2B/Modal)</div><div class="cost-price">$${sandboxCost.toLocaleString()}/mo</div><div class="cost-note">Estimated container runtime for ${(mau*runs).toLocaleString()} runs.</div></div>
-        <div class="cost-card"><div class="cost-name">Cloud Egress (No R2)</div><div class="cost-price">$${egressCost.toLocaleString()}/mo</div><div class="cost-note">Bandwidth over 100 GB free tier @ $0.09/GB.</div></div>`;
+    function renderKpis() {
+      const done = doneSet.size;
+      const total = ITEMS.length;
+      const pct = Math.round((done / total) * 100);
+      document.getElementById("kpiDone").textContent = `${done} / ${total}`;
+      document.getElementById("kpiPct").textContent = `${pct}% complete`;
+      document.getElementById("progressFill").style.width = `${pct}%`;
+      const freeCount = ITEMS.filter((x) => x.cost === "$0").length;
+      document.getElementById("kpiFree").textContent = `${freeCount} / ${total}`;
     }
-    [mauSlider, dsSlider, runsSlider].forEach(s => s.addEventListener("input", updateCalc));
 
-    const waves = ["Wave 1", "Wave 2", "Wave 3", "Wave 4"];
-    let curWave = "Wave 1";
-    const doneKey = "omnix-roadmap-done";
-    let done = {};
-    try { done = JSON.parse(localStorage.getItem(doneKey) || "{}"); } catch (e) {}
     function renderWaves() {
-      document.getElementById("sprintTabs").innerHTML = waves.map(w =>
-        `<button class="pill-btn ${w === curWave ? "active" : ""}" data-tab="${w}">${w}</button>`
-      ).join("");
-      document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => { curWave = b.dataset.tab; renderWaves(); }));
-      document.getElementById("sprintBody").innerHTML = FEATURES.filter(f => f.wave === curWave).map(f => `
-        <label class="sprint-item ${done[f.id] ? "done" : ""}">
-          <input type="checkbox" ${done[f.id] ? "checked" : ""} data-ck="${f.id}" />
-          <span><strong>${f.id}: ${f.title}</strong> — ${f.desc}</span>
-        </label>`).join("");
-      document.querySelectorAll("[data-ck]").forEach(cb => cb.addEventListener("change", () => {
-        done[cb.dataset.ck] = cb.checked;
-        try { localStorage.setItem(doneKey, JSON.stringify(done)); } catch (e) {}
-        renderWaves();
-      }));
+      const filtered = getFiltered();
+      const container = document.getElementById("wavesContainer");
+      container.innerHTML = "";
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="empty">No roadmap items match your filters. Try clearing search or selecting All waves.</div>`;
+        return;
+      }
+
+      WAVES.forEach((w) => {
+        const items = filtered.filter((x) => x.wave === w.id);
+        if (items.length === 0) return;
+        const wDone = items.filter((x) => doneSet.has(x.id)).length;
+
+        const section = document.createElement("section");
+        section.className = "wave";
+        section.innerHTML = `
+          <div class="wave-header">
+            <h2>${w.title}</h2>
+            <span class="wave-count">${wDone} / ${items.length} done</span>
+          </div>
+          <div class="item-grid"></div>
+        `;
+        const grid = section.querySelector(".item-grid");
+
+        items.forEach((item) => {
+          const isDone = doneSet.has(item.id);
+          const card = document.createElement("article");
+          card.className = "item-card" + (isDone ? " done" : "");
+          card.innerHTML = `
+            <div class="item-top">
+              <input type="checkbox" id="cb-${item.id}" ${isDone ? "checked" : ""} />
+              <label class="item-title" for="cb-${item.id}">
+                <span class="item-id">${item.id}</span>${item.title}
+              </label>
+            </div>
+            <p class="item-desc">${item.desc}</p>
+            <div class="badge-row">
+              <span class="${badgeClass(item.pillar)}">${item.pillar}</span>
+              <span class="badge">I:${item.i} D:${item.d} E:${item.e}</span>
+              <span class="badge cost">${item.cost}</span>
+            </div>
+          `;
+          card.querySelector("input").addEventListener("change", (e) => {
+            if (e.target.checked) doneSet.add(item.id);
+            else doneSet.delete(item.id);
+            saveDone();
+            render();
+          });
+          grid.appendChild(card);
+        });
+
+        container.appendChild(section);
+      });
     }
 
-    renderFeatures(); renderCharts(); updateCalc(); renderWaves();
+    function render() {
+      renderKpis();
+      renderFilters();
+      renderCharts();
+      renderWaves();
+    }
+
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      searchQuery = e.target.value;
+      renderWaves();
+    });
+
+    document.getElementById("mobileOnlyBtn").addEventListener("click", () => {
+      mobileOnly = !mobileOnly;
+      if (mobileOnly) {
+        activePillar = "ALL";
+        activeWave = "ALL";
+      }
+      render();
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      if (confirm("Reset all roadmap checkboxes?")) {
+        doneSet.clear();
+        saveDone();
+        render();
+      }
+    });
+
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      document.getElementById("themeToggle").textContent = theme === "dark" ? "Light mode" : "Dark mode";
+      try { localStorage.setItem(THEME_KEY, theme); } catch {}
+    }
+
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+    });
+
+    const initialTheme = (() => {
+      try {
+        const stored = localStorage.getItem(THEME_KEY);
+        if (stored === "light" || stored === "dark") return stored;
+      } catch {}
+      return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    })();
+    applyTheme(initialTheme);
+    render();
   </script>
 </body>
 </html>

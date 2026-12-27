@@ -12,11 +12,11 @@ import re
 from typing import Any
 from uuid import UUID
 
-import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import get_settings
+from llm.iflow_client import get_async_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -41,17 +41,18 @@ async def embed_query_text(query: str) -> list[float] | None:
     if not url:
         return None
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {settings.iflow_api_key}"},
-                json={"model": settings.embedding_model, "input": query[:4000]},
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            data = payload.get("data") or []
-            if data and isinstance(data[0], dict) and isinstance(data[0].get("embedding"), list):
-                return [float(x) for x in data[0]["embedding"]]
+        client = await get_async_http_client()
+        resp = await client.post(
+            url,
+            headers={"Authorization": f"Bearer {settings.iflow_api_key}"},
+            json={"model": settings.embedding_model, "input": query[:4000]},
+            timeout=10.0,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        data = payload.get("data") or []
+        if data and isinstance(data[0], dict) and isinstance(data[0].get("embedding"), list):
+            return [float(x) for x in data[0]["embedding"]]
     except Exception as exc:
         logger.warning("pgvector embedding request failed, falling back to BM25: %s", exc)
     return None

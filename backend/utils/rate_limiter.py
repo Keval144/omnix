@@ -62,17 +62,29 @@ def get_rate_limiter(name: str = "default", rate: int = 60, per: int = 60) -> To
     return _rate_limiters[name]
 
 
+_RATE_LIMIT_LUA = """
+local current = redis.call('INCRBY', KEYS[1], tonumber(ARGV[1]))
+if current == tonumber(ARGV[1]) then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+end
+return current
+"""
+
+
 async def check_rate_limit(name: str, key: str, rate: int, per: int, cost: int = 1) -> bool:
-    """Check rate limit using Redis when available, falling back to in-memory token bucket."""
+    """Check rate limit using Redis when available (1 atomic RTT), falling back to in-memory token bucket."""
     redis_client = get_redis_client()
     if redis_client is not None:
         window = max(1, int(time.time() // per))
         redis_key = f"omnix:rl:{name}:{key}:{window}"
         try:
-            current = await redis_client.incrby(redis_key, cost)
-            if current == cost:
-                await redis_client.expire(redis_key, per)
-            return current <= rate
+            if hasattr(redis_client, "eval"):
+                current = await redis_client.eval(_RATE_LIMIT_LUA, 1, redis_key, cost, per)
+            else:
+                current = await redis_client.incrby(redis_key, cost)
+                if current == cost:
+                    await redis_client.expire(redis_key, per)
+            return int(current) <= rate
         except Exception as exc:
             logger.debug(f"Redis rate limiter failed for {redis_key}, falling back to memory: {exc}")
 

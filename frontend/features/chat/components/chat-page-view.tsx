@@ -113,6 +113,9 @@ export function ChatPageView() {
     onProjectTaskUpdated: () => {
       refreshProject();
     },
+    onPreferencesUpdated: () => {
+      refreshProject();
+    },
   });
 
   const hasDataset = !!project?.dataset_path;
@@ -516,7 +519,7 @@ export function ChatPageView() {
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-hidden py-2 pt-4 lg:flex-row lg:gap-0">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-hidden py-2 pt-4 pb-[env(safe-area-inset-bottom)] lg:flex-row lg:gap-0">
       <ProjectSidebar
         project={project}
         sessionInfo={sessionInfo}
@@ -564,11 +567,11 @@ export function ChatPageView() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <div
               role="tablist"
               aria-label="Workspace views"
-              className="inline-flex max-w-full items-center overflow-x-auto rounded-lg bg-muted p-0.5 text-xs"
+              className="hidden items-center rounded-lg bg-muted p-0.5 text-xs md:inline-flex"
             >
               <WorkspaceTabButton
                 active={activeTab === "chat"}
@@ -943,6 +946,38 @@ export function ChatPageView() {
           </div>
         </DialogContent>
       </Dialog>
+      {/* Mobile sticky thumb-zone tab bar */}
+      <nav
+        aria-label="Mobile workspace views"
+        className="grid shrink-0 grid-cols-4 gap-1 border-t bg-background/95 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-xs md:hidden"
+      >
+        <MobileWorkspaceTabButton
+          active={activeTab === "chat"}
+          onClick={() => setActiveTab("chat")}
+          icon={MessageSquare}
+          label="Chat"
+        />
+        <MobileWorkspaceTabButton
+          active={activeTab === "dataset"}
+          onClick={() => setActiveTab("dataset")}
+          icon={Database}
+          label="Data"
+          badge={colCount ? `${colCount}` : undefined}
+        />
+        <MobileWorkspaceTabButton
+          active={activeTab === "eda"}
+          onClick={() => setActiveTab("eda")}
+          icon={BarChart3}
+          label="EDA"
+        />
+        <MobileWorkspaceTabButton
+          active={activeTab === "notebook"}
+          onClick={() => setActiveTab("notebook")}
+          icon={FileCode2}
+          label="Notebook"
+          badge={notebooks.length > 0 ? `${notebooks.length}` : undefined}
+        />
+      </nav>
     </div>
   );
 }
@@ -979,6 +1014,43 @@ function WorkspaceTabButton({
           {badge}
         </span>
       )}
+    </button>
+  );
+}
+
+function MobileWorkspaceTabButton({
+  active,
+  onClick,
+  icon: Icon,
+  label,
+  badge,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  badge?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={`relative flex min-h-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10.5px] font-medium transition-colors ${
+        active
+          ? "bg-primary/12 text-primary"
+          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+      }`}
+    >
+      <div className="relative flex items-center justify-center">
+        <Icon className="h-4 w-4" />
+        {badge && (
+          <span className="absolute -top-1.5 -right-3 rounded-full bg-primary/15 px-1 font-mono text-[9px] leading-tight font-semibold text-primary">
+            {badge}
+          </span>
+        )}
+      </div>
+      <span className="truncate">{label}</span>
     </button>
   );
 }

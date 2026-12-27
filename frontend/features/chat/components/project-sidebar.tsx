@@ -24,6 +24,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/shadcn-ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn-ui/select";
 import type {
   ChatSessionInfo,
   DatasetSummaryResponse,
@@ -54,8 +61,10 @@ type ProjectSidebarProps = {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
 };
 
+const AUTO_SELECT_VALUE = "__auto__";
+
 const PROBLEM_TYPE_OPTIONS = [
-  { value: "", label: "Auto-detect" },
+  { value: AUTO_SELECT_VALUE, label: "Auto-detect" },
   { value: "classification", label: "Classification" },
   { value: "regression", label: "Regression" },
   { value: "time_series_forecasting", label: "Time Series" },
@@ -184,6 +193,13 @@ function ProjectDetails({
     project.metadata?.target_column ?? summary?.suggested_target_column ?? "";
   const activeProblemType =
     project.metadata?.problem_type ?? summary?.problem_type ?? "";
+  const activeProblemTypeLabel =
+    PROBLEM_TYPE_OPTIONS.find(
+      (opt) => opt.value === (activeProblemType || AUTO_SELECT_VALUE),
+    )?.label ?? activeProblemType;
+  const activeTargetLabel =
+    activeTarget ||
+    (availableColumns.length === 0 ? "Upload dataset first" : "Auto-detect");
 
   return (
     <>
@@ -214,63 +230,79 @@ function ProjectDetails({
         <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
           Task &amp; Target
         </h3>
-        <div className="space-y-2.5 rounded-md border bg-muted/25 p-2.5 text-xs">
+        <div className="space-y-2.5 rounded-lg border bg-muted/30 p-2.5 text-xs">
           <div className="space-y-1">
             <label
               htmlFor="sidebar-problem-type"
-              className="block text-[11px] font-medium text-foreground/80"
+              className="block text-[11px] font-medium text-muted-foreground"
             >
               Problem Type
             </label>
-            <select
-              id="sidebar-problem-type"
-              value={activeProblemType}
-              onChange={(e) =>
+            <Select
+              value={activeProblemType || AUTO_SELECT_VALUE}
+              onValueChange={(value) => {
+                if (typeof value !== "string") return;
                 onUpdateProjectTask?.({
-                  problem_type: e.target.value || null,
-                })
-              }
+                  problem_type: value === AUTO_SELECT_VALUE ? null : value,
+                });
+              }}
               disabled={!onUpdateProjectTask}
-              className="h-7 w-full rounded border bg-background px-2 text-xs text-foreground outline-none focus:border-primary disabled:opacity-70"
             >
-              {PROBLEM_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value || "auto"} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                id="sidebar-problem-type"
+                size="sm"
+                className="w-full cursor-pointer bg-background text-xs text-foreground"
+              >
+                <SelectValue>{activeProblemTypeLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectContent align="start">
+                {PROBLEM_TYPE_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1">
             <label
               htmlFor="sidebar-target-col"
-              className="block text-[11px] font-medium text-foreground/80"
+              className="block text-[11px] font-medium text-muted-foreground"
             >
               Target Column
             </label>
-            <select
-              id="sidebar-target-col"
-              value={activeTarget}
-              onChange={(e) =>
+            <Select
+              value={activeTarget || AUTO_SELECT_VALUE}
+              onValueChange={(value) => {
+                if (typeof value !== "string") return;
                 onUpdateProjectTask?.({
-                  target_column: e.target.value || null,
-                })
-              }
+                  target_column: value === AUTO_SELECT_VALUE ? null : value,
+                });
+              }}
               disabled={!onUpdateProjectTask || availableColumns.length === 0}
-              className="h-7 w-full rounded border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary disabled:opacity-70"
             >
-              <option value="">
-                {availableColumns.length === 0
-                  ? "Upload dataset first"
-                  : "Auto-detect"}
-              </option>
-              {availableColumns.map((col) => (
-                <option key={col} value={col}>
-                  {col}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                id="sidebar-target-col"
+                size="sm"
+                className="w-full cursor-pointer bg-background font-mono text-xs text-foreground"
+              >
+                <SelectValue>{activeTargetLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectContent align="start">
+                <SelectItem value={AUTO_SELECT_VALUE} className="font-sans">
+                  {availableColumns.length === 0
+                    ? "Upload dataset first"
+                    : "Auto-detect"}
+                </SelectItem>
+                {availableColumns.map((col) => (
+                  <SelectItem key={col} value={col} className="font-mono">
+                    {col}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          <p className="text-[11px] leading-snug text-muted-foreground/80">
+          <p className="text-[11px] leading-snug text-muted-foreground">
             Or tell chat: &ldquo;switch to regression&rdquo;
           </p>
         </div>

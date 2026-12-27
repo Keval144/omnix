@@ -113,12 +113,17 @@ export function HowItWorksView() {
               How we implemented <span className="font-medium">BM25 RAG</span>
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
-              We deliberately skipped heavy vector databases like ChromaDB and
-              PyTorch. Omnix runs a pure-Python Okapi BM25 index in{" "}
+              We deliberately skipped mandatory vector databases like ChromaDB
+              and PyTorch. Omnix runs a pure-Python, chunked Okapi BM25 index in{" "}
               <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">
                 backend/rag/vector_store.py
               </code>{" "}
-              over 15 curated ML pipeline guides.
+              over 18 curated ML pipeline guides, with optional pgvector support
+              when{" "}
+              <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">
+                PGVECTOR_ENABLED=true
+              </code>
+              .
             </p>
           </div>
 
@@ -153,27 +158,28 @@ export function HowItWorksView() {
                 backend/rag/vector_store.py
               </p>
               <span className="rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 font-mono text-[10px] text-primary">
-                Pure Python · Zero ML deps
+                Pure Python · Chunked · Token-budgeted
               </span>
             </div>
             <pre className="overflow-x-auto rounded-xl bg-muted/60 p-4 font-mono text-xs leading-relaxed text-foreground">
               <code>{`k1 = 1.5
 b = 0.75
-for doc_id, tf_map in _doc_tokens.items():
-    dl = _doc_lengths[doc_id] or 1
-    score = 0.0
-    for term in query_tokens:
-        tf = tf_map.get(term, 0)
-        if tf == 0:
-            continue
-        df = _doc_freq.get(term, 0)
-        idf = math.log(1.0 + (num_docs - df + 0.5) / (df + 0.5))
-        denom = tf + k1 * (1.0 - b + b * (dl / avg_dl))
-        score += idf * ((tf * (k1 + 1.0)) / denom)`}</code>
+for doc_id, chunks in _doc_chunks.items():
+    for chunk in chunks:
+        cl = chunk["length"] or 1
+        score = 0.0
+        for term in query_tokens:
+            tf = chunk["tokens"].get(term, 0)
+            if tf == 0:
+                continue
+            df = _chunk_freq.get(term, 0)
+            idf = math.log(1.0 + (num_chunks - df + 0.5) / (df + 0.5))
+            denom = tf + k1 * (1.0 - b + b * (cl / avg_cl))
+            score += idf * ((tf * (k1 + 1.0)) / denom)`}</code>
             </pre>
           </div>
 
-          {/* 15 Guides */}
+          {/* 18 Guides */}
           <div className="mt-10 grid gap-4 md:grid-cols-3">
             {GUIDE_GROUPS.map((group) => (
               <div
@@ -300,17 +306,21 @@ for doc_id, tf_map in _doc_tokens.items():
                 </li>
                 <li>
                   <span className="font-medium text-foreground">
-                    3. Prompt build &amp; stream:
+                    3. Grounded prompt &amp; stream:
                   </span>{" "}
-                  merges dataset summary + history in{" "}
+                  merges dataset summary, BM25 citations (
+                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
+                    search_guide_citations()
+                  </code>
+                  ), and history in{" "}
                   <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
                     build_chat_prompt()
                   </code>{" "}
-                  and streams tokens from{" "}
+                  and streams from{" "}
                   <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
-                    gemini-3.8-flash
-                  </code>
-                  .
+                    gemini-3.5-flash-lite
+                  </code>{" "}
+                  with automatic fallback models.
                 </li>
                 <li>
                   <span className="font-medium text-foreground">
@@ -353,9 +363,10 @@ for doc_id, tf_map in _doc_tokens.items():
                   </span>{" "}
                   calls{" "}
                   <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
-                    retrieve_ml_context()
+                    retrieve_ml_context_with_citations()
                   </code>{" "}
-                  (top 6 guides) plus the analyzed dataset summary.
+                  (top 5 chunks, 500-token budget) plus the analyzed dataset
+                  summary.
                 </li>
                 <li>
                   <span className="font-medium text-foreground">
@@ -380,7 +391,7 @@ for doc_id, tf_map in _doc_tokens.items():
           </div>
 
           {/* Template strip */}
-          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {NOTEBOOK_TEMPLATES.map((tpl) => (
               <div
                 key={tpl.type}
@@ -484,20 +495,42 @@ for doc_id, tf_map in _doc_tokens.items():
             </div>
             <div>
               <h3 className="text-base font-semibold tracking-tight text-foreground">
-                Security boundary: no unsandboxed code execution
+                Execution &amp; security boundary: Pyodide WASM + optional E2B
               </h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                Untrusted LLM-generated Python is never executed inside the
+                FastAPI web process. Primary execution runs safely in the
+                user&apos;s browser via{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                  Pyodide v0.27.4
+                </code>{" "}
+                (WASM) with inline Matplotlib/Seaborn charts and DataFrame
+                tables. On the backend,{" "}
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                   execution_service.py
                 </code>{" "}
-                is intentionally not wired to any public API route. Running
-                LLM-generated Python inside FastAPI would create a remote code
-                execution risk. Until a container/microVM sandbox (E2B, Modal,
-                or Firecracker) is deployed, Omnix exports validated{" "}
+                defaults to{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                  disabled
+                </code>{" "}
+                and supports isolated{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                  e2b
+                </code>{" "}
+                Firecracker microVMs (or opt-in local{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                  subprocess
+                </code>{" "}
+                with resource limits and AST checks). Notebooks can also be
+                healed with AI, exported as{" "}
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                   .ipynb
                 </code>{" "}
-                notebooks for safe execution in Jupyter or Google Colab.
+                /{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                  .py
+                </code>
+                , or shared via revocable links and the public gallery.
               </p>
             </div>
           </div>

@@ -45,55 +45,55 @@ export interface GuideGroup {
 
 export const QUICK_METRICS = [
   {
-    value: "15",
+    value: "18",
     label: "Curated ML Guides",
-    note: "Loaded in memory via BM25",
+    note: "Chunked in memory via BM25",
   },
   {
-    value: "k=6",
-    label: "Top Guides Retrieved",
-    note: "Per notebook / RAG lookup",
+    value: "k=5 / k=3",
+    label: "Budgeted Retrieval",
+    note: "500 tok notebook · 350 tok chat",
   },
   {
-    value: "300s",
-    label: "Chat Cache TTL",
-    note: "Optional Redis, max 50 msgs",
+    value: "v0.27.4",
+    label: "Pyodide WASM",
+    note: "In-browser Python execution",
   },
   {
-    value: "0",
-    label: "Vector DB Services",
-    note: "Zero PyTorch or Chroma",
+    value: "50 MiB",
+    label: "Upload Limit",
+    note: "CSV, XLS & XLSX + 3 samples",
   },
 ];
 
 export const RAG_STAGES: RagStage[] = [
   {
     step: "01",
-    title: "Startup Ingestion",
-    code: "lifespan → asyncio.to_thread(_init_knowledge_sync)",
+    title: "Startup Ingestion & Chunking",
+    code: "lifespan → asyncio.to_thread(_init_knowledge_sync) · max 1,400 chars",
     description:
-      "When FastAPI boots, it reads all 15 .txt guides from backend/knowledge/ off the event loop and indexes them once into process memory. There is no external seeding script or vector database container required.",
+      "When FastAPI boots, it reads all 18 .txt guides from backend/knowledge/ off the event loop and splits them into heading-aligned section chunks (~350 tokens max) once in process memory. Optional pgvector is supported when PGVECTOR_ENABLED=true.",
   },
   {
     step: "02",
-    title: "Tokenization & Stats",
+    title: "Tokenization & Corpus Stats",
     code: 're.compile(r"[a-z0-9_]+")',
     description:
-      "Each guide is lowercased and split into alphanumeric/underscore tokens. The store tracks term frequency per doc (_doc_tokens), document lengths (_doc_lengths), and document frequency across the corpus (_doc_freq).",
+      "Each chunk and document is lowercased and split into alphanumeric/underscore tokens. The store tracks term frequency, chunk/document lengths, tags, and document frequency across the corpus.",
   },
   {
     step: "03",
-    title: "BM25 Ranking",
+    title: "BM25 Ranking & Dedupe",
     code: "k1 = 1.5, b = 0.75 · idf = log(1 + (N - df + 0.5) / (df + 0.5))",
     description:
-      "At query time, search_documents(query, k=6) computes standard Okapi BM25 scores for every guide using exact term overlap weighted by rarity (IDF) and normalized by document length.",
+      "At query time, search_chunks_with_budget() scores chunks with Okapi BM25, caps how many chunks come from the same guide (max_per_doc=2 for notebooks, 1 for chat), and stops once the token budget is reached.",
   },
   {
     step: "04",
-    title: "Context Assembly",
-    code: 'context = "\\n".join(docs)',
+    title: "Grounded Context & Citations",
+    code: "notebook: k=5 (500 tok) · chat: k=3 (350 tok)",
     description:
-      "The top-k ranked guides are joined into plain text and injected straight into the notebook generation prompt so the LLM follows proven ML pipeline patterns instead of improvising.",
+      "Top-ranked sections are assembled with title and section headers and injected directly into notebook and chat prompts—returning lightweight citation metadata alongside grounded snippets.",
   },
 ];
 
@@ -102,6 +102,15 @@ export const QUERY_EXAMPLES = [
     key: '("classification", "tabular")',
     query:
       "classification pipeline tabular data machine learning preprocessing model training evaluation",
+  },
+  {
+    key: '("clustering", "tabular")',
+    query: "clustering unsupervised segmentation kmeans dbscan silhouette pca",
+  },
+  {
+    key: '("anomaly_detection", "tabular")',
+    query:
+      "anomaly detection outlier isolation forest precision recall tabular",
   },
   {
     key: '("regression", "time_series")',
@@ -148,8 +157,18 @@ export const NOTEBOOK_TEMPLATES = [
   },
   {
     type: "computer_vision",
-    sections: "Modular pipeline",
-    highlights: "Image loading, transfer learning, evaluation",
+    sections: "10 sections",
+    highlights: "Image preprocessing, augmentation, model training & eval",
+  },
+  {
+    type: "text_generation",
+    sections: "11 sections",
+    highlights: "Vocabulary, sequence creation, LM architecture & generation",
+  },
+  {
+    type: "default",
+    sections: "10 sections",
+    highlights: "General-purpose EDA, preprocessing, training & evaluation",
   },
 ];
 
@@ -160,10 +179,10 @@ export const STORAGE_STORES: StorageStore[] = [
     title: "PostgreSQL — App Schema",
     owner: "SQLAlchemy 2.0 Async + Alembic (backend/alembic/)",
     stores: [
-      "Projects (capped at 10 per user, scoped by user_id)",
-      "Dataset metadata, upload paths, and profiling summaries",
+      "Projects (capped at 10 per user, scoped by user_id) + share tokens",
+      "Dataset metadata, upload paths, profiling summaries & EDA payloads",
       "Chat sessions & ordered messages (seq_num + client_message_id)",
-      "Notebook versions (up to 10/project) + token usage records",
+      "Versioned notebooks, gallery/share metadata & token usage records",
     ],
     fallback:
       "Also acts as the notebook storage fallback (notebook.content JSON) whenever S3 environment variables are unset.",
@@ -179,7 +198,7 @@ export const STORAGE_STORES: StorageStore[] = [
       "JWKS signing keys exposed at /api/auth/jwks",
     ],
     fallback:
-      "Strictly separated from Alembic migrations so backend schema changes never touch auth tables.",
+      "Strictly separated from Alembic migrations and guarded by scripts/check_schema_ownership.py.",
   },
   {
     id: "s3",
@@ -187,7 +206,7 @@ export const STORAGE_STORES: StorageStore[] = [
     title: "S3 / Tigris Buckets",
     owner: "Presigned PUT / GET URLs (utils/storage.py)",
     stores: [
-      "Raw uploaded CSV and Excel (.xlsx) datasets",
+      "Raw uploaded CSV, XLS, and XLSX datasets (up to 50 MiB)",
       "Generated Jupyter notebook (.ipynb) artifacts",
     ],
     fallback:
@@ -211,19 +230,37 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
   {
     id: "bm25-rag",
     category: "Retrieval",
-    title: "Pure-Python BM25 instead of a vector database",
-    choice: "In-memory BM25 inverted index (rag/vector_store.py)",
-    rejected: "ChromaDB + PyTorch / embedding models",
+    title: "Token-budgeted BM25 chunking by default (optional pgvector)",
+    choice: "In-memory BM25 over section chunks (rag/vector_store.py)",
+    rejected: "Mandatory ChromaDB + PyTorch / embedding containers",
     pros: [
-      "Zero external DB containers, GPUs, or PyTorch dependencies",
-      "Microsecond search latency and instant startup on 15 guides",
-      "Exact matching works great for ML terms like XGBoost, SMOTE, RMSE, or ARIMA",
-      "Idempotent, readable, ~95 lines of Python with zero black boxes",
+      "Zero external DB containers, GPUs, or PyTorch dependencies by default",
+      "Microsecond search latency and instant startup on 18 curated guides",
+      "Section-level chunking + max_per_doc keeps prompts compact and diverse",
+      "Optional pgvector store available behind PGVECTOR_ENABLED=true",
     ],
     cons: [
       "Lexical matching can miss synonyms or paraphrased queries",
       "Re-indexed in each worker process's memory on startup",
-      "Will eventually need hybrid/semantic search if the corpus grows to hundreds of docs",
+      "Semantic/hybrid search requires enabling pgvector and an embedding API",
+    ],
+  },
+  {
+    id: "pyodide-exec",
+    category: "Security",
+    title: "Browser-side Pyodide WASM + opt-in E2B microVMs",
+    choice:
+      "Pyodide v0.27.4 in the browser; server sandbox defaults to disabled",
+    rejected: "Executing LLM-generated Python directly inside FastAPI",
+    pros: [
+      "Zero backend remote-code-execution risk and zero server GPU/RAM cost",
+      "Runs NumPy, Pandas, Matplotlib, Seaborn & scikit-learn right in the tab",
+      "Optional E2B Firecracker microVMs (EXECUTION_SANDBOX_MODE=e2b) when needed",
+    ],
+    cons: [
+      "First run downloads the WASM runtime and Python packages from CDN",
+      "Large datasets or heavy deep learning workloads are bounded by browser RAM",
+      "Opt-in server subprocess mode is strictly for trusted local development",
     ],
   },
   {
@@ -233,7 +270,7 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
     choice: "POST /datasets/presign → browser PUT → POST /datasets/confirm",
     rejected: "Proxying all dataset bytes through FastAPI workers",
     pros: [
-      "Large CSV/XLSX files never consume FastAPI RAM or request timeouts",
+      "Large CSV/XLS/XLSX files never consume FastAPI RAM or request timeouts",
       "Faster uploads directly from the browser to edge object storage",
       "Seamless multipart fallback when S3 credentials aren't configured",
     ],
@@ -253,7 +290,7 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
     pros: [
       "Better-auth stays native and idiomatic with TypeScript + Drizzle",
       "Backend services stay clean with SQLAlchemy 2.0 async + Alembic",
-      "Only one PostgreSQL database to provision, back up, and monitor",
+      "Enforced automatically by scripts/check_schema_ownership.py",
     ],
     cons: [
       "Two migration toolchains to keep straight during schema work",
@@ -282,11 +319,11 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
     id: "async-offload",
     category: "Performance",
     title: "Thread-offloaded pandas profiling off the event loop",
-    choice: "asyncio.to_thread for dataset_analyzer.py & startup ingestion",
+    choice: "asyncio.to_thread for dataset_analyzer, EDA & startup ingestion",
     rejected: "Running blocking pandas/openpyxl calls in async def routes",
     pros: [
       "Prevents one large CSV parse from freezing active SSE chat streams",
-      "No extra Celery/worker fleet required for an MVP deployment",
+      "No extra Celery/worker fleet required for deployment",
       "Keeps deployment simple with a single FastAPI service",
     ],
     cons: [
@@ -297,13 +334,13 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
   {
     id: "sse-streaming",
     category: "Performance",
-    title: "Server-Sent Events (SSE) for live AI chat streaming",
-    choice: "Unidirectional HTTP stream (POST /chat/message/stream)",
-    rejected: "Full-duplex WebSockets",
+    title: "SSE streaming with GZip exclusion & model fallback chain",
+    choice: "POST /chat/message/stream + gemini-3.5-flash-lite & fallbacks",
+    rejected: "Full-duplex WebSockets or single-model hard failures",
     pros: [
-      "Works over standard HTTP/HTTPS, proxies, and CDNs without upgrade issues",
-      "Reuses standard Authorization Bearer headers natively",
-      "Simpler backend lifecycle—no stateful WebSocket connection registry",
+      "Works over standard HTTP/HTTPS with native Bearer auth headers",
+      "GZipMiddleware compresses JSON payloads while excluding text/event-stream",
+      "Automatic fallback across configured Gemini Flash Lite models on errors",
     ],
     cons: [
       "Unidirectional only (client cancels by aborting the fetch request)",
@@ -313,34 +350,17 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
   {
     id: "notebook-fallback",
     category: "Reliability",
-    title: "LLM notebook generation with deterministic template fallback",
+    title: "Versioned notebooks, AI cell healing & template fallback",
     choice: "JSON section prompt → nbformat validation → fallback template",
     rejected: "Returning raw LLM text or failing hard on malformed JSON",
     pros: [
-      "Users always get a valid, openable .ipynb file for Jupyter or Colab",
-      "Defensively strips markdown code fences before JSON parsing",
-      "Section templates enforce consistent ML pipeline ordering",
+      "Users always get a valid .ipynb or .py export for Jupyter or Colab",
+      "AI cell healing (POST /notebook/{id}/heal) fixes execution errors in place",
+      "Versioned storage + revocable public share links and gallery support",
     ],
     cons: [
       "Fallback output is more generic than a successful LLM generation",
       "Errors must be logged carefully so prompt regressions stay visible",
-    ],
-  },
-  {
-    id: "storage-fallback",
-    category: "Reliability",
-    title: "Postgres JSON fallback & no unsandboxed code execution",
-    choice:
-      "Save .ipynb JSON in Postgres without S3; keep execution_service unexposed",
-    rejected: "Requiring S3 locally or running papermill inside FastAPI",
-    pros: [
-      "New contributors can run Omnix locally with just PostgreSQL",
-      "Eliminates remote-code-execution risk from untrusted LLM Python code",
-      "Secrets and other users' files remain completely isolated",
-    ],
-    cons: [
-      "Storing large notebooks in Postgres increases table size over time",
-      "In-browser notebook execution requires wiring a real sandbox (E2B / Modal / Firecracker)",
     ],
   },
 ];
@@ -357,6 +377,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
       { name: "Feature Engineering", file: "feature_engineering.txt" },
       { name: "Model Selection", file: "model_selection.txt" },
       { name: "Model Training", file: "model_training.txt" },
+      { name: "Hyperparameter Tuning", file: "hyperparameter_tuning.txt" },
     ],
   },
   {
@@ -364,6 +385,8 @@ export const GUIDE_GROUPS: GuideGroup[] = [
     guides: [
       { name: "Classification", file: "classification_pipeline.txt" },
       { name: "Regression", file: "regression_pipeline.txt" },
+      { name: "Clustering", file: "clustering_pipeline.txt" },
+      { name: "Anomaly Detection", file: "anomaly_detection_pipeline.txt" },
       { name: "Time Series", file: "time_series_pipeline.txt" },
       { name: "NLP", file: "nlp_pipeline.txt" },
       { name: "Computer Vision", file: "computer_vision_pipeline.txt" },

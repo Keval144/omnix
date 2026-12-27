@@ -1,9 +1,11 @@
 from services.chat_tools import (
     CHAT_TOOLS,
     build_notebook_action_payload,
+    build_tool_router_messages,
     extract_preferences_from_metadata,
     fallback_detect_notebook_preference,
     format_preferences_for_prompt,
+    is_generic_notebook_instruction,
     merge_preferences,
     remove_preferences,
 )
@@ -12,6 +14,7 @@ from services.chat_tools import (
 def test_chat_tools_schema_contains_expected_tools():
     names = {tool["function"]["name"] for tool in CHAT_TOOLS}
     assert names == {
+        "query_dataset",
         "run_dataset_experiment",
         "save_notebook_preference",
         "remove_notebook_preference",
@@ -68,3 +71,45 @@ def test_fallback_detect_notebook_preference():
     )
     assert pref3 is not None
     assert propose3 is False
+
+
+def test_generic_notebook_slop_is_filtered_from_action_payload():
+    assert is_generic_notebook_instruction(
+        "Apply latest user instructions and remembered preferences to the new notebook version."
+    )
+    assert is_generic_notebook_instruction(
+        "Generate a new notebook version incorporating the latest project preferences."
+    )
+    assert not is_generic_notebook_instruction(
+        "Check age column for invalid values (< 10957 or > 43830 days) before converting to years."
+    )
+
+    action = build_notebook_action_payload(
+        next_version=3,
+        preferences=["Drop scaling for XGBoost (tree models do not need StandardScaler)."],
+        summary="Generate a new notebook version incorporating the latest project preferences.",
+        instructions=(
+            "- Drop scaling for XGBoost (tree models do not need StandardScaler).\n"
+            "- Apply latest user instructions and remembered preferences to the new notebook version.\n"
+            "- Check age column for invalid values (< 10957 or > 43830 days)."
+        ),
+    )
+    assert "Apply latest user instructions" not in (action["instructions"] or "")
+    assert "incorporating the latest project preferences" not in action["summary"]
+    lines = (action["instructions"] or "").splitlines()
+    assert len(lines) == 2
+    assert "Drop scaling for XGBoost" in lines[0]
+    assert "Check age column for invalid values" in lines[1]
+
+
+def test_build_tool_router_messages_preserves_prior_turns_and_dedupes_current():
+    history = [
+        {"role": "user", "content": "how many ages are invalid"},
+        {"role": "assistant", "content": "Check age < 10957 or > 43830 days — 0 invalid rows."},
+        {"role": "user", "content": "Add that to next notebook"},
+    ]
+    msgs = build_tool_router_messages("Add that to next notebook", history)
+    assert len(msgs) == 3
+    assert msgs[0]["content"] == "how many ages are invalid"
+    assert "10957" in msgs[1]["content"]
+    assert msgs[2] == {"role": "user", "content": "Add that to next notebook"}
