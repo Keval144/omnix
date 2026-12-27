@@ -5,7 +5,7 @@ import { Button } from "@/components/shadcn-ui/button";
 
 export function Hero() {
   return (
-    <section className="relative flex flex-col items-center justify-center overflow-hidden px-4 py-16 text-center sm:px-6 sm:py-24">
+    <section className="relative flex flex-col items-center justify-center overflow-hidden bg-background px-4 py-16 text-center sm:px-6 sm:py-24">
       <div className="mx-auto max-w-3xl">
         <div className="mb-5 inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground">
           <Sparkles className="h-3.5 w-3.5 text-primary" />

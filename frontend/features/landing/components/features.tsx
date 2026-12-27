@@ -20,7 +20,7 @@ export function FeaturesSection() {
   return (
     <section
       id="features"
-      className="scroll-mt-20 px-4 py-20 sm:px-6 md:py-28 lg:px-12"
+      className="scroll-mt-20 bg-background px-4 py-20 sm:px-6 md:py-28 lg:px-12"
     >
       <div className="mx-auto max-w-6xl">
         <div className="mb-14 max-w-xl sm:mb-16 md:mb-20">

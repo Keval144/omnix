@@ -1,13 +1,14 @@
 import { GithubIcon } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 
 import { Logo } from "@/components/common/logo";
 import { CopyrightYear } from "@/components/layout/copyright-year";
 
 const footerLinks = [
-  { label: "Features", href: "#features" },
-  { label: "Pricing", href: "#pricing" },
-  { label: "How it works", href: "#how-it-works" },
+  { label: "Features", href: "/#features" },
+  { label: "Pricing", href: "/#pricing" },
+  { label: "How it works", href: "/how-it-works" },
   { label: "Sign In", href: "/sign-in" },
   { label: "Get Started", href: "/sign-up" },
 ];
@@ -52,9 +53,9 @@ export function Footer() {
           <ul className="flex flex-wrap gap-4 text-sm font-medium text-muted-foreground md:gap-6">
             {footerLinks.map((link) => (
               <li key={link.label}>
-                <a className="hover:text-foreground" href={link.href}>
+                <Link className="hover:text-foreground" href={link.href}>
                   {link.label}
-                </a>
+                </Link>
               </li>
             ))}
           </ul>

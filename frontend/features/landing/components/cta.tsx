@@ -5,7 +5,7 @@ import { Button } from "@/components/shadcn-ui/button";
 
 export function CTASection() {
   return (
-    <section className="px-4 py-20 sm:px-6 md:py-28 lg:px-12">
+    <section className="bg-background px-4 py-20 sm:px-6 md:py-28 lg:px-12">
       <div className="mx-auto max-w-2xl text-center">
         <h2 className="text-3xl font-light tracking-tight sm:text-4xl md:text-5xl">
           Start exploring <span className="font-medium text-primary">AI</span>

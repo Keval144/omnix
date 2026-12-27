@@ -1,0 +1,2158 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Omnix — Product & Engineering Roadmap</title>
+  <meta name="description" content="Interactive P0 → P3 product & engineering roadmap for Omnix, the AI-powered data science & ML notebook platform." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* ============================================================
+       Omnix Design Tokens (mirrored from frontend/app/globals.css)
+       ============================================================ */
+    :root {
+      --background: oklch(0.988 0.004 145);
+      --foreground: oklch(0.16 0.014 145);
+      --card: oklch(0.995 0.004 145);
+      --card-foreground: oklch(0.18 0.014 145);
+      --popover: oklch(0.995 0.004 145);
+      --primary: oklch(0.6 0.16 149);
+      --primary-foreground: oklch(0.99 0.008 145);
+      --primary-soft: oklch(0.6 0.16 149 / 11%);
+      --primary-ring: oklch(0.6 0.16 149 / 28%);
+      --secondary: oklch(0.965 0.014 145);
+      --secondary-foreground: oklch(0.24 0.018 145);
+      --muted: oklch(0.972 0.01 145);
+      --muted-foreground: oklch(0.46 0.02 145);
+      --accent: oklch(0.955 0.045 149);
+      --accent-foreground: oklch(0.22 0.018 145);
+      --destructive: oklch(0.577 0.245 27.325);
+      --border: oklch(0.89 0.018 145);
+      --border-strong: oklch(0.82 0.026 145);
+      --input: oklch(0.89 0.018 145);
+      --ring: oklch(0.57 0.12 149);
+
+      /* Phase accents harmonized with Omnix chart palette (hues 120–180 + warm amber for P0 urgency) */
+      --p0: oklch(0.62 0.17 38);
+      --p0-bg: oklch(0.62 0.17 38 / 11%);
+      --p0-border: oklch(0.62 0.17 38 / 28%);
+
+      --p1: oklch(0.58 0.16 149);
+      --p1-bg: oklch(0.58 0.16 149 / 12%);
+      --p1-border: oklch(0.58 0.16 149 / 30%);
+
+      --p2: oklch(0.58 0.13 175);
+      --p2-bg: oklch(0.58 0.13 175 / 12%);
+      --p2-border: oklch(0.58 0.13 175 / 30%);
+
+      --p3: oklch(0.56 0.13 245);
+      --p3-bg: oklch(0.56 0.13 245 / 12%);
+      --p3-border: oklch(0.56 0.13 245 / 30%);
+
+      --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+      --font-display: "Syne", "Manrope", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      --radius: 0.9rem;
+      --radius-md: calc(var(--radius) - 2px);
+      --radius-sm: calc(var(--radius) - 5px);
+      --radius-lg: calc(var(--radius) + 4px);
+
+      --shadow-card: 0 1px 2px oklch(0.16 0.014 145 / 5%), 0 6px 20px -12px oklch(0.16 0.014 145 / 12%);
+      --shadow-card-hover: 0 2px 4px oklch(0.16 0.014 145 / 6%), 0 12px 28px -12px oklch(0.58 0.16 149 / 18%);
+      --shadow-float: 0 10px 30px -10px oklch(0.16 0.014 145 / 18%);
+    }
+
+    html.dark {
+      --background: oklch(0.14 0.012 145);
+      --foreground: oklch(0.965 0.01 145);
+      --card: oklch(0.19 0.014 145);
+      --card-foreground: oklch(0.965 0.01 145);
+      --popover: oklch(0.18 0.014 145);
+      --primary: oklch(0.82 0.18 149);
+      --primary-foreground: oklch(0.17 0.012 145);
+      --primary-soft: oklch(0.82 0.18 149 / 12%);
+      --primary-ring: oklch(0.82 0.18 149 / 30%);
+      --secondary: oklch(0.24 0.015 145);
+      --secondary-foreground: oklch(0.965 0.01 145);
+      --muted: oklch(0.23 0.014 145);
+      --muted-foreground: oklch(0.72 0.02 145);
+      --accent: oklch(0.28 0.03 149);
+      --accent-foreground: oklch(0.965 0.01 145);
+      --border: oklch(1 0 0 / 10%);
+      --border-strong: oklch(1 0 0 / 18%);
+      --input: oklch(1 0 0 / 14%);
+      --ring: oklch(0.7 0.12 149);
+
+      --p0: oklch(0.76 0.15 48);
+      --p0-bg: oklch(0.76 0.15 48 / 12%);
+      --p0-border: oklch(0.76 0.15 48 / 30%);
+
+      --p1: oklch(0.82 0.17 149);
+      --p1-bg: oklch(0.82 0.17 149 / 12%);
+      --p1-border: oklch(0.82 0.17 149 / 30%);
+
+      --p2: oklch(0.76 0.14 175);
+      --p2-bg: oklch(0.76 0.14 175 / 12%);
+      --p2-border: oklch(0.76 0.14 175 / 30%);
+
+      --p3: oklch(0.74 0.14 245);
+      --p3-bg: oklch(0.74 0.14 245 / 12%);
+      --p3-border: oklch(0.74 0.14 245 / 30%);
+
+      --shadow-card: 0 1px 0 oklch(1 0 0 / 4%) inset, 0 8px 24px -14px oklch(0 0 0 / 60%);
+      --shadow-card-hover: 0 1px 0 oklch(1 0 0 / 7%) inset, 0 14px 32px -14px oklch(0.82 0.18 149 / 20%);
+      --shadow-float: 0 12px 36px -10px oklch(0 0 0 / 70%);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      font-family: var(--font-sans);
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      background: var(--background);
+      color: var(--foreground);
+    }
+
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--foreground);
+      position: relative;
+      overflow-x: hidden;
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+
+    /* Omnix signature dot grid + soft emerald radial glow */
+    .bg-atmosphere {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .bg-dot-grid {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1px);
+      background-size: 26px 26px;
+      mask-image: radial-gradient(ellipse 80% 58% at 50% 8%, black 20%, transparent 78%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 58% at 50% 8%, black 20%, transparent 78%);
+      opacity: 0.55;
+    }
+
+    .bg-glow {
+      position: absolute;
+      top: -180px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 960px;
+      height: 520px;
+      background: radial-gradient(ellipse at center, var(--primary-soft) 0%, transparent 70%);
+      filter: blur(40px);
+    }
+
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px 24px 80px;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 16px;
+      margin-bottom: 28px;
+      border-radius: 999px;
+      background: color-mix(in oklch, var(--card) 82%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-card);
+      position: sticky;
+      top: 14px;
+      z-index: 30;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      text-decoration: none;
+      color: var(--foreground);
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      background: var(--primary-soft);
+      border: 2px solid var(--primary);
+      color: var(--primary);
+      flex-shrink: 0;
+    }
+
+    .brand-name {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 1.08rem;
+      letter-spacing: -0.05em;
+      line-height: 1;
+    }
+
+    .brand-sub {
+      font-size: 0.72rem;
+      color: var(--muted-foreground);
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      border-left: 1px solid var(--border-strong);
+      padding-left: 10px;
+      margin-left: 2px;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .icon-btn,
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--foreground);
+      border-radius: 999px;
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 7px 13px;
+      cursor: pointer;
+      transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease, transform 0.15s ease;
+    }
+
+    .icon-btn {
+      padding: 7px;
+      width: 34px;
+      height: 34px;
+      justify-content: center;
+    }
+
+    .icon-btn:hover,
+    .pill-btn:hover {
+      border-color: var(--border-strong);
+      background: var(--accent);
+      color: var(--accent-foreground);
+    }
+
+    .pill-btn.primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: transparent;
+    }
+
+    .pill-btn.primary:hover {
+      filter: brightness(1.06);
+      background: var(--primary);
+      color: var(--primary-foreground);
+    }
+
+    .pill-btn:active,
+    .icon-btn:active {
+      transform: scale(0.97);
+    }
+
+    /* Hero Header */
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.9fr);
+      gap: 24px;
+      align-items: stretch;
+      margin-bottom: 24px;
+      animation: fadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .hero-copy {
+      padding: 12px 4px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      border: 1px solid var(--primary-ring);
+      color: var(--primary);
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+
+    .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-soft);
+    }
+
+    h1 {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: clamp(2rem, 4.2vw, 3.25rem);
+      line-height: 0.98;
+      letter-spacing: -0.055em;
+      margin: 0 0 14px;
+    }
+
+    h1 .accent-word {
+      color: var(--primary);
+    }
+
+    .hero-desc {
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: 0.98rem;
+      line-height: 1.6;
+      max-width: 58ch;
+    }
+
+    /* Overall Progress Summary Card */
+    .summary-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .summary-top {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .ring-wrap {
+      position: relative;
+      width: 78px;
+      height: 78px;
+      flex-shrink: 0;
+    }
+
+    .ring-wrap svg {
+      transform: rotate(-90deg);
+      width: 78px;
+      height: 78px;
+    }
+
+    .ring-track {
+      fill: none;
+      stroke: var(--secondary);
+      stroke-width: 7;
+    }
+
+    .ring-fill {
+      fill: none;
+      stroke: var(--primary);
+      stroke-width: 7;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ring-label {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 1.05rem;
+      letter-spacing: -0.04em;
+    }
+
+    .summary-meta h2 {
+      margin: 0 0 4px;
+      font-size: 0.96rem;
+      font-weight: 700;
+    }
+
+    .summary-meta p {
+      margin: 0;
+      font-size: 0.82rem;
+      color: var(--muted-foreground);
+    }
+
+    .summary-meta strong {
+      color: var(--foreground);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .phase-mini-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .phase-mini {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 9px;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.18s ease, transform 0.15s ease, background-color 0.18s ease;
+    }
+
+    .phase-mini:hover {
+      border-color: var(--phase-color);
+      transform: translateY(-1px);
+    }
+
+    .phase-mini.active {
+      border-color: var(--phase-color);
+      background: var(--phase-bg);
+    }
+
+    .phase-mini-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .phase-mini-tag {
+      color: var(--phase-color);
+      font-family: var(--font-mono);
+    }
+
+    .phase-mini-count {
+      color: var(--muted-foreground);
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+    }
+
+    .mini-bar {
+      height: 4px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+
+    .mini-bar > span {
+      display: block;
+      height: 100%;
+      background: var(--phase-color);
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    /* Controls Toolbar */
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      margin-bottom: 24px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-card);
+      animation: fadeUp 0.55s 0.08s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.16s ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--foreground);
+      background: var(--secondary);
+    }
+
+    .tab-btn.active {
+      color: var(--primary-foreground);
+      background: var(--primary);
+      border-color: transparent;
+    }
+
+    .tab-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: currentColor;
+      opacity: 0.85;
+    }
+
+    .controls-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      justify-content: flex-end;
+      min-width: 240px;
+    }
+
+    .search-box {
+      position: relative;
+      flex: 1;
+      max-width: 260px;
+      min-width: 170px;
+    }
+
+    .search-box svg {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted-foreground);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 7px 12px 7px 34px;
+      border-radius: 999px;
+      border: 1px solid var(--input);
+      background: var(--muted);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      outline: none;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+    }
+
+    .search-input:focus {
+      border-color: var(--ring);
+      background: var(--card);
+      box-shadow: 0 0 0 3px var(--primary-soft);
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--muted);
+      border: 1px solid var(--border);
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-family: var(--font-sans);
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s ease;
+    }
+
+    .seg-btn.active {
+      background: var(--card);
+      color: var(--foreground);
+      box-shadow: 0 1px 2px oklch(0 0 0 / 12%);
+    }
+
+    /* Phase Sections (Timeline View) */
+    .timeline-view {
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .phase-section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      box-shadow: var(--shadow-card);
+      animation: fadeUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .phase-header {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 18px;
+      padding-bottom: 16px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .phase-header > div:first-child {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .phase-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+
+    .phase-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--phase-color);
+      background: var(--phase-bg);
+      border: 1px solid var(--phase-border);
+    }
+
+    .phase-duration {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--muted-foreground);
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--muted);
+      border: 1px solid var(--border);
+    }
+
+    .phase-title {
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 1.32rem;
+      letter-spacing: -0.04em;
+      margin: 0;
+    }
+
+    .phase-goal {
+      margin: 0;
+      font-size: 0.87rem;
+      color: var(--muted-foreground);
+      line-height: 1.5;
+    }
+
+    .phase-progress-wrap {
+      min-width: 150px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+    }
+
+    .phase-progress-label {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--muted-foreground);
+    }
+
+    .phase-progress-label strong {
+      color: var(--foreground);
+    }
+
+    .phase-bar {
+      width: 150px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--secondary);
+      overflow: hidden;
+    }
+
+    .phase-bar > span {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--phase-color);
+      transition: width 0.35s ease;
+    }
+
+    /* Roadmap Item Cards */
+    .items-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+      gap: 12px;
+    }
+
+    .item-card {
+      position: relative;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s ease, background-color 0.2s ease;
+    }
+
+    .item-card:hover {
+      border-color: var(--phase-border);
+      background: var(--card);
+      box-shadow: var(--shadow-card-hover);
+      transform: translateY(-1px);
+    }
+
+    .item-card.done {
+      border-color: color-mix(in oklch, var(--primary) 35%, var(--border));
+      background: color-mix(in oklch, var(--primary-soft) 55%, var(--muted));
+    }
+
+    .item-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 11px;
+    }
+
+    .check-btn {
+      width: 21px;
+      height: 21px;
+      margin-top: 2px;
+      border-radius: 6px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--card);
+      color: var(--primary-foreground);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      cursor: pointer;
+      padding: 0;
+      transition: all 0.16s ease;
+    }
+
+    .check-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .item-card.done .check-btn {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .check-btn svg {
+      opacity: 0;
+      transform: scale(0.7);
+      transition: all 0.15s ease;
+    }
+
+    .item-card.done .check-btn svg {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .item-body {
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+
+    .item-title {
+      font-weight: 700;
+      font-size: 0.92rem;
+      line-height: 1.35;
+      color: var(--foreground);
+      margin: 0 0 4px;
+      transition: color 0.15s ease;
+    }
+
+    .item-card.done .item-title {
+      text-decoration: line-through;
+      text-decoration-color: color-mix(in oklch, var(--primary) 65%, transparent);
+      color: var(--muted-foreground);
+    }
+
+    .item-summary {
+      margin: 0;
+      font-size: 0.81rem;
+      line-height: 1.52;
+      color: var(--muted-foreground);
+    }
+
+    .expand-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted-foreground);
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.2s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .expand-btn:hover {
+      background: var(--secondary);
+      color: var(--foreground);
+    }
+
+    .item-card.expanded .expand-btn {
+      transform: rotate(180deg);
+    }
+
+    .item-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-left: 32px;
+    }
+
+    .tag {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted-foreground);
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .tag.impact {
+      font-family: var(--font-sans);
+      font-weight: 600;
+      color: var(--phase-color);
+      background: var(--phase-bg);
+      border-color: var(--phase-border);
+    }
+
+    .item-details {
+      display: none;
+      margin-left: 32px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border-strong);
+      font-size: 0.8rem;
+      line-height: 1.55;
+      color: var(--muted-foreground);
+    }
+
+    .item-card.expanded .item-details {
+      display: block;
+      animation: fadeIn 0.2s ease both;
+    }
+
+    .detail-label {
+      font-size: 0.69rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--foreground);
+      margin-bottom: 5px;
+    }
+
+    /* Interactive Sandbox Decision Switch (P3) */
+    .option-switch {
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--card);
+      overflow: hidden;
+    }
+
+    .option-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-bottom: 1px solid var(--border);
+      background: var(--muted);
+    }
+
+    .option-tab {
+      border: none;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-family: var(--font-sans);
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 8px 10px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .option-tab.active {
+      background: var(--card);
+      color: var(--primary);
+      box-shadow: 0 -2px 0 var(--primary) inset;
+    }
+
+    .option-panel {
+      padding: 10px 12px;
+      font-size: 0.78rem;
+      line-height: 1.5;
+    }
+
+    .option-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .opt-pill {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 7px;
+      font-size: 0.7rem;
+    }
+
+    .opt-pill span {
+      display: block;
+      color: var(--muted-foreground);
+      font-size: 0.65rem;
+    }
+
+    .opt-pill strong {
+      color: var(--foreground);
+      font-family: var(--font-mono);
+    }
+
+    /* Kanban View */
+    .kanban-view {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(250px, 1fr));
+      gap: 14px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+    }
+
+    .kanban-col {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 260px;
+    }
+
+    .kanban-col-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .kanban-col-title {
+      font-family: var(--font-display);
+      font-size: 0.96rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin: 4px 0 0;
+    }
+
+    .kanban-col .items-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .kanban-col .item-tags {
+      padding-left: 0;
+    }
+
+    .kanban-col .item-details {
+      margin-left: 0;
+    }
+
+    /* Success Metrics Section */
+    .metrics-section {
+      margin-top: 32px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .metrics-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .metrics-head h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 1.2rem;
+      letter-spacing: -0.035em;
+    }
+
+    .metrics-head span {
+      font-size: 0.8rem;
+      color: var(--muted-foreground);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--muted);
+      color: var(--muted-foreground);
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody tr {
+      transition: background-color 0.16s ease, opacity 0.16s ease;
+    }
+
+    tbody tr:hover {
+      background: var(--muted);
+    }
+
+    tbody tr.dimmed {
+      opacity: 0.4;
+    }
+
+    tbody tr.highlighted {
+      background: var(--phase-bg);
+    }
+
+    /* Empty state */
+    .empty-state {
+      text-align: center;
+      padding: 46px 20px;
+      background: var(--card);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-lg);
+      color: var(--muted-foreground);
+    }
+
+    .empty-state h3 {
+      margin: 0 0 6px;
+      color: var(--foreground);
+      font-family: var(--font-display);
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 32px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.78rem;
+      color: var(--muted-foreground);
+    }
+
+    footer code {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 6px;
+      color: var(--foreground);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 50;
+      background: var(--foreground);
+      color: var(--background);
+      padding: 10px 15px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      box-shadow: var(--shadow-float);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(12px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @media (max-width: 900px) {
+      .hero {
+        grid-template-columns: 1fr;
+      }
+      .kanban-view {
+        grid-template-columns: repeat(4, 285px);
+      }
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding: 14px 14px 60px;
+      }
+      .brand-sub {
+        display: none;
+      }
+      .topbar {
+        border-radius: var(--radius-lg);
+      }
+      .phase-mini-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .items-grid {
+        grid-template-columns: 1fr;
+      }
+      .phase-header {
+        flex-wrap: wrap;
+      }
+      .phase-progress-wrap {
+        align-items: flex-start;
+      }
+      .controls-right {
+        justify-content: stretch;
+      }
+      .search-box {
+        max-width: none;
+      }
+      .pill-btn .btn-label {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-atmosphere" aria-hidden="true">
+    <div class="bg-dot-grid"></div>
+    <div class="bg-glow"></div>
+  </div>
+
+  <div class="container">
+    <!-- Sticky Top Bar -->
+    <header class="topbar">
+      <a class="brand" href="#top">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3L4 7.5v9L12 21l8-4.5v-9L12 3z" />
+            <circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <span class="brand-name">Omnix</span>
+        <span class="brand-sub">Product & Engineering Roadmap</span>
+      </a>
+
+      <div class="topbar-actions">
+        <button class="pill-btn" id="copyMdBtn" type="button" title="Copy updated roadmap checklist as Markdown">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+          <span class="btn-label">Copy Markdown</span>
+        </button>
+        <button class="pill-btn" id="resetBtn" type="button" title="Reset all completion checkboxes">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          <span class="btn-label">Reset</span>
+        </button>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
+          <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Hero + Live Progress Ring -->
+    <section class="hero" id="top">
+      <div class="hero-copy">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          ROI-Ordered Execution Plan
+        </div>
+        <h1>Omnix <span class="accent-word">Roadmap</span></h1>
+        <p class="hero-desc">
+          A pragmatic, phased roadmap prioritizing high-impact improvements that work within the current Next.js&nbsp;16 + FastAPI + BM25 stack before taking on sandboxed compute infrastructure. Check off tasks as they ship — progress saves automatically in your browser.
+        </p>
+      </div>
+
+      <aside class="summary-card" aria-label="Overall progress">
+        <div class="summary-top">
+          <div class="ring-wrap">
+            <svg viewBox="0 0 80 80">
+              <circle class="ring-track" cx="40" cy="40" r="33"></circle>
+              <circle class="ring-fill" id="ringFill" cx="40" cy="40" r="33" stroke-dasharray="207.35" stroke-dashoffset="207.35"></circle>
+            </svg>
+            <div class="ring-label" id="ringLabel">0%</div>
+          </div>
+          <div class="summary-meta">
+            <h2>Overall Completion</h2>
+            <p><strong id="doneCount">0</strong> of <strong id="totalCount">22</strong> milestones shipped</p>
+            <p style="margin-top:4px;font-size:0.75rem;">Click any card to expand details &amp; file paths.</p>
+          </div>
+        </div>
+        <div class="phase-mini-grid" id="phaseMiniGrid"></div>
+      </aside>
+    </section>
+
+    <!-- Controls Toolbar -->
+    <nav class="controls" aria-label="Roadmap filters and view controls">
+      <div class="filter-group" id="phaseTabs" role="tablist"></div>
+
+      <div class="controls-right">
+        <div class="search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input id="searchInput" class="search-input" type="search" placeholder="Search tasks, files, APIs…" aria-label="Search roadmap items" />
+        </div>
+
+        <div class="segmented" role="group" aria-label="Filter by completion status">
+          <button class="seg-btn active" data-status="all" type="button">All</button>
+          <button class="seg-btn" data-status="pending" type="button">Pending</button>
+          <button class="seg-btn" data-status="done" type="button">Done</button>
+        </div>
+
+        <div class="segmented" role="group" aria-label="Layout view mode">
+          <button class="seg-btn active" data-view="timeline" type="button">Timeline</button>
+          <button class="seg-btn" data-view="kanban" type="button">Kanban</button>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Dynamic Roadmap Container -->
+    <main id="roadmapRoot"></main>
+
+    <!-- Success Metrics Table -->
+    <section class="metrics-section" aria-labelledby="metricsHeading">
+      <div class="metrics-head">
+        <h2 id="metricsHeading">Success Metrics to Track</h2>
+        <span>Synced with active phase filter</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:90px;">Phase</th>
+              <th>Metric</th>
+              <th>Target Direction</th>
+            </tr>
+          </thead>
+          <tbody id="metricsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      <div>Source: <code>docs/roadmap.md</code> · Theme tokens: <code>frontend/app/globals.css</code></div>
+      <div>Local state key: <code>omnix-roadmap-progress-v1</code></div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const STORAGE_KEY = "omnix-roadmap-progress-v1";
+    const THEME_KEY = "omnix-roadmap-theme";
+    const SANDBOX_KEY = "omnix-roadmap-sandbox-choice";
+
+    const PHASES = [
+      {
+        id: "P0",
+        label: "P0",
+        name: "Fix Trust, Blockers & Dead Ends",
+        duration: "1–2 Days",
+        goal: "Stop losing users to broken nav, inaccurate copy, and the 5-project dead end.",
+        colorVar: "var(--p0)",
+        bgVar: "var(--p0-bg)",
+        borderVar: "var(--p0-border)",
+        items: [
+          {
+            id: "p0-seo",
+            title: "Fix landing page SEO & messaging mismatch",
+            summary: "Describe the real AI data-science & ML notebook platform, not note-taking.",
+            files: ["frontend/app/layout.tsx", "frontend/app/page.tsx"],
+            impact: "Trust",
+            detail: "Align OpenGraph, Twitter card, meta description, and page title with dataset analysis and ML notebook generation instead of 'class notes, meetings, and research'."
+          },
+          {
+            id: "p0-nav",
+            title: "Fix header & footer navigation",
+            summary: "Add real section IDs (#features, #pricing, #how-it-works) and uncomment/curate footer links.",
+            files: ["frontend/components/layout/header.tsx", "footer.tsx"],
+            impact: "Navigation",
+            detail: "Replace dead '#' hrefs with working anchor links and clean up commented/placeholder footer routes so first-time visitors can explore the product cleanly."
+          },
+          {
+            id: "p0-stats",
+            title: "Make stats & README honest",
+            summary: "Replace '50+ RAG sources' with accurate counts (15 curated ML guides) and update readme.md to reflect BM25 + Gemini.",
+            files: ["stats.tsx", "pricing.tsx", "readme.md"],
+            impact: "Accuracy",
+            detail: "Ensure public copy reflects the real stack: pure-Python in-memory BM25 over backend/knowledge/ (15 guides) and gemini-3.8-flash instead of ChromaDB + Qwen3-235b."
+          },
+          {
+            id: "p0-theme",
+            title: "Unify theme border radius & monospace font",
+            summary: "Match --radius across :root and .dark; load a crisp monospace font (JetBrains Mono or Geist Mono) for code blocks.",
+            files: ["frontend/app/globals.css"],
+            impact: "Polish",
+            detail: "Currently :root uses 0.9rem while .dark uses 0.5rem, causing visual shifts on theme toggle. Loading a dedicated mono font sharpens code snippets and notebook previews."
+          },
+          {
+            id: "p0-crud",
+            title: "Add Project Delete & Rename",
+            summary: "Users hitting MAX_CHATS = 5 must be able to manage and remove projects.",
+            files: ["backend/routers/project_routes.py", "backend/services/project_service.py", "frontend/features/dashboard/"],
+            impact: "Unblocker",
+            detail: "Add ownership-scoped PATCH /projects/{project_id} and DELETE /projects/{project_id} routes plus dashboard actions so returning users are never permanently locked at 5 projects."
+          },
+          {
+            id: "p0-avatar",
+            title: "Remove misleading avatar fallback",
+            summary: "Use authenticated user's image/initials instead of hardcoded /pfp.jpg.",
+            files: ["chat-message.tsx"],
+            impact: "Polish",
+            detail: "Pull the real Better-auth user avatar URL and fall back cleanly to deterministic initials styled with Omnix's emerald accent."
+          },
+          {
+            id: "p0-sse-framing",
+            title: "JSON-encode SSE stream deltas",
+            summary: "Emit typed JSON frames instead of raw data: {chunk} so Markdown newlines never corrupt streams.",
+            files: ["backend/services/chat_service.py", "frontend/lib/hooks/use-chat.ts"],
+            impact: "Reliability",
+            detail: "Replace raw SSE text chunks with data: {\"type\":\"delta\",\"text\":\"...\"} so literal \\n\\n breaks never drop lines or collide with JSON metadata detection."
+          },
+          {
+            id: "p0-stream-safety",
+            title: "Harden create_message_stream idempotency, locking & billing",
+            summary: "Prevent duplicate retry errors, seq_num races, and zero-token logging on aborted streams.",
+            files: ["backend/services/chat_service.py"],
+            impact: "Integrity",
+            detail: "Check client_message_id before insert, allocate seq_num atomically with UPDATE ... RETURNING (or FOR UPDATE), and bill actual consumed tokens when streams fail or cancel."
+          },
+          {
+            id: "p0-jwks-fix",
+            title: "Fix JWKS fallback, refresh lock & email collision",
+            summary: "Use settings.resolved_jwks_url, prevent cache stampedes, and refresh on unknown kid.",
+            files: ["backend/utils/auth.py"],
+            impact: "Security",
+            detail: "Prevent 401 'JWKS not configured' when BETTER_AUTH_JWKS_URL relies on its computed fallback, guard JWKS fetches with asyncio.Lock, and remove shared DEV_USER_EMAIL fallback."
+          },
+          {
+            id: "p0-rate-errors",
+            title: "Wire per-user rate limiter & LLM error classifier",
+            summary: "Activate unwired throttling and error classification modules on expensive routes.",
+            files: ["backend/utils/rate_limiter.py", "backend/utils/error_handlers.py", "backend/routers/"],
+            impact: "Security",
+            detail: "Enforce Redis-backed per-user_id limits on /chat/message*, /notebook/generate, and /datasets/* (fixing cost = max(1, rate // per)) and map 429/401/timeout errors instead of returning 502."
+          }
+        ]
+      },
+      {
+        id: "P1",
+        label: "P1",
+        name: "The 10x Workspace Leap",
+        duration: "1–2 Weeks",
+        goal: "Turn Omnix from 'chat box + blind download' into a visual, trustworthy data-science workspace with zero new infra.",
+        colorVar: "var(--p1)",
+        bgVar: "var(--p1-bg)",
+        borderVar: "var(--p1-border)",
+        items: [
+          {
+            id: "p1-inspector",
+            title: "Dataset Inspector Drawer / Tab",
+            summary: "Render the already-computed dataset.summary inside the chat workspace sidebar/drawer.",
+            files: ["dataset_analyzer.py", "frontend/features/chat/"],
+            impact: "High ROI",
+            detail: "Surface rows, columns, column_types, missing_values, sample_rows, problem_type, domain, and complexity directly next to the chat without recomputing anything."
+          },
+          {
+            id: "p1-viewer",
+            title: "In-Browser Notebook Viewer",
+            summary: "Add GET /notebook/{notebook_id} and GET /notebook/project/{project_id}, rendering .ipynb markdown + syntax-highlighted code cells.",
+            files: ["backend/routers/notebook_routes.py", "frontend/features/chat/"],
+            impact: "Core UX",
+            detail: "Let users inspect every generated cell with one-click copy per cell before downloading, transforming Omnix from a blind download flow into a transparent workspace."
+          },
+          {
+            id: "p1-history",
+            title: "Notebook Version History UI",
+            summary: "Surface the up to 10 stored versions per project so users can compare or re-download older generations.",
+            files: ["backend/services/notebook_service.py", "frontend/features/chat/"],
+            impact: "Retention",
+            detail: "Expose version timestamps, target column metadata, and quick preview/download actions for each stored snapshot."
+          },
+          {
+            id: "p1-options",
+            title: "Target Column & Generation Options",
+            summary: "Let users pick the target column, problem type override, and optional instructions before generating a notebook.",
+            files: ["POST /notebook/generate", "frontend/features/chat/"],
+            impact: "Quality",
+            detail: "Replaces blindly guessing df.columns[-1] with explicit controls backed by the dataset summary schema."
+          },
+          {
+            id: "p1-chat-ux",
+            title: "Chat UX Polish",
+            summary: "Auto-growing <Textarea>, platform-aware shortcut hint (Ctrl+K / ⌘K), Stop Generation (AbortController), Copy Message / Copy Code Block, and Retry on error.",
+            files: ["frontend/features/chat/components/"],
+            impact: "Feel",
+            detail: "Tighten every everyday interaction in the SSE streaming chat so long analytical prompts and code snippets feel effortless."
+          },
+          {
+            id: "p1-landing",
+            title: "Landing Page Upgrade",
+            summary: "Add a framed product preview / sample notebook showcase in the hero and a 3-step visual workflow (Upload → Chat → Inspect & Export).",
+            files: ["frontend/features/landing/"],
+            impact: "Conversion",
+            detail: "Show the product immediately above the fold so visitors instantly grasp what an Omnix-generated notebook looks like."
+          },
+          {
+            id: "p1-samples",
+            title: "1-Click Sample Datasets",
+            summary: "Seed 2–3 public datasets (Titanic, Housing Prices, Customer Churn) so new users hit the 'aha!' moment without uploading a file first.",
+            files: ["backend/services/dataset_service.py", "frontend/features/dashboard/"],
+            impact: "Activation",
+            detail: "Drives time-to-first-notebook under 60 seconds and eliminates the blank-state upload friction."
+          },
+          {
+            id: "p1-stream-perf",
+            title: "Eliminate SSE streaming render churn",
+            summary: "Batch token updates via requestAnimationFrame, hoist useSession(), and defer syntax highlighting.",
+            files: ["frontend/lib/hooks/use-chat.ts", "chat-message.tsx", "markdown-content.tsx", "chat-area.tsx"],
+            impact: "Performance",
+            detail: "Stop re-parsing/highlighting the full Markdown AST per token, hide the duplicate 'Thinking' spinner once tokens arrive, and abort stale history requests when switching projects."
+          },
+          {
+            id: "p1-db-ssl-pools",
+            title: "Respect DB sslmode & tune connection pools",
+            summary: "Stop hardcoding ssl=True and right-size SQLAlchemy + Drizzle pools for horizontal scaling.",
+            files: ["backend/db/session.py", "backend/constants.py", "frontend/lib/db.ts"],
+            impact: "Efficiency",
+            detail: "Respect sslmode from DATABASE_URL so local Docker Postgres works cleanly, and reduce combined per-instance connection footprints (currently up to 50) for PgBouncer/serverless deployments."
+          },
+          {
+            id: "p1-cache-cleanup",
+            title: "Fix Redis cache dead writes & duplicate invalidation",
+            summary: "Read from session cache in GET /chat/messages and stop double-invalidating per POST.",
+            files: ["backend/routers/chat_routes.py", "backend/utils/chat_cache.py"],
+            impact: "Efficiency",
+            detail: "Eliminate redundant invalidation calls in POST /chat/message, actually use get_cached_session_messages (or drop dead writes), and replace fixed limit invalidation with a session version key."
+          },
+          {
+            id: "p1-token-accounting",
+            title: "Atomic token accounting & provider usage",
+            summary: "Add UNIQUE(user_id, project_id) upsert and use provider-reported token usage.",
+            files: ["backend/models/token.py", "backend/services/token_service.py", "backend/llm/iflow_client.py"],
+            impact: "Integrity",
+            detail: "Replace read-modify-write token updates with INSERT ... ON CONFLICT DO UPDATE and read response usage (plus stream_options.include_usage) instead of running tiktoken synchronously on the event loop."
+          },
+          {
+            id: "p1-io-offload",
+            title: "Offload sync sample I/O & redirect S3 downloads",
+            summary: "Move read_bytes/open off the event loop and redirect downloads to presigned URLs.",
+            files: ["backend/services/dataset_service.py", "backend/routers/dataset_routes.py", "backend/routers/notebook_routes.py"],
+            impact: "Efficiency",
+            detail: "Wrap synchronous sample file I/O in asyncio.to_thread and avoid proxying up to 50 MiB S3 downloads through FastAPI workers."
+          }
+        ]
+      },
+      {
+        id: "P2",
+        label: "P2",
+        name: "Growth, Sharing & Power-User Export",
+        duration: "2–4 Weeks",
+        goal: "Enable sharing, better code portability, and cleaner knowledge quality.",
+        colorVar: "var(--p2)",
+        bgVar: "var(--p2-bg)",
+        borderVar: "var(--p2-border)",
+        items: [
+          {
+            id: "p2-share",
+            title: "Read-only Share Links",
+            summary: "Publicly viewable link for a generated notebook + dataset summary (read-only, revocable) to drive organic sharing.",
+            files: ["backend/routers/notebook_routes.py", "frontend/app/"],
+            impact: "Growth",
+            detail: "Supports team review and social sharing with token-based revocation and zero auth friction for readers."
+          },
+          {
+            id: "p2-py-export",
+            title: "Export as .py Script",
+            summary: "Convert generated .ipynb cells into a clean, runnable Python script alongside .ipynb.",
+            files: ["backend/services/notebook_service.py"],
+            impact: "Portability",
+            detail: "Markdown cells become commented sections; code cells stay properly ordered with imports consolidated at the top."
+          },
+          {
+            id: "p2-rag",
+            title: "Knowledge Base Expansion & Citations",
+            summary: "Expand backend/knowledge/ beyond 15 guides, add metadata tags for better BM25 retrieval, and show which ML guides informed an answer.",
+            files: ["backend/knowledge/", "backend/rag/vector_store.py"],
+            impact: "Grounding",
+            detail: "Inline source chips in chat responses build user trust and make RAG retrieval quality observable."
+          },
+          {
+            id: "p2-dashboard",
+            title: "Dashboard Search, Filter & Status Badges",
+            summary: "Filter projects by dataset/notebook status; replace raw truncation with proper pagination.",
+            files: ["frontend/features/dashboard/"],
+            impact: "Usability",
+            detail: "Helps power users stay organized once project deletion raises practical workspace usage."
+          },
+          {
+            id: "p2-schema",
+            title: "Single Source of Truth for DB Schema",
+            summary: "Document and enforce schema ownership between Drizzle (auth tables) and Alembic (app tables) with CI checks to prevent drift.",
+            files: ["frontend/drizzle/", "backend/alembic/"],
+            impact: "Reliability",
+            detail: "Automated checks prevent Alembic autogenerate from touching Better-auth tables or vice versa."
+          },
+          {
+            id: "p2-prompts-ctx",
+            title: "Structured multi-turn messages[] & token budget",
+            summary: "Pass real role-based chat turns, enforce MAX_CONTEXT_TOKENS, and parameterize LLM temperature.",
+            files: ["backend/prompts/chat_prompts.py", "backend/llm/iflow_client.py"],
+            impact: "Quality",
+            detail: "Replace flattened 'USER: / ASSISTANT:' text with structured messages[] to improve adherence, prevent role-spoofing, and boost prompt caching; use temperature 0.0 for notebooks and 0.3–0.5 for chat."
+          },
+          {
+            id: "p2-observability",
+            title: "Readiness probe, structured logs & stuck-dataset recovery",
+            summary: "Add /ready DB/Redis checks, request-ID JSON logs, and cleanup for orphaned processing datasets.",
+            files: ["backend/main.py", "backend/services/dataset_service.py"],
+            impact: "Reliability",
+            detail: "Ensure restarts never leave datasets permanently stuck in processing and production failures are traceable across API, DB, and LLM calls."
+          },
+          {
+            id: "p2-deps-ui",
+            title: "Dependency pinning & UI primitive consolidation",
+            summary: "Pin backend deps, drop unused papermill from the web API, and consolidate on @base-ui/react.",
+            files: ["backend/requirements.txt", "frontend/package.json", "dropdown-menu.tsx", "scroll-area.tsx"],
+            impact: "Hygiene",
+            detail: "Migrate the last 2 Radix imports (dropdown-menu.tsx, scroll-area.tsx) to @base-ui/react so radix-ui and @radix-ui/react-scroll-area can be removed."
+          },
+          {
+            id: "p2-sync-httpx",
+            title: "Reuse sync HTTP client on retries",
+            summary: "Move httpx.Client outside the retry loop in IFlowClient.generate().",
+            files: ["backend/llm/iflow_client.py"],
+            impact: "Efficiency",
+            detail: "Avoid recreating TCP/TLS connections on every retry attempt in the synchronous fallback path."
+          }
+        ]
+      },
+      {
+        id: "P3",
+        label: "P3",
+        name: "Breaking the Execution Ceiling",
+        duration: "1–2+ Months",
+        goal: "Safely unlock true notebook execution and agentic data science.",
+        colorVar: "var(--p3)",
+        bgVar: "var(--p3-bg)",
+        borderVar: "var(--p3-border)",
+        items: [
+          {
+            id: "p3-sandbox",
+            title: "Sandboxed Execution (Choose One)",
+            summary: "Execute generated Python notebooks safely without ever running untrusted code inside the FastAPI process.",
+            files: ["backend/services/execution_service.py"],
+            impact: "Strategic",
+            detail: "Never expose the existing papermill execution_service.py without real isolation. Compare the two candidate architectures below:",
+            hasSandboxSwitch: true
+          },
+          {
+            id: "p3-self-heal",
+            title: "Self-Healing Notebook Loop",
+            summary: "Execute generated notebook inside the sandbox → capture cell errors → feed traceback to LLM → patch and re-run until clean.",
+            files: ["backend/services/execution_service.py", "backend/services/notebook_service.py"],
+            impact: "Agentic",
+            detail: "Turns one-shot code generation into verified, runnable ML pipelines with automatic exception repair."
+          },
+          {
+            id: "p3-charts",
+            title: "Inline Charts & Metrics Dashboard",
+            summary: "Persist rendered PNG/SVG/Plotly outputs from executed cells directly in the browser viewer.",
+            files: ["frontend/features/chat/", "backend/models/notebook.py"],
+            impact: "Visual",
+            detail: "Pairs cell code with confusion matrices, ROC curves, feature importance plots, and evaluation metrics."
+          },
+          {
+            id: "p3-pgvector",
+            title: "Semantic Vector Search (Optional)",
+            summary: "Migrate from in-memory BM25 to pgvector inside the existing PostgreSQL database if/when users upload custom documents per project.",
+            files: ["backend/rag/", "backend/alembic/"],
+            impact: "Optional",
+            detail: "Keep BM25 while the curated knowledge base is small; adopt pgvector only when multi-tenant document RAG justifies embeddings."
+          }
+        ]
+      }
+    ];
+
+    const METRICS = [
+      { phase: "P0", metric: "Landing → Sign-up conversion", target: "Up (accurate messaging + working nav + preview)" },
+      { phase: "P0", metric: "Returning users blocked at 5 projects", target: "0 (delete/rename unblocks)" },
+      { phase: "P1", metric: "Time to first notebook generated", target: "Under 60 seconds (via sample datasets)" },
+      { phase: "P1", metric: "% of generated notebooks viewed in-browser", target: ">70%" },
+      { phase: "P2", metric: "Share link creation & referral sign-ups", target: "Track baseline → iterate" },
+      { phase: "P3", metric: "% of generated notebooks executing with zero errors", target: ">90%" }
+    ];
+
+    const SANDBOX_OPTIONS = {
+      A: {
+        title: "Option A — Pyodide (WebAssembly in browser)",
+        desc: "Runs Python directly inside the user's browser tab. Zero backend RCE risk and zero GPU/compute bill. Best for small CSVs (<20 MB) using pandas, scikit-learn, and matplotlib.",
+        risk: "None (client)",
+        cost: "$0 / run",
+        scale: "<20 MB CSV"
+      },
+      B: {
+        title: "Option B — Isolated Cloud Sandbox (E2B / Modal)",
+        desc: "Full Python ML ecosystem inside ephemeral microVMs or containers with hard timeouts, memory caps, and zero secret access. Handles larger datasets and heavy libraries.",
+        risk: "Contained",
+        cost: "Usage-based",
+        scale: "Full ML stack"
+      }
+    };
+
+    // State
+    let completed = loadJSON(STORAGE_KEY, {});
+    let expanded = {};
+    let activePhase = "ALL";
+    let statusFilter = "all";
+    let viewMode = "timeline";
+    let searchQuery = "";
+    let sandboxChoice = localStorage.getItem(SANDBOX_KEY) || "A";
+
+    function loadJSON(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function saveCompleted() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(completed));
+      } catch {}
+    }
+
+    // Theme handling
+    function applyTheme(mode) {
+      const html = document.documentElement;
+      if (mode === "light") {
+        html.classList.remove("dark");
+      } else {
+        html.classList.add("dark");
+      }
+      const icon = document.getElementById("themeIcon");
+      if (mode === "light") {
+        icon.innerHTML = `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`;
+      } else {
+        icon.innerHTML = `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`;
+      }
+      try {
+        localStorage.setItem(THEME_KEY, mode);
+      } catch {}
+    }
+
+    const savedTheme = (() => {
+      try { return localStorage.getItem(THEME_KEY); } catch { return null; }
+    })();
+    applyTheme(savedTheme || "dark");
+
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const isDark = document.documentElement.classList.contains("dark");
+      applyTheme(isDark ? "light" : "dark");
+    });
+
+    // Toast helper
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2100);
+    }
+
+    // Helpers
+    function escapeHTML(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function itemMatches(item) {
+      const isDone = !!completed[item.id];
+      if (statusFilter === "done" && !isDone) return false;
+      if (statusFilter === "pending" && isDone) return false;
+      if (!searchQuery) return true;
+      const q = searchQuery.toLowerCase();
+      const hay = [
+        item.title,
+        item.summary,
+        item.detail,
+        item.impact,
+        ...(item.files || [])
+      ].join(" ").toLowerCase();
+      return hay.includes(q);
+    }
+
+    function phaseCounts(phase) {
+      const total = phase.items.length;
+      const done = phase.items.filter(i => completed[i.id]).length;
+      return { total, done, pct: total ? Math.round((done / total) * 100) : 0 };
+    }
+
+    function renderSummary() {
+      const allItems = PHASES.flatMap(p => p.items);
+      const total = allItems.length;
+      const done = allItems.filter(i => completed[i.id]).length;
+      const pct = total ? Math.round((done / total) * 100) : 0;
+
+      document.getElementById("doneCount").textContent = done;
+      document.getElementById("totalCount").textContent = total;
+      document.getElementById("ringLabel").textContent = `${pct}%`;
+
+      const circ = 2 * Math.PI * 33;
+      const fill = document.getElementById("ringFill");
+      fill.setAttribute("stroke-dasharray", circ.toFixed(2));
+      fill.setAttribute("stroke-dashoffset", (circ * (1 - pct / 100)).toFixed(2));
+
+      const miniGrid = document.getElementById("phaseMiniGrid");
+      miniGrid.innerHTML = PHASES.map(p => {
+        const c = phaseCounts(p);
+        const isActive = activePhase === p.id;
+        return `
+          <button
+            type="button"
+            class="phase-mini ${isActive ? "active" : ""}"
+            data-phase-jump="${p.id}"
+            style="--phase-color:${p.colorVar}; --phase-bg:${p.bgVar};"
+            title="Filter to ${p.id}: ${escapeHTML(p.name)}"
+          >
+            <div class="phase-mini-head">
+              <span class="phase-mini-tag">${p.label}</span>
+              <span class="phase-mini-count">${c.done}/${c.total}</span>
+            </div>
+            <div class="mini-bar"><span style="width:${c.pct}%"></span></div>
+          </button>
+        `;
+      }).join("");
+
+      miniGrid.querySelectorAll("[data-phase-jump]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const target = btn.getAttribute("data-phase-jump");
+          activePhase = activePhase === target ? "ALL" : target;
+          render();
+        });
+      });
+    }
+
+    function renderTabs() {
+      const tabs = document.getElementById("phaseTabs");
+      const allBtn = `
+        <button type="button" class="tab-btn ${activePhase === "ALL" ? "active" : ""}" data-phase="ALL" role="tab" aria-selected="${activePhase === "ALL"}">
+          All Phases
+        </button>
+      `;
+      const phaseBtns = PHASES.map(p => {
+        const c = phaseCounts(p);
+        const active = activePhase === p.id;
+        return `
+          <button type="button" class="tab-btn ${active ? "active" : ""}" data-phase="${p.id}" role="tab" aria-selected="${active}">
+            <span class="tab-dot" style="${active ? "" : `color:${p.colorVar}`}"></span>
+            ${p.label} · ${c.done}/${c.total}
+          </button>
+        `;
+      }).join("");
+      tabs.innerHTML = allBtn + phaseBtns;
+
+      tabs.querySelectorAll("[data-phase]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          activePhase = btn.getAttribute("data-phase");
+          render();
+        });
+      });
+    }
+
+    function renderCard(phase, item) {
+      const isDone = !!completed[item.id];
+      const isExp = !!expanded[item.id];
+      const sandboxHTML = item.hasSandboxSwitch ? (() => {
+        const opt = SANDBOX_OPTIONS[sandboxChoice];
+        return `
+          <div class="option-switch" onclick="event.stopPropagation()">
+            <div class="option-tabs">
+              <button type="button" class="option-tab ${sandboxChoice === "A" ? "active" : ""}" data-sandbox="A">Option A · Pyodide</button>
+              <button type="button" class="option-tab ${sandboxChoice === "B" ? "active" : ""}" data-sandbox="B">Option B · E2B / Modal</button>
+            </div>
+            <div class="option-panel">
+              <div style="font-weight:700;color:var(--foreground);margin-bottom:3px;">${escapeHTML(opt.title)}</div>
+              <div>${escapeHTML(opt.desc)}</div>
+              <div class="option-metrics">
+                <div class="opt-pill"><span>RCE Risk</span><strong>${escapeHTML(opt.risk)}</strong></div>
+                <div class="opt-pill"><span>Cost</span><strong>${escapeHTML(opt.cost)}</strong></div>
+                <div class="opt-pill"><span>Capacity</span><strong>${escapeHTML(opt.scale)}</strong></div>
+              </div>
+            </div>
+          </div>
+        `;
+      })() : "";
+
+      return `
+        <article
+          class="item-card ${isDone ? "done" : ""} ${isExp ? "expanded" : ""}"
+          data-id="${item.id}"
+          style="--phase-color:${phase.colorVar}; --phase-bg:${phase.bgVar}; --phase-border:${phase.borderVar};"
+        >
+          <div class="item-top">
+            <button
+              type="button"
+              class="check-btn"
+              data-toggle="${item.id}"
+              aria-label="Mark '${escapeHTML(item.title)}' as ${isDone ? "incomplete" : "complete"}"
+              aria-pressed="${isDone}"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </button>
+            <div class="item-body" data-expand="${item.id}">
+              <h3 class="item-title">${escapeHTML(item.title)}</h3>
+              <p class="item-summary">${escapeHTML(item.summary)}</p>
+            </div>
+            <button type="button" class="expand-btn" data-expand="${item.id}" aria-label="Toggle details">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+          </div>
+          <div class="item-tags">
+            <span class="tag impact">${escapeHTML(item.impact)}</span>
+            ${(item.files || []).map(f => `<span class="tag" title="${escapeHTML(f)}">${escapeHTML(f)}</span>`).join("")}
+          </div>
+          <div class="item-details">
+            <div class="detail-label">Implementation Notes</div>
+            <div>${escapeHTML(item.detail)}</div>
+            ${sandboxHTML}
+          </div>
+        </article>
+      `;
+    }
+
+    function renderRoadmap() {
+      const root = document.getElementById("roadmapRoot");
+      const visiblePhases = PHASES.filter(p => activePhase === "ALL" || p.id === activePhase);
+      const filteredPhases = visiblePhases.map(p => ({
+        phase: p,
+        items: p.items.filter(itemMatches)
+      })).filter(group => group.items.length > 0 || (viewMode === "kanban" && activePhase === "ALL" && !searchQuery && statusFilter === "all"));
+
+      if (filteredPhases.length === 0) {
+        root.innerHTML = `
+          <div class="empty-state">
+            <h3>No roadmap items match your filters</h3>
+            <p style="margin:0 0 14px;font-size:0.86rem;">Try clearing your search term or switching the phase/status filter.</p>
+            <button type="button" class="pill-btn primary" id="clearFiltersBtn">Clear filters</button>
+          </div>
+        `;
+        document.getElementById("clearFiltersBtn").addEventListener("click", () => {
+          activePhase = "ALL";
+          statusFilter = "all";
+          searchQuery = "";
+          document.getElementById("searchInput").value = "";
+          syncSegmentedButtons();
+          render();
+        });
+        return;
+      }
+
+      if (viewMode === "timeline") {
+        root.innerHTML = `<div class="timeline-view">${
+          filteredPhases.map(({ phase, items }, idx) => {
+            const c = phaseCounts(phase);
+            return `
+              <section
+                class="phase-section"
+                style="--phase-color:${phase.colorVar}; --phase-bg:${phase.bgVar}; --phase-border:${phase.borderVar}; animation-delay:${idx * 0.05}s;"
+              >
+                <div class="phase-header">
+                  <div>
+                    <div class="phase-title-row">
+                      <span class="phase-badge">${phase.label}</span>
+                      <span class="phase-duration">${escapeHTML(phase.duration)}</span>
+                    </div>
+                    <h2 class="phase-title">${escapeHTML(phase.name)}</h2>
+                    <p class="phase-goal">${escapeHTML(phase.goal)}</p>
+                  </div>
+                  <div class="phase-progress-wrap">
+                    <div class="phase-progress-label"><strong>${c.done}</strong> / ${c.total} done (${c.pct}%)</div>
+                    <div class="phase-bar"><span style="width:${c.pct}%"></span></div>
+                  </div>
+                </div>
+                <div class="items-grid">
+                  ${items.map(item => renderCard(phase, item)).join("")}
+                </div>
+              </section>
+            `;
+          }).join("")
+        }</div>`;
+      } else {
+        root.innerHTML = `<div class="kanban-view">${
+          filteredPhases.map(({ phase, items }) => {
+            const c = phaseCounts(phase);
+            return `
+              <section
+                class="kanban-col"
+                style="--phase-color:${phase.colorVar}; --phase-bg:${phase.bgVar}; --phase-border:${phase.borderVar};"
+              >
+                <div class="kanban-col-head">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="phase-badge">${phase.label}</span>
+                      <span class="phase-duration">${escapeHTML(phase.duration)}</span>
+                    </div>
+                    <h2 class="kanban-col-title">${escapeHTML(phase.name)}</h2>
+                  </div>
+                </div>
+                <div class="phase-progress-label" style="display:flex;justify-content:space-between;">
+                  <span>Progress</span>
+                  <span><strong>${c.done}</strong>/${c.total}</span>
+                </div>
+                <div class="phase-bar" style="width:100%;margin-bottom:4px;"><span style="width:${c.pct}%"></span></div>
+                <div class="items-grid">
+                  ${items.map(item => renderCard(phase, item)).join("")}
+                </div>
+              </section>
+            `;
+          }).join("")
+        }</div>`;
+      }
+
+      // Bind card actions
+      root.querySelectorAll("[data-toggle]").forEach(btn => {
+        btn.addEventListener("click", e => {
+          e.stopPropagation();
+          const id = btn.getAttribute("data-toggle");
+          completed[id] = !completed[id];
+          if (!completed[id]) delete completed[id];
+          saveCompleted();
+          render();
+        });
+      });
+
+      root.querySelectorAll("[data-expand]").forEach(el => {
+        el.addEventListener("click", () => {
+          const id = el.getAttribute("data-expand");
+          expanded[id] = !expanded[id];
+          renderRoadmap();
+        });
+      });
+
+      root.querySelectorAll("[data-sandbox]").forEach(btn => {
+        btn.addEventListener("click", e => {
+          e.stopPropagation();
+          sandboxChoice = btn.getAttribute("data-sandbox");
+          try { localStorage.setItem(SANDBOX_KEY, sandboxChoice); } catch {}
+          renderRoadmap();
+        });
+      });
+    }
+
+    function renderMetrics() {
+      const body = document.getElementById("metricsBody");
+      body.innerHTML = METRICS.map(m => {
+        const phase = PHASES.find(p => p.id === m.phase);
+        const isMatch = activePhase === "ALL" || activePhase === m.phase;
+        const rowClass = activePhase === "ALL" ? "" : (isMatch ? "highlighted" : "dimmed");
+        return `
+          <tr class="${rowClass}" style="--phase-color:${phase.colorVar}; --phase-bg:${phase.bgVar}; --phase-border:${phase.borderVar};">
+            <td><span class="phase-badge">${m.phase}</span></td>
+            <td style="font-weight:600;color:var(--foreground);">${escapeHTML(m.metric)}</td>
+            <td style="color:var(--muted-foreground);">${escapeHTML(m.target)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function syncSegmentedButtons() {
+      document.querySelectorAll("[data-status]").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-status") === statusFilter);
+      });
+      document.querySelectorAll("[data-view]").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-view") === viewMode);
+      });
+    }
+
+    function render() {
+      renderSummary();
+      renderTabs();
+      renderRoadmap();
+      renderMetrics();
+    }
+
+    // Bind global controls
+    document.getElementById("searchInput").addEventListener("input", e => {
+      searchQuery = e.target.value.trim();
+      renderRoadmap();
+    });
+
+    document.querySelectorAll("[data-status]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        statusFilter = btn.getAttribute("data-status");
+        syncSegmentedButtons();
+        renderRoadmap();
+      });
+    });
+
+    document.querySelectorAll("[data-view]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        viewMode = btn.getAttribute("data-view");
+        syncSegmentedButtons();
+        renderRoadmap();
+      });
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      if (Object.keys(completed).length === 0) {
+        showToast("Nothing to reset");
+        return;
+      }
+      completed = {};
+      saveCompleted();
+      render();
+      showToast("Progress reset");
+    });
+
+    document.getElementById("copyMdBtn").addEventListener("click", async () => {
+      const lines = ["# Omnix Product & Engineering Roadmap", ""];
+      PHASES.forEach(p => {
+        lines.push(`## ${p.label} — ${p.name} (${p.duration})`, "");
+        lines.push(`Goal: ${p.goal}`, "");
+        p.items.forEach(i => {
+          const mark = completed[i.id] ? "x" : " ";
+          const files = i.files && i.files.length ? ` (\`${i.files.join("`, `")}\`)` : "";
+          lines.push(`- [${mark}] **${i.title}**${files} — ${i.summary}`);
+        });
+        lines.push("");
+      });
+      const text = lines.join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("Markdown checklist copied");
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast("Markdown checklist copied");
+      }
+    });
+
+    // Initial paint
+    render();
+  </script>
+</body>
+</html>
