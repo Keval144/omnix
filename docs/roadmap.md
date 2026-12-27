@@ -8,12 +8,12 @@ A pragmatic, ROI-ordered roadmap prioritizing high-impact improvements that work
 
 Goal: Stop losing users to broken nav, inaccurate copy, and the 5-project dead end.
 
-- [ ] **Fix landing page SEO & messaging mismatch** (`frontend/app/layout.tsx`, `frontend/app/page.tsx`) — Describe the real AI data-science & ML notebook platform, not note-taking.
-- [ ] **Fix header & footer navigation** (`frontend/components/layout/header.tsx`, `footer.tsx`) — Add real section IDs (`#features`, `#pricing`, `#how-it-works`) and uncomment/curate footer links.
-- [ ] **Make stats & README honest** (`stats.tsx`, `pricing.tsx`, `readme.md`) — Replace `50+ RAG sources` with accurate counts (`15 curated ML guides`) and update `readme.md` to reflect BM25 + Gemini instead of ChromaDB + Qwen3-235b.
-- [ ] **Unify theme border radius & monospace font** (`frontend/app/globals.css`) — Match `--radius` across `:root` and `.dark`; load a crisp monospace font (`JetBrains Mono` or `Geist Mono`) for code blocks.
-- [ ] **Add Project Delete & Rename** (`backend/routers/project_routes.py`, `backend/services/project_service.py`, `frontend/features/dashboard/`) — Users hitting `MAX_CHATS = 5` must be able to manage and remove projects.
-- [ ] **Remove misleading avatar fallback** (`chat-message.tsx`) — Use authenticated user's image/initials instead of hardcoded `/pfp.jpg`.
+- [x] **Fix landing page SEO & messaging mismatch** (`frontend/app/layout.tsx`, `frontend/app/page.tsx`) — Describe the real AI data-science & ML notebook platform, not note-taking.
+- [x] **Fix header & footer navigation** (`frontend/components/layout/header.tsx`, `footer.tsx`) — Add real section IDs (`#features`, `#pricing`, `#how-it-works`) and uncomment/curate footer links.
+- [x] **Make stats & README honest** (`stats.tsx`, `pricing.tsx`, `readme.md`) — Replace `50+ RAG sources` with accurate counts (`15 curated ML guides`) and update `readme.md` to reflect BM25 + Gemini instead of ChromaDB + Qwen3-235b.
+- [x] **Unify theme border radius & monospace font** (`frontend/app/globals.css`) — Match `--radius` across `:root` and `.dark`; load a crisp monospace font (`JetBrains Mono` or `Geist Mono`) for code blocks.
+- [x] **Add Project Delete & Rename** (`backend/routers/project_routes.py`, `backend/services/project_service.py`, `frontend/features/dashboard/`) — Users hitting the project limit (raised to `MAX_CHATS = 10`) can manage, rename, and remove projects.
+- [x] **Remove misleading avatar fallback** (`chat-message.tsx`) — Use authenticated user's image/initials instead of hardcoded `/pfp.jpg`.
 
 ---
 

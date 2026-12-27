@@ -23,7 +23,7 @@ function DashboardShellFallback() {
 
 async function DashboardShell({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
-  const defaultOpen = cookieStore.get("sidebar_state")?.value === "true";
+  const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
 
   const session = await auth.api.getSession({
     headers: await headers(),
@@ -38,7 +38,7 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
   const safeUser = {
     name: user.name ?? "",
     email: user.email ?? "",
-    avatar: user.image ?? "/pfp.jpg",
+    avatar: user.image ?? "",
   };
 
   return (

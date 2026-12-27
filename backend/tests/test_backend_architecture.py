@@ -625,3 +625,88 @@ async def test_s3_presign_confirm_notebook_and_cleanup(db_session_factory, seede
         app.dependency_overrides.clear()
         get_settings.cache_clear()
         reset_s3_client()
+
+
+@pytest.mark.asyncio
+async def test_project_rename_delete_and_ownership(db_session_factory, seeded_project):
+    async def override_db():
+        async with db_session_factory() as s:
+            yield s
+
+    active_user = {"id": seeded_project.user_id}
+
+    async def override_user():
+        return AuthenticatedUser(user_id=active_user["id"], claims={"sub": active_user["id"]})
+
+    app.dependency_overrides[get_db_session] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            pid = str(seeded_project.project_id)
+
+            # Owner can rename
+            patch_res = await client.patch(
+                f"/projects/{pid}",
+                json={"metadata": {"name": "Renamed Project", "description": "Updated"}},
+            )
+            assert patch_res.status_code == 200
+            assert patch_res.json()["metadata"]["name"] == "Renamed Project"
+            assert patch_res.json()["metadata"]["description"] == "Updated"
+
+            # Other user cannot rename or delete
+            active_user["id"] = seeded_project.other_user_id
+            other_patch = await client.patch(
+                f"/projects/{pid}",
+                json={"metadata": {"name": "Hacked"}},
+            )
+            assert other_patch.status_code == 404
+            other_delete = await client.delete(f"/projects/{pid}")
+            assert other_delete.status_code == 404
+
+            # Owner can delete
+            active_user["id"] = seeded_project.user_id
+            with patch(
+                "services.project_service.delete_storage_object_async",
+                new=AsyncMock(),
+            ) as mock_delete_storage:
+                del_res = await client.delete(f"/projects/{pid}")
+                assert del_res.status_code == 204
+                assert mock_delete_storage.await_count >= 1
+
+            # Project is gone
+            get_res = await client.get(f"/projects/{pid}")
+            assert get_res.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_project_limit_is_ten(db_session_factory, seeded_project):
+    from constants import MAX_PROJECTS_PER_USER
+
+    assert MAX_PROJECTS_PER_USER == 10
+
+    async def override_db():
+        async with db_session_factory() as s:
+            yield s
+
+    async def override_user():
+        return AuthenticatedUser(user_id=seeded_project.user_id, claims={"sub": seeded_project.user_id})
+
+    app.dependency_overrides[get_db_session] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # seeded_project already created 1 project for user-1, so 9 more should succeed
+            for i in range(9):
+                res = await client.post("/projects", json={"metadata": {"name": f"Proj {i}"}})
+                assert res.status_code == 201
+
+            # 11th should fail with 400
+            overflow = await client.post("/projects", json={"metadata": {"name": "Too many"}})
+            assert overflow.status_code == 400
+            assert "10" in overflow.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()

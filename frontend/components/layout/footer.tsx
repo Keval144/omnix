@@ -4,6 +4,14 @@ import Image from "next/image";
 import { Logo } from "@/components/common/logo";
 import { CopyrightYear } from "@/components/layout/copyright-year";
 
+const footerLinks = [
+  { label: "Features", href: "#features" },
+  { label: "Pricing", href: "#pricing" },
+  { label: "How it works", href: "#how-it-works" },
+  { label: "Sign In", href: "/sign-in" },
+  { label: "Get Started", href: "/sign-up" },
+];
+
 const socialLinks = [
   {
     href: "https://x.com/kansagra_keval",
@@ -40,15 +48,15 @@ export function Footer() {
           </div>
         </div>
 
-        <nav>
+        <nav aria-label="Footer navigation">
           <ul className="flex flex-wrap gap-4 text-sm font-medium text-muted-foreground md:gap-6">
-            {/* {navLinks.map((link) => (
+            {footerLinks.map((link) => (
               <li key={link.label}>
                 <a className="hover:text-foreground" href={link.href}>
                   {link.label}
                 </a>
               </li>
-            ))} */}
+            ))}
           </ul>
         </nav>
       </div>

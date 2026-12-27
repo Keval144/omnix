@@ -9,6 +9,7 @@ import {
 } from "@/components/shadcn-ui/avatar";
 import { Button } from "@/components/shadcn-ui/button";
 import { MarkdownContent } from "@/features/chat/components/markdown-content";
+import { authClient } from "@/lib/auth/client";
 import type { Message } from "@/lib/hooks";
 
 const ML_SUGGESTIONS = [
@@ -58,14 +59,20 @@ export function EmptyStateWithSuggestions({
 
 export function ChatMessage({ message }: { message: Message }) {
   const isUser = message.role === "user";
+  const { data: session } = authClient.useSession();
+  const userImage = session?.user?.image ?? undefined;
+  const userLabel = session?.user?.name || session?.user?.email || "";
+  const userInitial = userLabel ? userLabel.charAt(0).toUpperCase() : "U";
 
   return (
     <div className={`flex gap-3 ${isUser ? "flex-row-reverse" : ""}`}>
       <Avatar className="h-8 w-8 shrink-0">
         {isUser ? (
           <>
-            <AvatarFallback>U</AvatarFallback>
-            <AvatarImage src="/pfp.jpg" />
+            {userImage && (
+              <AvatarImage src={userImage} alt={userLabel || "User"} />
+            )}
+            <AvatarFallback>{userInitial}</AvatarFallback>
           </>
         ) : (
           <>

@@ -41,7 +41,8 @@
   --sidebar-ring: oklch(0.57 0.12 149);
   --font-sans: Manrope, sans-serif;
   --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-  --font-mono: monospace;
+  --font-mono:
+    var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
   --font-display: Syne, sans-serif;
   --radius: 0.9rem;
   --shadow-x: 0px;
@@ -104,9 +105,10 @@
   --sidebar-ring: oklch(0.7 0.12 149);
   --font-sans: Manrope, sans-serif;
   --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-  --font-mono: monospace;
+  --font-mono:
+    var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
   --font-display: Syne, sans-serif;
-  --radius: 0.5rem;
+  --radius: 0.9rem;
   --shadow-x: 0px;
   --shadow-y: 1px;
   --shadow-blur: 3px;

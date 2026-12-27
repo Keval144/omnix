@@ -1,24 +1,27 @@
 const features = [
   {
     num: "01",
-    title: "RAG Knowledge Built-in",
-    desc: "Access curated RAG knowledge sources. Query documents, explore AI concepts, and build retrieval-powered workflows.",
+    title: "15 Curated ML Guides Built-in",
+    desc: "Grounded with BM25 retrieval over curated machine learning guides covering preprocessing, modeling, and evaluation.",
   },
   {
     num: "02",
     title: "Zero AI Experience Needed",
-    desc: "Works even if you have no AI or ML background. The platform guides you through experimentation and learning.",
+    desc: "Works even if you have no AI or ML background. The assistant guides you through dataset analysis and model choices.",
   },
   {
     num: "03",
     title: "No AI Engineer Required",
-    desc: "Build and test AI ideas without hiring expensive ML engineers. Everything runs directly in the notebook environment.",
+    desc: "Upload a CSV or Excel file and export structured Jupyter (.ipynb) notebooks ready to run locally or in Colab.",
   },
 ];
 
 export function FeaturesSection() {
   return (
-    <section className="px-4 py-20 sm:px-6 md:py-28 lg:px-12">
+    <section
+      id="features"
+      className="scroll-mt-20 px-4 py-20 sm:px-6 md:py-28 lg:px-12"
+    >
       <div className="mx-auto max-w-6xl">
         <div className="mb-14 max-w-xl sm:mb-16 md:mb-20">
           <span className="text-xs font-medium uppercase tracking-[0.2em] text-primary">

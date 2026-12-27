@@ -1,5 +1,6 @@
 import useSWR, { mutate } from "swr";
 import {
+  authenticatedFetch,
   authenticatedJsonFetch,
   type Project,
   uploadDatasetFile,
@@ -83,6 +84,71 @@ export async function createProject(
   } catch (error) {
     mutate(PROJECTS_KEY);
     throw new Error(handleApiError(error, "Failed to create project"));
+  }
+}
+
+export async function renameProject(
+  projectId: string,
+  name: string,
+  description?: string,
+) {
+  mutate(
+    PROJECTS_KEY,
+    (current: Project[] = []) =>
+      current.map((p) =>
+        p.project_id === projectId
+          ? {
+              ...p,
+              metadata: {
+                ...p.metadata,
+                name,
+                ...(description !== undefined ? { description } : {}),
+              },
+            }
+          : p,
+      ),
+    false,
+  );
+
+  try {
+    const updated = await authenticatedJsonFetch<Project>(
+      `/projects/${projectId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          metadata: {
+            name,
+            ...(description !== undefined ? { description } : {}),
+          },
+        }),
+      },
+    );
+    mutate(PROJECTS_KEY);
+    mutate(`project-${projectId}`, updated, false);
+    return updated;
+  } catch (error) {
+    mutate(PROJECTS_KEY);
+    throw new Error(handleApiError(error, "Failed to rename project"));
+  }
+}
+
+export async function deleteProject(projectId: string) {
+  mutate(
+    PROJECTS_KEY,
+    (current: Project[] = []) =>
+      current.filter((p) => p.project_id !== projectId),
+    false,
+  );
+
+  try {
+    await authenticatedFetch(`/projects/${projectId}`, {
+      method: "DELETE",
+    });
+    mutate(PROJECTS_KEY);
+    mutate(`project-${projectId}`, null, false);
+  } catch (error) {
+    mutate(PROJECTS_KEY);
+    throw new Error(handleApiError(error, "Failed to delete project"));
   }
 }
 

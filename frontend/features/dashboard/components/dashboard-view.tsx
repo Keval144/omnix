@@ -10,8 +10,10 @@ import { MAX_CHATS } from "@/features/dashboard/constants";
 import { handleApiError } from "@/lib/errors";
 import {
   createProject,
+  deleteProject,
   downloadFile,
   generateNotebookAction,
+  renameProject,
   useProjects,
 } from "@/lib/hooks";
 
@@ -28,7 +30,7 @@ export function DashboardView() {
   const completedCount = projects.filter(
     (p) => p.dataset_path && p.notebook_path,
   ).length;
-  const recentProjects = projects.slice(0, 5);
+  const recentProjects = projects.slice(0, MAX_CHATS);
   const usedSlots = projects.length;
   const recentProject = recentProjects[0];
 
@@ -77,6 +79,26 @@ export function DashboardView() {
     }
   };
 
+  const handleRename = async (projectId: string, nextName: string) => {
+    try {
+      await renameProject(projectId, nextName);
+      toast.success("Project renamed");
+    } catch (error) {
+      handleApiError(error, "Failed to rename project");
+      throw error;
+    }
+  };
+
+  const handleDelete = async (projectId: string) => {
+    try {
+      await deleteProject(projectId);
+      toast.success("Project deleted");
+    } catch (error) {
+      handleApiError(error, "Failed to delete project");
+      throw error;
+    }
+  };
+
   return (
     <div className="flex-1 min-h-0 space-y-6 overflow-y-auto p-4 pt-4 sm:p-6 sm:pt-6 lg:p-8">
       <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
@@ -108,6 +130,8 @@ export function DashboardView() {
           generatingId={generatingId}
           onGenerateNotebook={handleGenerateNotebook}
           onDownload={handleDownload}
+          onRename={handleRename}
+          onDelete={handleDelete}
         />
       </div>
     </div>

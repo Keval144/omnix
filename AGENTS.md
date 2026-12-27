@@ -10,7 +10,7 @@ This guide helps coding agents and developers understand the **actual** architec
 
 Omnix is an **AI-powered data science & ML notebook platform**:
 1. Users sign in via **Better-auth** (email/password, Google, GitHub OAuth) with JWT verification.
-2. Users create a **project** (currently capped at `MAX_CHATS = 5`), upload a **CSV/XLSX dataset** (direct-to-S3 presign or multipart upload), and `dataset_analyzer.py` profiles it.
+2. Users create a **project** (currently capped at `MAX_CHATS = 10` / `MAX_PROJECTS_PER_USER = 10`), upload a **CSV/XLSX dataset** (direct-to-S3 presign or multipart upload), and `dataset_analyzer.py` profiles it.
 3. Users **chat** with an AI assistant over **SSE streaming** (`POST /chat/message/stream`) grounded in the dataset summary and ML knowledge base.
 4. Users **generate** a structured Jupyter `.ipynb` notebook (`POST /notebook/generate`) via LLM + fallback deterministic template, stored in S3 or PostgreSQL (`notebook.content`), then download it.
 
@@ -95,7 +95,7 @@ alembic revision --autogenerate -m "description"
 | Router | Endpoints |
 | --- | --- |
 | `health` | `GET /`, `HEAD /` |
-| `projects` | `POST /projects`, `GET /projects`, `GET /projects/{project_id}` |
+| `projects` | `POST /projects`, `GET /projects`, `GET /projects/{project_id}`, `PATCH /projects/{project_id}`, `DELETE /projects/{project_id}` |
 | `datasets` | `POST /datasets/presign`, `POST /datasets/confirm`, `POST /datasets/upload`, `GET /datasets/{project_id}/download-url`, `GET /datasets/{project_id}/download` |
 | `notebook` | `POST /notebook/generate`, `GET /notebook/download-url`, `GET /notebook/download`, `GET /notebook/{notebook_id}/download` |
 | `chat` | `POST /chat/message`, `POST /chat/message/stream`, `GET /chat/messages`, `GET /chat/session/{session_id}`, `GET /chat/session-info/{session_id}`, `GET /chat/history` |

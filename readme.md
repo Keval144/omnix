@@ -14,7 +14,7 @@
 | **Backend** | FastAPI, Python 3, SQLAlchemy 2.0 (async), Alembic |
 | **Database** | PostgreSQL (Neon) |
 | **Auth** | Better-auth (JWT) |
-| **AI/ML** | iFlow LLM API (Qwen3-235b), ChromaDB, scikit-learn, pandas, papermill |
+| **AI/ML** | OpenAI-compatible LLM API (`gemini-3.8-flash` default), in-memory BM25 retrieval (15 curated ML guides), scikit-learn, pandas |
 
 ## Project Structure
 
@@ -33,8 +33,9 @@ omnix/
 │   ├── models/       # SQLAlchemy ORM models
 │   ├── services/     # Business logic
 │   ├── llm/          # LLM client (iFlow)
-│   ├── rag/          # RAG / vector store (ChromaDB)
-│   ├── storage/      # File storage (datasets, notebooks)
+│   ├── rag/          # In-memory BM25 search over backend/knowledge/ (15 ML guides)
+│   ├── knowledge/    # 15 curated ML pipeline .txt guides
+│   ├── utils/        # Auth (JWKS), S3/local storage, Redis caches, rate limiter
 │   ├── db/           # Database session management
 │   └── alembic/      # Database migrations
 ```
@@ -141,13 +142,11 @@ alembic downgrade -1       # Rollback one migration
 | Route | Description |
 |-------|-------------|
 | `GET /` | Health check |
-| `GET /debug/storage` | Storage debug |
 | `POST /api/auth/**` | Auth routes (Better-auth) |
-| `/api/projects` | Projects CRUD |
-| `/api/datasets` | Datasets CRUD |
-| `/api/notebooks` | Notebooks CRUD |
-| `/api/chat` | Chat sessions |
-| `/api/rag` | RAG knowledge base |
+| `/projects` | Create, list, get, rename (`PATCH`), delete (`DELETE`) projects |
+| `/datasets` | Presign, confirm, upload, and download datasets |
+| `/notebook` | Generate and download `.ipynb` notebooks |
+| `/chat` | Chat messages, SSE streaming, history, and session info |
 
 ## Environment Variables Reference
 

@@ -40,6 +40,21 @@ class ProjectCreate(BaseModel):
     metadata: ProjectMetadata | None = None
 
 
+class ProjectUpdate(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "metadata": {
+                    "name": "Updated Customer Churn Analysis",
+                    "description": "Renamed workspace.",
+                }
+            }
+        }
+    )
+
+    metadata: ProjectMetadata
+
+
 class ProjectResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

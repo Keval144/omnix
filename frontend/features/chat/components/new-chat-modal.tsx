@@ -17,9 +17,8 @@ import {
 import { Input } from "@/components/shadcn-ui/input";
 import { Label } from "@/components/shadcn-ui/label";
 import { Textarea } from "@/components/shadcn-ui/textarea";
+import { MAX_CHATS } from "@/features/dashboard/constants";
 import { createProject, useProjects } from "@/lib/hooks";
-
-const MAX_CHATS = 5;
 
 export function NewChatModal({
   onChatCreated,

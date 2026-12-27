@@ -4,15 +4,15 @@ import Link from "next/link";
 import { Button } from "@/components/shadcn-ui/button";
 
 const features = [
-  "Up to 5 Projects",
-  "Executable AI Notebooks",
-  "RAG Knowledge Access",
-  "Python Environment",
+  "Up to 10 Projects",
+  "AI-Generated Jupyter Notebooks (.ipynb)",
+  "15 Curated ML Pipeline Guides",
+  "Dataset Profiling & AI Chat",
 ];
 
 export function FreePricing() {
   return (
-    <section className="px-4 py-20 sm:px-6 md:py-24">
+    <section id="pricing" className="scroll-mt-20 px-4 py-20 sm:px-6 md:py-24">
       <div className="mx-auto max-w-5xl text-center">
         <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
           Start Building for Free

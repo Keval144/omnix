@@ -20,12 +20,16 @@ export function RecentChatsCard({
   generatingId,
   onGenerateNotebook,
   onDownload,
+  onRename,
+  onDelete,
 }: {
   projects: Project[];
   isLoading: boolean;
   generatingId: string | null;
   onGenerateNotebook: (id: string) => void;
   onDownload: (path: string) => void;
+  onRename: (id: string, name: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
 }) {
   return (
     <Card className="lg:col-span-3">
@@ -53,6 +57,8 @@ export function RecentChatsCard({
                 isGenerating={generatingId === project.project_id}
                 onGenerateNotebook={onGenerateNotebook}
                 onDownload={onDownload}
+                onRename={onRename}
+                onDelete={onDelete}
               />
             ))}
           </div>
