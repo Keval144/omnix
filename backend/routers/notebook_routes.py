@@ -3,21 +3,33 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db_session
 from models.notebook import Notebook
-from schemas.notebook_schema import NotebookGenerateRequest, NotebookResponse
+from schemas.notebook_schema import (
+    NotebookDownloadUrlResponse,
+    NotebookGenerateRequest,
+    NotebookResponse,
+)
 from services.notebook_service import NotebookService
 from utils.auth import AuthenticatedUser, get_current_user
-from utils.storage import resolve_storage_path
+from utils.storage import is_s3_configured, is_s3_path, resolve_storage_path, stream_s3_object
 
 router = APIRouter(prefix="/notebook", tags=["notebook"])
 
 
 def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Response:
-    filename = Path(notebook.notebook_path).name or f"notebook_v{notebook.version}.ipynb"
+    filename = (Path(notebook.notebook_path).name or f"notebook_v{notebook.version}.ipynb").replace('"', "")
+
+    if is_s3_path(notebook.notebook_path) and is_s3_configured():
+        return StreamingResponse(
+            stream_s3_object(notebook.notebook_path),
+            media_type="application/x-ipynb+json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     if notebook.content is not None:
         return Response(
             content=json.dumps(notebook.content, indent=2),
@@ -25,7 +37,7 @@ def _build_notebook_download_response(notebook: Notebook, user_id: str) -> Respo
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
-    # Legacy fallback for notebooks stored on disk before PostgreSQL content storage.
+    # Legacy fallback for notebooks stored on disk before PostgreSQL/S3 storage.
     resolved_path = resolve_storage_path(notebook.notebook_path, allowed_user_id=user_id)
     path_obj = Path(resolved_path)
     if not path_obj.exists():
@@ -46,6 +58,18 @@ async def generate_notebook(
 ) -> NotebookResponse:
     notebook = await NotebookService(session).generate_notebook(payload.project_id, current_user.user_id)
     return NotebookResponse.model_validate(notebook)
+
+
+@router.get("/download-url", response_model=NotebookDownloadUrlResponse)
+async def get_notebook_download_url(
+    notebook_path: str,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> NotebookDownloadUrlResponse:
+    url, filename = await NotebookService(session).get_notebook_download_url(
+        notebook_path, current_user.user_id
+    )
+    return NotebookDownloadUrlResponse(download_url=url, filename=filename)
 
 
 @router.get("/download")

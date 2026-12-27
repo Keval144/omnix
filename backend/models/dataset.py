@@ -34,4 +34,4 @@ class Dataset(Base):
     status: Mapped[DatasetStatus] = mapped_column(SqlEnum(DatasetStatus), default=DatasetStatus.PROCESSING, nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    project: Mapped["Project"] = relationship(back_populates="datasets", lazy="noload")
+    project: Mapped["Project"] = relationship(back_populates="datasets", lazy="raise")

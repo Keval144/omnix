@@ -2,6 +2,9 @@ import { authClient } from "@/lib/auth/client";
 import type {
   ChatHistoryResponse,
   ChatSessionInfo,
+  DatasetPresignResponse,
+  DatasetUploadResponse,
+  NotebookDownloadUrlResponse,
   NotebookResponse,
 } from "./types";
 
@@ -150,6 +153,18 @@ export async function generateNotebook(
   return response.json() as Promise<NotebookResponse>;
 }
 
+export async function getNotebookDownloadUrl(
+  notebookPath: string,
+): Promise<NotebookDownloadUrlResponse> {
+  const encodedPath = encodeURIComponent(notebookPath);
+  return authenticatedJsonFetch<NotebookDownloadUrlResponse>(
+    `/notebook/download-url?notebook_path=${encodedPath}`,
+    {
+      method: "GET",
+    },
+  );
+}
+
 export async function downloadNotebook(notebookPath: string): Promise<Blob> {
   const encodedPath = encodeURIComponent(notebookPath);
   const response = await authenticatedFetch(
@@ -159,6 +174,60 @@ export async function downloadNotebook(notebookPath: string): Promise<Blob> {
     },
   );
   return response.blob();
+}
+
+export async function uploadDatasetFile(
+  projectId: string,
+  file: File,
+): Promise<DatasetUploadResponse> {
+  const presign = await authenticatedJsonFetch<DatasetPresignResponse>(
+    "/datasets/presign",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        project_id: projectId,
+        file_name: file.name,
+        file_size: file.size,
+        content_type: file.type || null,
+      }),
+    },
+  );
+
+  if (presign.use_direct_upload && presign.upload_url && presign.storage_key) {
+    const contentType =
+      presign.content_type || file.type || "application/octet-stream";
+    const uploadResponse = await fetch(presign.upload_url, {
+      method: "PUT",
+      headers: { "Content-Type": contentType },
+      body: file,
+    });
+
+    if (!uploadResponse.ok) {
+      throw new ApiClientError(
+        `Direct object storage upload failed with status ${uploadResponse.status}`,
+        uploadResponse,
+      );
+    }
+
+    return authenticatedJsonFetch<DatasetUploadResponse>("/datasets/confirm", {
+      method: "POST",
+      body: JSON.stringify({
+        project_id: projectId,
+        storage_key: presign.storage_key,
+        file_name: file.name,
+        file_size: file.size,
+      }),
+    });
+  }
+
+  const formData = new FormData();
+  formData.append("project_id", projectId);
+  formData.append("file", file);
+
+  return authenticatedJsonFetch<DatasetUploadResponse>("/datasets/upload", {
+    method: "POST",
+    body: formData,
+  });
 }
 
 export async function getChatHistory(

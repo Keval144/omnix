@@ -17,10 +17,38 @@ export type NotebookResponse = {
   created_at: string;
 };
 
+export type NotebookDownloadUrlResponse = {
+  download_url: string | null;
+  filename: string;
+  expires_in: number;
+};
+
+export type DatasetUploadResponse = {
+  dataset_id: string;
+  project_id: string;
+  file_name: string;
+  file_path: string;
+  file_size: number;
+  file_type: string;
+  uploaded_at: string;
+  summary?: Record<string, unknown> | null;
+};
+
+export type DatasetPresignResponse = {
+  use_direct_upload: boolean;
+  upload_url: string | null;
+  storage_key: string | null;
+  content_type: string | null;
+  expires_in: number;
+};
+
 export type ChatMessageResponse = {
   message_id: string;
   session_id: string;
+  project_id?: string | null;
+  seq_num?: number;
   role: "user" | "assistant";
+  status?: "STREAMING" | "COMPLETED" | "FAILED" | "CANCELLED";
   content: string;
   created_at: string;
 };
@@ -36,5 +64,7 @@ export type ChatSessionInfo = {
   project_id: string;
   created_at: string;
   total_tokens_used: number;
+  message_count?: number;
+  last_message_at?: string | null;
   project_metadata: Record<string, unknown> | null;
 };

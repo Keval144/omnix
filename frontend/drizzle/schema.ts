@@ -233,6 +233,11 @@ export const chatSessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
       .defaultNow()
       .notNull(),
+    messageCount: integer("message_count").default(0).notNull(),
+    lastMessageAt: timestamp("last_message_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
     summary: text(),
     summaryMessageCount: integer("summary_message_count").default(0).notNull(),
   },
@@ -244,6 +249,11 @@ export const chatSessions = pgTable(
     index("ix_chat_sessions_project_id").using(
       "btree",
       table.projectId.asc().nullsLast().op("uuid_ops"),
+    ),
+    index("ix_chat_sessions_project_created").using(
+      "btree",
+      table.projectId.asc().nullsLast().op("uuid_ops"),
+      table.createdAt.asc().nullsLast().op("timestamptz_ops"),
     ),
     foreignKey({
       columns: [table.projectId],
@@ -258,7 +268,11 @@ export const chatMessages = pgTable(
   {
     messageId: uuid("message_id").primaryKey().notNull(),
     sessionId: uuid("session_id").notNull(),
+    projectId: uuid("project_id"),
+    seqNum: integer("seq_num").default(0).notNull(),
     role: chatRole().notNull(),
+    status: varchar("status", { length: 20 }).default("COMPLETED").notNull(),
+    clientMessageId: varchar("client_message_id", { length: 128 }),
     content: text().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
       .defaultNow()
@@ -273,10 +287,36 @@ export const chatMessages = pgTable(
       "btree",
       table.sessionId.asc().nullsLast().op("uuid_ops"),
     ),
+    index("ix_chat_messages_session_seq").using(
+      "btree",
+      table.sessionId.asc().nullsLast().op("uuid_ops"),
+      table.seqNum.asc().nullsLast().op("int4_ops"),
+    ),
+    index("ix_chat_messages_session_created_msg").using(
+      "btree",
+      table.sessionId.asc().nullsLast().op("uuid_ops"),
+      table.createdAt.asc().nullsLast().op("timestamptz_ops"),
+      table.messageId.asc().nullsLast().op("uuid_ops"),
+    ),
+    index("ix_chat_messages_project_created").using(
+      "btree",
+      table.projectId.asc().nullsLast().op("uuid_ops"),
+      table.createdAt.asc().nullsLast().op("timestamptz_ops"),
+      table.messageId.asc().nullsLast().op("uuid_ops"),
+    ),
+    unique("uq_chat_messages_session_client_id").on(
+      table.sessionId,
+      table.clientMessageId,
+    ),
     foreignKey({
       columns: [table.sessionId],
       foreignColumns: [chatSessions.sessionId],
       name: "chat_messages_session_id_fkey",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.projectId],
+      foreignColumns: [projects.projectId],
+      name: "chat_messages_project_id_fkey",
     }).onDelete("cascade"),
   ],
 );

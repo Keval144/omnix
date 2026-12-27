@@ -1,5 +1,5 @@
-import { useState, useCallback } from "react";
-import { authenticatedJsonFetch } from "@/lib/api";
+import { useCallback, useState } from "react";
+import { uploadDatasetFile } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
 export function useUploadDataset() {
@@ -11,21 +11,7 @@ export function useUploadDataset() {
     setError(null);
 
     try {
-      const formData = new FormData();
-      formData.append("project_id", projectId);
-      formData.append("file", file);
-
-      const response = await authenticatedJsonFetch<{
-        dataset_id: string;
-        project_id: string;
-        file_name: string;
-        file_type: string;
-      }>("/datasets/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      return response;
+      return await uploadDatasetFile(projectId, file);
     } catch (err) {
       const errorMessage = handleApiError(err, "Failed to upload dataset");
       setError(new Error(errorMessage));

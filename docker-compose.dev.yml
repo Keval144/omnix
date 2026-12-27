@@ -12,7 +12,6 @@ services:
       BETTER_AUTH_URL: http://localhost:3000
       BETTER_AUTH_JWKS_URL: http://frontend:3000/api/auth/jwks
       CORS_ORIGIN: http://localhost:3000
-      STORAGE_ROOT: /app/storage
     ports:
       - "8000:8000"
     volumes:
@@ -35,7 +34,6 @@ services:
     environment:
       BETTER_AUTH_URL: http://localhost:3000
       NEXT_PUBLIC_API_URL: http://localhost:8000
-      NEXT_PUBLIC_DATA_STORAGE_URL: http://localhost:8000
     ports:
       - "3000:3000"
     volumes:

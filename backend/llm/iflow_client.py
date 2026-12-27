@@ -1,12 +1,11 @@
 import asyncio
 import json
 import logging
-import os
 import time
 
 import httpx
 
-from config import IFLOW_API_KEY, IFLOW_API_URL, IFLOW_MODEL
+from config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -21,21 +20,22 @@ _async_client_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _use_env_proxy() -> bool:
-    return os.getenv("IFLOW_USE_ENV_PROXY", "").lower() in {"1", "true", "yes"}
+    return get_settings().iflow_use_env_proxy
 
 
 def _build_headers() -> dict[str, str]:
-    if not IFLOW_API_KEY:
+    api_key = get_settings().iflow_api_key
+    if not api_key:
         raise RuntimeError("IFLOW_API_KEY is not configured")
     return {
-        "Authorization": f"Bearer {IFLOW_API_KEY}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
 
 
 def _build_payload(prompt: str, system_prompt: str, stream: bool = False) -> dict:
     payload: dict = {
-        "model": IFLOW_MODEL,
+        "model": get_settings().iflow_model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
@@ -89,7 +89,7 @@ class IFlowClient:
         for attempt in range(MAX_RETRIES):
             try:
                 with httpx.Client(timeout=_LLM_TIMEOUT, trust_env=_use_env_proxy()) as client:
-                    response = client.post(IFLOW_API_URL, headers=headers, json=payload)
+                    response = client.post(get_settings().iflow_api_url, headers=headers, json=payload)
 
                 if response.status_code in RETRYABLE_STATUS_CODES:
                     raise _RetryableLLMError(
@@ -120,7 +120,7 @@ class IFlowClient:
                 if attempt < MAX_RETRIES - 1:
                     delay = RETRY_DELAYS[attempt]
                     logger.warning(
-                        f"LLM request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {exc}"
+                        f"LLM request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {type(exc).__name__}: {exc}"
                     )
                     time.sleep(delay)
                     continue
@@ -128,7 +128,9 @@ class IFlowClient:
                 last_error = exc
                 break
 
-        raise RuntimeError(f"LLM request failed after {MAX_RETRIES} retries: {last_error}")
+        raise RuntimeError(
+            f"LLM request failed after {MAX_RETRIES} retries: {type(last_error).__name__}: {last_error}"
+        )
 
     @staticmethod
     async def generate_async(
@@ -142,7 +144,7 @@ class IFlowClient:
         last_error: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
-                response = await client.post(IFLOW_API_URL, headers=headers, json=payload)
+                response = await client.post(get_settings().iflow_api_url, headers=headers, json=payload)
 
                 if response.status_code in RETRYABLE_STATUS_CODES:
                     raise _RetryableLLMError(
@@ -164,7 +166,7 @@ class IFlowClient:
                 if attempt < MAX_RETRIES - 1:
                     delay = RETRY_DELAYS[attempt]
                     logger.warning(
-                        f"LLM async request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {exc}"
+                        f"LLM async request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {type(exc).__name__}: {exc}"
                     )
                     await asyncio.sleep(delay)
                     continue
@@ -172,7 +174,9 @@ class IFlowClient:
                 last_error = exc
                 break
 
-        raise RuntimeError(f"LLM request failed after {MAX_RETRIES} retries: {last_error}")
+        raise RuntimeError(
+            f"LLM request failed after {MAX_RETRIES} retries: {type(last_error).__name__}: {last_error}"
+        )
 
     @staticmethod
     async def generate_stream_async(
@@ -187,7 +191,7 @@ class IFlowClient:
         for attempt in range(MAX_RETRIES):
             yielded_any = False
             try:
-                async with client.stream("POST", IFLOW_API_URL, headers=headers, json=payload) as response:
+                async with client.stream("POST", get_settings().iflow_api_url, headers=headers, json=payload) as response:
                     if response.status_code != 200:
                         error_body = (await response.aread()).decode("utf-8", errors="replace")
                         if response.status_code in RETRYABLE_STATUS_CODES:
@@ -220,8 +224,8 @@ class IFlowClient:
                     break
                 delay = RETRY_DELAYS[attempt]
                 logger.warning(
-                    f"LLM stream failed before first chunk (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {exc}"
+                    f"LLM stream failed before first chunk (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {type(exc).__name__}: {exc}"
                 )
                 await asyncio.sleep(delay)
 
-        raise RuntimeError(f"LLM stream failed: {last_error}")
+        raise RuntimeError(f"LLM stream failed: {type(last_error).__name__}: {last_error}")

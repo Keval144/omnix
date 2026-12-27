@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from typing import Any
 
 
+from utils.chat_cache import cache_delete_keys, cache_get_json, cache_set_json, close_redis_client
+
+
 SESSION_INFO_CACHE_TTL = 300
 
 
@@ -86,9 +89,28 @@ class AsyncSafeCache:
 session_info_cache = AsyncSafeCache(ttl=SESSION_INFO_CACHE_TTL, max_size=1000)
 
 
+async def get_session_info_cached(cache_key: str) -> dict | None:
+    redis_val = await cache_get_json(f"omnix:chat:session_info:{cache_key}")
+    if redis_val is not None:
+        return redis_val
+    return await session_info_cache.get(cache_key)
+
+
+async def set_session_info_cached(cache_key: str, value: Any) -> None:
+    payload = value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+    await session_info_cache.set(cache_key, value)
+    await cache_set_json(f"omnix:chat:session_info:{cache_key}", payload, ttl_seconds=SESSION_INFO_CACHE_TTL)
+
+
+async def delete_session_info_cached(cache_key: str) -> None:
+    await session_info_cache.delete(cache_key)
+    await cache_delete_keys(f"omnix:chat:session_info:{cache_key}")
+
+
 async def init_session_cache():
     await session_info_cache.start_cleanup_task()
 
 
 async def shutdown_session_cache():
     await session_info_cache.stop_cleanup_task()
+    await close_redis_client()

@@ -1,29 +1,67 @@
 import logging
 import os
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from constants import SUPPORTED_DATASET_EXTENSIONS
+from config import get_settings
+from constants import (
+    MAX_UPLOAD_SIZE_BYTES,
+    PRESIGNED_URL_EXPIRY_SECONDS,
+    SUPPORTED_DATASET_EXTENSIONS,
+)
 from models.dataset import Dataset, DatasetStatus
+from schemas.dataset_schema import DatasetPresignResponse
 from services.dataset_analyzer import analyze_dataset_async
 from services.project_service import ProjectService
-from utils.storage import build_dataset_directory, build_public_storage_path, save_upload_file
+from utils.storage import (
+    build_dataset_directory,
+    build_public_storage_path,
+    build_s3_uri,
+    build_storage_key,
+    create_presigned_download_url_async,
+    create_presigned_upload_url_async,
+    delete_storage_object_async,
+    extract_s3_key,
+    is_s3_configured,
+    is_s3_path,
+    s3_object_exists_async,
+    save_upload_file,
+    save_upload_to_tempfile,
+    stream_file_to_s3_async,
+)
 
 logger = logging.getLogger(__name__)
 
+_DATASET_CONTENT_TYPES = {
+    ".csv": "text/csv",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
 
-async def analyze_dataset_background(dataset_id: UUID, absolute_path: str):
-    from sqlalchemy import select
+
+def _resolve_dataset_content_type(filename: str, provided_content_type: str | None = None) -> str:
+    if provided_content_type and provided_content_type.strip():
+        return provided_content_type.strip()
+    ext = Path(filename).suffix.lower()
+    return _DATASET_CONTENT_TYPES.get(ext, "application/octet-stream")
+
+
+async def analyze_dataset_background(
+    dataset_id: UUID,
+    analysis_path: str,
+    cleanup_local_path: bool = False,
+):
     from db.session import SessionLocal
-    
+
     async with SessionLocal() as session:
         try:
             logger.info(f"Starting background analysis for dataset {dataset_id}")
-            summary = await analyze_dataset_async(absolute_path)
-            
+            summary = await analyze_dataset_async(analysis_path)
+
             stmt = select(Dataset).where(Dataset.dataset_id == dataset_id)
             dataset = await session.scalar(stmt)
             if dataset:
@@ -41,6 +79,12 @@ async def analyze_dataset_background(dataset_id: UUID, absolute_path: str):
                     await session.commit()
             except Exception:
                 pass
+        finally:
+            if cleanup_local_path and analysis_path and os.path.exists(analysis_path):
+                try:
+                    os.remove(analysis_path)
+                except OSError as exc:
+                    logger.warning(f"Failed to remove temp upload {analysis_path}: {exc}")
 
 
 class DatasetService:
@@ -48,77 +92,271 @@ class DatasetService:
         self.session = session
         self.project_service = ProjectService(session)
 
-    async def upload_dataset(
-        self, 
-        project_id: UUID, 
-        user_id: str, 
-        upload_file: UploadFile, 
-        background_tasks: BackgroundTasks | None = None
+    def _validate_file_metadata(self, filename: str, file_size: int | None = None) -> str:
+        extension = Path(filename or "").suffix.lower()
+        if extension not in SUPPORTED_DATASET_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported file type. Supported types: {', '.join(SUPPORTED_DATASET_EXTENSIONS)}",
+            )
+
+        if file_size is not None and MAX_UPLOAD_SIZE_BYTES > 0 and file_size > MAX_UPLOAD_SIZE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum allowed size of {MAX_UPLOAD_SIZE_BYTES} bytes",
+            )
+        return extension
+
+    async def presign_upload(
+        self,
+        project_id: UUID,
+        user_id: str,
+        file_name: str,
+        file_size: int,
+        content_type: str | None = None,
+    ) -> DatasetPresignResponse:
+        project = await self.project_service.get_project_for_user(project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+        self._validate_file_metadata(file_name, file_size)
+
+        if not is_s3_configured():
+            return DatasetPresignResponse(use_direct_upload=False)
+
+        safe_name = f"{uuid4()}_{Path(file_name).name}"
+        datasets_prefix = get_settings().datasets_prefix
+        storage_key = build_storage_key(datasets_prefix, user_id, project.project_slug, safe_name)
+        resolved_type = _resolve_dataset_content_type(file_name, content_type)
+        upload_url = await create_presigned_upload_url_async(
+            storage_key,
+            content_type=resolved_type,
+            expires_in=PRESIGNED_URL_EXPIRY_SECONDS,
+        )
+        return DatasetPresignResponse(
+            use_direct_upload=True,
+            upload_url=upload_url,
+            storage_key=storage_key,
+            content_type=resolved_type,
+            expires_in=PRESIGNED_URL_EXPIRY_SECONDS,
+        )
+
+    async def confirm_direct_upload(
+        self,
+        project_id: UUID,
+        user_id: str,
+        storage_key: str,
+        file_name: str,
+        file_size: int,
+        background_tasks: BackgroundTasks | None = None,
     ) -> Dataset:
-        logger.info(f"Starting dataset upload for project {project_id}, user {user_id}, file: {upload_file.filename}")
+        if not is_s3_configured():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Direct S3 upload is not enabled",
+            )
+
+        project = await self.project_service.get_project_for_user(project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+        extension = self._validate_file_metadata(file_name, file_size)
+        clean_key = extract_s3_key(storage_key)
+        expected_prefix = f"{get_settings().datasets_prefix}/{user_id}/{project.project_slug}/"
+        if not clean_key.startswith(expected_prefix):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid storage key for project",
+            )
+
+        if not await s3_object_exists_async(clean_key):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded dataset object was not found in storage",
+            )
+
+        s3_uri = build_s3_uri(clean_key)
+        previous_dataset_path = project.dataset_path
+
+        try:
+            dataset = Dataset(
+                project_id=project.project_id,
+                file_name=Path(file_name).name,
+                file_path=s3_uri,
+                file_size=file_size,
+                file_type=extension.lstrip("."),
+                status=DatasetStatus.PROCESSING,
+            )
+            self.session.add(dataset)
+            project.dataset_path = s3_uri
+            project.dataset_file_name = dataset.file_name
+            await self.session.commit()
+            await self.session.refresh(dataset)
+        except Exception as exc:
+            await self.session.rollback()
+            await delete_storage_object_async(s3_uri)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to register uploaded dataset: {exc}",
+            ) from exc
+
+        if previous_dataset_path and previous_dataset_path != s3_uri:
+            await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
+
+        if background_tasks:
+            background_tasks.add_task(analyze_dataset_background, dataset.dataset_id, s3_uri, False)
+        else:
+            summary = await analyze_dataset_async(s3_uri)
+            dataset.summary = summary
+            dataset.status = DatasetStatus.READY
+            await self.session.commit()
+
+        return dataset
+
+    async def upload_dataset(
+        self,
+        project_id: UUID,
+        user_id: str,
+        upload_file: UploadFile,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> Dataset:
+        logger.info(
+            f"Starting dataset upload for project {project_id}, user {user_id}, file: {upload_file.filename}"
+        )
 
         project = await self.project_service.get_project_for_user(project_id, user_id)
         if not project:
             logger.warning(f"Project {project_id} not found for user {user_id}")
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-        extension = Path(upload_file.filename or "").suffix.lower()
-        logger.info(f"File extension: {extension}")
-        
-        if extension not in SUPPORTED_DATASET_EXTENSIONS:
-            logger.warning(f"Unsupported file type: {extension}")
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, 
-                detail=f"Unsupported file type. Supported types: {', '.join(SUPPORTED_DATASET_EXTENSIONS)}"
-            )
+        extension = self._validate_file_metadata(upload_file.filename or "")
+        previous_dataset_path = project.dataset_path
+        temp_path: str | None = None
+        persisted_path: str | None = None
+        cleanup_temp_now = False
 
         try:
-            target_dir = build_dataset_directory(user_id, project.project_slug)
-            logger.info(f"Target directory: {target_dir}")
-            
-            absolute_path, file_size = await save_upload_file(upload_file, target_dir)
-            logger.info(f"File saved to: {absolute_path}, size: {file_size}")
-
-            public_path = build_public_storage_path("datasets", user_id, project.project_slug, os.path.basename(absolute_path))
-            logger.info(f"Public path: {public_path}")
+            datasets_prefix = get_settings().datasets_prefix
+            if is_s3_configured():
+                temp_path, file_size = await save_upload_to_tempfile(upload_file, suffix=extension)
+                safe_name = f"{uuid4()}_{Path(upload_file.filename or 'dataset').name}"
+                storage_key = build_storage_key(datasets_prefix, user_id, project.project_slug, safe_name)
+                resolved_type = _resolve_dataset_content_type(
+                    upload_file.filename or safe_name, upload_file.content_type
+                )
+                persisted_path = await stream_file_to_s3_async(temp_path, storage_key, content_type=resolved_type)
+                stored_file_path = persisted_path
+                analysis_path = temp_path
+                cleanup_temp_in_bg = True
+            else:
+                target_dir = build_dataset_directory(user_id, project.project_slug)
+                absolute_path, file_size = await save_upload_file(upload_file, target_dir)
+                persisted_path = absolute_path
+                stored_file_path = build_public_storage_path(
+                    datasets_prefix, user_id, project.project_slug, os.path.basename(absolute_path)
+                )
+                analysis_path = absolute_path
+                cleanup_temp_in_bg = False
 
             dataset = Dataset(
                 project_id=project.project_id,
-                file_name=upload_file.filename or os.path.basename(absolute_path),
-                file_path=public_path,
+                file_name=upload_file.filename or os.path.basename(analysis_path),
+                file_path=stored_file_path,
                 file_size=file_size,
                 file_type=extension.lstrip("."),
                 status=DatasetStatus.PROCESSING,
             )
             self.session.add(dataset)
-            project.dataset_path = public_path
+            project.dataset_path = stored_file_path
             project.dataset_file_name = dataset.file_name
             await self.session.commit()
             await self.session.refresh(dataset)
-            
-            logger.info(f"Dataset created with status PROCESSING: {dataset.dataset_id}")
+
+            if previous_dataset_path and previous_dataset_path != stored_file_path:
+                await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
 
             if background_tasks:
                 background_tasks.add_task(
                     analyze_dataset_background,
                     dataset.dataset_id,
-                    absolute_path
+                    analysis_path,
+                    cleanup_temp_in_bg,
                 )
             else:
-                summary = await analyze_dataset_async(absolute_path)
+                cleanup_temp_now = cleanup_temp_in_bg
+                summary = await analyze_dataset_async(analysis_path)
                 dataset.summary = summary
                 dataset.status = DatasetStatus.READY
                 await self.session.commit()
-                logger.info(f"Dataset analyzed synchronously: {dataset.dataset_id}")
-            
+
             return dataset
-            
+
         except HTTPException:
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            if persisted_path:
+                await delete_storage_object_async(persisted_path, allowed_user_id=user_id)
             raise
         except Exception as e:
             logger.error(f"Error during dataset upload: {str(e)}", exc_info=True)
             await self.session.rollback()
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            if persisted_path:
+                await delete_storage_object_async(persisted_path, allowed_user_id=user_id)
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, 
-                detail=f"Failed to upload dataset: {str(e)}"
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to upload dataset: {str(e)}",
             )
+        finally:
+            if cleanup_temp_now and temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+
+    async def get_latest_dataset_for_download(self, project_id: UUID, user_id: str) -> Dataset:
+        project = await self.project_service.get_project_for_user(project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+        dataset = None
+        if project.dataset_path:
+            dataset = await self.session.scalar(
+                select(Dataset)
+                .where(
+                    Dataset.project_id == project.project_id,
+                    Dataset.file_path == project.dataset_path,
+                )
+                .order_by(Dataset.uploaded_at.desc())
+                .limit(1)
+            )
+        if not dataset:
+            dataset = await self.session.scalar(
+                select(Dataset)
+                .where(Dataset.project_id == project.project_id)
+                .order_by(Dataset.uploaded_at.desc())
+                .limit(1)
+            )
+        if not dataset:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
+        return dataset
+
+    async def get_dataset_download_url(
+        self, project_id: UUID, user_id: str
+    ) -> tuple[str | None, str]:
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        if is_s3_path(dataset.file_path) and is_s3_configured():
+            url = await create_presigned_download_url_async(
+                dataset.file_path,
+                filename=dataset.file_name,
+                content_type=_resolve_dataset_content_type(dataset.file_name),
+            )
+            return url, dataset.file_name
+        return None, dataset.file_name

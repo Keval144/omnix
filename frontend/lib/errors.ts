@@ -1,7 +1,10 @@
 import { toast } from "sonner";
 import { ZodError } from "zod";
 
-export function handleApiError(error: unknown, fallbackMessage = "An error occurred"): string {
+export function handleApiError(
+  error: unknown,
+  fallbackMessage = "An error occurred",
+): string {
   console.error(error);
 
   if (error instanceof Error) {
@@ -31,11 +34,16 @@ export function handleFormError(error: unknown): Record<string, string> {
   return {};
 }
 
-export function getErrorMessage(error: unknown, fallback = "Unknown error"): string {
+export function getErrorMessage(
+  error: unknown,
+  fallback = "Unknown error",
+): string {
   if (error instanceof Error) return error.message;
   return fallback;
 }
 
-export function isApiError(error: unknown): error is { message: string; status?: number } {
+export function isApiError(
+  error: unknown,
+): error is { message: string; status?: number } {
   return typeof error === "object" && error !== null && "message" in error;
 }

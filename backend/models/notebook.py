@@ -26,4 +26,4 @@ class Notebook(Base):
     content: Mapped[dict | None] = mapped_column(JSONB, nullable=True, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    project: Mapped["Project"] = relationship(back_populates="notebooks", lazy="noload")
+    project: Mapped["Project"] = relationship(back_populates="notebooks", lazy="raise")

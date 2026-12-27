@@ -1,9 +1,9 @@
 "use client";
 
-import { Component, ReactNode } from "react";
+import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { Component, type ReactNode } from "react";
 import { Button } from "@/components/shadcn-ui/button";
-import { AlertTriangle, Home, ArrowLeft } from "lucide-react";
 
 interface Props {
   children: ReactNode;

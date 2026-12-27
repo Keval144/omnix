@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 
 interface ThemeSwitchProps {
   className?: string;
+  tooltipSide?: "top" | "right" | "bottom" | "left";
+  tooltipAlign?: "start" | "center" | "end";
   variant?:
     | "outline"
     | "link"
@@ -38,6 +40,8 @@ function isTypingTarget(target: EventTarget | null) {
 
 export function ThemeSwitch({
   className,
+  tooltipSide = "bottom",
+  tooltipAlign = "center",
   variant = "outline",
 }: ThemeSwitchProps) {
   const { resolvedTheme, setTheme } = useTheme();
@@ -93,7 +97,12 @@ export function ThemeSwitch({
 
           <span className="sr-only">Toggle theme</span>
         </TooltipTrigger>
-        <TooltipContent className="gap-2">
+        <TooltipContent
+          side={tooltipSide}
+          align={tooltipAlign}
+          sideOffset={8}
+          className="gap-2"
+        >
           Toggle theme
           <kbd
             data-slot="kbd"

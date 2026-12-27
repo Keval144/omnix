@@ -16,3 +16,9 @@ class NotebookResponse(BaseModel):
     notebook_path: str
     version: int
     created_at: datetime
+
+
+class NotebookDownloadUrlResponse(BaseModel):
+    download_url: str | None = None
+    filename: str
+    expires_in: int = 300

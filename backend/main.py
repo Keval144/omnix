@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -64,8 +63,7 @@ async def lifespan(app: FastAPI):
 settings = get_settings()
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
-raw_origins = os.getenv("CORS_ORIGIN", "http://localhost:3000")
-cors_origins = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["http://localhost:3000"]
+cors_origins = [o.strip() for o in settings.cors_origin.split(",") if o.strip()] or ["http://localhost:3000"]
 
 app.add_middleware(
     CORSMiddleware,

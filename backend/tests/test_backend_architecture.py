@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import pytest_asyncio
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
@@ -40,7 +41,31 @@ from services.notebook_service import (  # noqa: E402
 )
 from utils.auth import AuthenticatedUser, get_current_user  # noqa: E402
 from utils.session_cache import AsyncSafeCache  # noqa: E402
-from utils.storage import resolve_storage_path, save_upload_file  # noqa: E402
+from utils.storage import reset_s3_client, resolve_storage_path, save_upload_file  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_s3_settings(monkeypatch):
+    from config import get_settings
+
+    for var in (
+        "S3_ENDPOINT_URL",
+        "S3_BUCKET_NAME",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "AWS_ENDPOINT_URL_S3",
+        "AWS_ENDPOINT_URL",
+        "AWS_S3_BUCKET_NAME",
+        "TIGRIS_BUCKET_NAME",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+    ):
+        monkeypatch.setenv(var, "")
+    get_settings.cache_clear()
+    reset_s3_client()
+    yield
+    get_settings.cache_clear()
+    reset_s3_client()
 
 
 @compiles(JSONB, "sqlite")
@@ -53,7 +78,7 @@ def _compile_uuid_sqlite(type_, compiler, **kw):
     return "CHAR(36)"
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def db_session_factory(tmp_path):
     db_file = tmp_path / "test.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_file}")
@@ -67,7 +92,7 @@ async def db_session_factory(tmp_path):
         await engine.dispose()
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def seeded_project(db_session_factory):
     user_id = "user-1"
     other_user_id = "user-2"
@@ -286,9 +311,94 @@ async def test_chat_stream_releases_db_session_and_persists_message(db_session_f
     assert events[-1] == "data: [DONE]\n\n"
 
     async with db_session_factory() as verify_session:
-        msgs = list((await verify_session.scalars(select(ChatMessage).order_by(ChatMessage.created_at.asc()))).all())
+        msgs = list((await verify_session.scalars(select(ChatMessage).order_by(ChatMessage.seq_num.asc()))).all())
         assert [m.role for m in msgs] == [ChatRole.USER, ChatRole.ASSISTANT]
         assert msgs[1].content == "Hello world"
+        assert msgs[0].project_id == seeded_project.project_id
+        assert msgs[1].project_id == seeded_project.project_id
+        assert msgs[0].seq_num == 1
+        assert msgs[1].seq_num == 2
+        assert msgs[1].status.value == "COMPLETED"
+        assert msgs[0].message_id.version == 7
+        assert msgs[1].message_id.version == 7
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_preserves_partial_content_on_error(db_session_factory, seeded_project):
+    async def failing_stream(prompt, system_prompt):
+        yield "Partial "
+        raise RuntimeError("Upstream disconnected")
+
+    async with db_session_factory() as req_session:
+        chat_svc = ChatService(req_session)
+        with (
+            patch("services.chat_service.SessionLocal", db_session_factory),
+            patch("services.chat_service.IFlowClient.generate_stream_async", side_effect=failing_stream),
+        ):
+            events = []
+            async for chunk in chat_svc.create_message_stream(
+                seeded_project.project_id, seeded_project.user_id, "Hi", None
+            ):
+                events.append(chunk)
+
+    assert any('"error"' in e for e in events)
+    assert events[-1] == "data: [DONE]\n\n"
+
+    async with db_session_factory() as verify_session:
+        msgs = list((await verify_session.scalars(select(ChatMessage).order_by(ChatMessage.seq_num.asc()))).all())
+        assert len(msgs) == 2
+        assert msgs[1].role == ChatRole.ASSISTANT
+        assert msgs[1].content == "Partial "
+        assert msgs[1].status.value == "FAILED"
+
+
+@pytest.mark.asyncio
+async def test_chat_seq_num_keyset_pagination_and_idempotency(db_session_factory, seeded_project):
+    async with db_session_factory() as session:
+        chat_svc = ChatService(session)
+        with patch("services.chat_service.IFlowClient.generate_async", new=AsyncMock(return_value="Reply")):
+            s1, u1, a1 = await chat_svc.create_message(
+                seeded_project.project_id,
+                seeded_project.user_id,
+                "First",
+                None,
+                client_message_id="idem-1",
+            )
+            # Duplicate retry with same client_message_id returns original pair without inserting duplicates
+            s1_dup, u1_dup, a1_dup = await chat_svc.create_message(
+                seeded_project.project_id,
+                seeded_project.user_id,
+                "First",
+                s1.session_id,
+                client_message_id="idem-1",
+            )
+            assert s1_dup.session_id == s1.session_id
+            assert u1_dup.message_id == u1.message_id
+            assert a1_dup.message_id == a1.message_id
+
+            await chat_svc.create_message(
+                seeded_project.project_id, seeded_project.user_id, "Second", s1.session_id
+            )
+
+        page1, next_cursor, has_more = await chat_svc.get_messages(
+            s1.session_id, seeded_project.user_id, limit=2, cursor=None
+        )
+        assert len(page1) == 2
+        assert has_more is True
+        assert next_cursor == page1[-1].message_id
+        assert [m.seq_num for m in page1] == [4, 3]
+
+        page2, next_cursor2, has_more2 = await chat_svc.get_messages(
+            s1.session_id, seeded_project.user_id, limit=2, cursor=next_cursor
+        )
+        assert len(page2) == 2
+        assert has_more2 is False
+        assert next_cursor2 is None
+        assert [m.seq_num for m in page2] == [2, 1]
+
+        chat_session = await chat_svc.get_session(s1.session_id, seeded_project.user_id)
+        assert chat_session.message_count == 4
+        assert chat_session.session_id.version == 7
 
 
 @pytest.mark.asyncio
@@ -313,3 +423,205 @@ async def test_save_upload_file_streams_chunks(tmp_path):
     path, size = await save_upload_file(FakeUpload(data), str(tmp_path))
     assert size == len(data)
     assert Path(path).read_bytes() == data
+
+
+@pytest.mark.asyncio
+async def test_save_upload_file_enforces_max_bytes_and_cleans_up(tmp_path):
+    class FakeUpload:
+        filename = "too_big.csv"
+
+        def __init__(self, payload: bytes):
+            self._payload = payload
+            self._offset = 0
+
+        async def read(self, size: int = -1) -> bytes:
+            if self._offset >= len(self._payload):
+                return b""
+            end = len(self._payload) if size < 0 else self._offset + size
+            chunk = self._payload[self._offset:end]
+            self._offset = end
+            return chunk
+
+    with pytest.raises(HTTPException) as exc:
+        await save_upload_file(FakeUpload(b"x" * 2048), str(tmp_path), max_bytes=1024)
+
+    assert exc.value.status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_dataset_analyzer_streams_xlsx_and_csv(tmp_path):
+    import openpyxl
+    from services.dataset_analyzer import DatasetAnalyzer
+
+    xlsx_path = tmp_path / "sample.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["age", "salary", "purchased"])
+    ws.append([25, 50000, 0])
+    ws.append([35, None, 1])
+    ws.append([45, 90000, 1])
+    wb.save(xlsx_path)
+    wb.close()
+
+    xlsx_info = DatasetAnalyzer.analyze(str(xlsx_path))
+    assert xlsx_info["rows"] == 3
+    assert xlsx_info["columns"] == 3
+    assert xlsx_info["missing_values"]["salary"] == 1
+    assert xlsx_info["sample_rows"][1]["salary"] is None
+    json.dumps(xlsx_info)
+
+    csv_path = tmp_path / "sample.csv"
+    lines = ["feature,label\n"] + [f"{i},{i % 2}\n" for i in range(6000)]
+    lines[10] = ",1\n"
+    csv_path.write_text("".join(lines), encoding="utf-8")
+
+    csv_info = DatasetAnalyzer.analyze(str(csv_path))
+    assert csv_info["rows"] == 6000
+    assert csv_info["columns"] == 2
+    assert csv_info["missing_values"]["feature"] == 1
+    json.dumps(csv_info)
+
+
+def test_lightweight_bm25_rag_search():
+    from rag.vector_store import add_document, is_vector_store_available, reset_vector_store, search_documents
+
+    reset_vector_store()
+    assert is_vector_store_available() is True
+
+    add_document("RandomForestClassifier tabular data preprocessing classification", "clf.txt")
+    add_document("LSTM sequence forecasting time series ARIMA", "ts.txt")
+    add_document("CNN ResNet image computer vision", "cv.txt")
+
+    results = search_documents("tabular classification", k=1)
+    assert len(results) == 1
+    assert "RandomForestClassifier" in results[0]
+
+
+@pytest.mark.asyncio
+async def test_s3_presign_confirm_notebook_and_cleanup(db_session_factory, seeded_project, monkeypatch):
+    import io
+    from config import get_settings
+    from utils.storage import reset_s3_client
+
+    objects: dict[str, bytes] = {}
+
+    class FakeBody:
+        def __init__(self, data: bytes):
+            self._stream = io.BytesIO(data)
+
+        def read(self, n: int = -1) -> bytes:
+            return self._stream.read(n)
+
+        def close(self) -> None:
+            self._stream.close()
+
+    class FakeS3Client:
+        def generate_presigned_url(self, operation, Params, ExpiresIn):
+            return f"https://fake-tigris.example/{Params['Bucket']}/{Params['Key']}?op={operation}"
+
+        def put_object(self, Bucket, Key, Body, ContentType=None):
+            objects[Key] = Body if isinstance(Body, bytes) else Body.read()
+
+        def upload_file(self, Filename, Bucket, Key, ExtraArgs=None):
+            objects[Key] = Path(Filename).read_bytes()
+
+        def head_object(self, Bucket, Key):
+            if Key not in objects:
+                raise RuntimeError("NotFound")
+            return {"ContentLength": len(objects[Key])}
+
+        def get_object(self, Bucket, Key):
+            return {"Body": FakeBody(objects[Key])}
+
+        def delete_object(self, Bucket, Key):
+            objects.pop(Key, None)
+
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://t3.storage.dev")
+    monkeypatch.setenv("S3_BUCKET_NAME", "omnix-test")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+    get_settings.cache_clear()
+    reset_s3_client()
+
+    async def override_db():
+        async with db_session_factory() as s:
+            yield s
+
+    async def override_user():
+        return AuthenticatedUser(user_id=seeded_project.user_id, claims={"sub": seeded_project.user_id})
+
+    app.dependency_overrides[get_db_session] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+
+    try:
+        with (
+            patch("utils.storage.get_s3_client", return_value=FakeS3Client()),
+            patch("db.session.SessionLocal", db_session_factory),
+        ):
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                presign_res = await client.post(
+                    "/datasets/presign",
+                    json={
+                        "project_id": str(seeded_project.project_id),
+                        "file_name": "sales.csv",
+                        "file_size": 32,
+                        "content_type": "text/csv",
+                    },
+                )
+                assert presign_res.status_code == 200
+                presign_body = presign_res.json()
+                assert presign_body["use_direct_upload"] is True
+                storage_key = presign_body["storage_key"]
+
+                # Simulate direct browser PUT to Tigris S3
+                objects[storage_key] = b"x,y\n1,0\n2,1\n3,0\n"
+
+                confirm_res = await client.post(
+                    "/datasets/confirm",
+                    json={
+                        "project_id": str(seeded_project.project_id),
+                        "storage_key": storage_key,
+                        "file_name": "sales.csv",
+                        "file_size": len(objects[storage_key]),
+                    },
+                )
+                assert confirm_res.status_code == 201
+                assert confirm_res.json()["file_path"] == f"s3://{storage_key}"
+
+                ds_url_res = await client.get(f"/datasets/{seeded_project.project_id}/download-url")
+                assert ds_url_res.status_code == 200
+                assert "fake-tigris.example" in ds_url_res.json()["download_url"]
+
+                ds_dl_res = await client.get(f"/datasets/{seeded_project.project_id}/download")
+                assert ds_dl_res.status_code == 200
+                assert ds_dl_res.content == b"x,y\n1,0\n2,1\n3,0\n"
+
+                with patch(
+                    "services.notebook_service.IFlowClient.generate_async",
+                    new=AsyncMock(return_value='{"imports": "import pandas as pd"}'),
+                ):
+                    for _ in range(MAX_NOTEBOOK_VERSIONS_PER_PROJECT + 2):
+                        nb_res = await client.post(
+                            "/notebook/generate",
+                            json={"project_id": str(seeded_project.project_id)},
+                        )
+                        assert nb_res.status_code == 201
+
+                notebook_keys = [k for k in objects if k.startswith("notebooks/")]
+                assert len(notebook_keys) == MAX_NOTEBOOK_VERSIONS_PER_PROJECT
+
+                latest_nb_path = nb_res.json()["notebook_path"]
+                assert latest_nb_path.startswith("s3://notebooks/")
+
+                nb_url_res = await client.get("/notebook/download-url", params={"notebook_path": latest_nb_path})
+                assert nb_url_res.status_code == 200
+                assert "fake-tigris.example" in nb_url_res.json()["download_url"]
+
+                nb_dl_res = await client.get("/notebook/download", params={"notebook_path": latest_nb_path})
+                assert nb_dl_res.status_code == 200
+                assert nb_dl_res.json()["nbformat"] == 4
+    finally:
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()
+        reset_s3_client()

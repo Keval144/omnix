@@ -1,6 +1,6 @@
 fastapi
 uvicorn
-sqlalchemy>=2.0
+sqlalchemy[asyncio]>=2.0
 asyncpg
 aiosqlite
 psycopg[binary]
@@ -10,14 +10,13 @@ python-dotenv
 PyJWT
 pandas
 openpyxl
-scikit-learn
 papermill
 nbformat
 python-multipart
 cryptography
-kagglehub
 httpx
-chromadb
+boto3
 tiktoken
+redis>=5.0
 pytest
 pytest-asyncio

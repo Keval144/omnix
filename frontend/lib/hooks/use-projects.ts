@@ -1,5 +1,9 @@
 import useSWR, { mutate } from "swr";
-import { authenticatedJsonFetch, type Project } from "@/lib/api";
+import {
+  authenticatedJsonFetch,
+  type Project,
+  uploadDatasetFile,
+} from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
 const PROJECTS_KEY = "projects";
@@ -71,14 +75,7 @@ export async function createProject(
     );
 
     if (file) {
-      const formData = new FormData();
-      formData.append("project_id", projectRes.project_id);
-      formData.append("file", file);
-
-      await authenticatedJsonFetch("/datasets/upload", {
-        method: "POST",
-        body: formData,
-      });
+      await uploadDatasetFile(projectRes.project_id, file);
     }
 
     mutate(PROJECTS_KEY);

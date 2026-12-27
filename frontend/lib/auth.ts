@@ -1,9 +1,9 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { lastLoginMethod } from "better-auth/plugins";
+import * as schema from "@/drizzle/schema";
 import { authPlugins } from "@/lib/auth/plugins";
 import { db } from "@/lib/db";
-import * as schema from "@/drizzle/schema";
 
 export const createAuth = () => {
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
@@ -11,7 +11,8 @@ export const createAuth = () => {
   const githubClientId = process.env.GITHUB_CLIENT_ID;
   const githubClientSecret = process.env.GITHUB_CLIENT_SECRET;
 
-  const socialProviders: Parameters<typeof betterAuth>[0]["socialProviders"] = {};
+  const socialProviders: Parameters<typeof betterAuth>[0]["socialProviders"] =
+    {};
   if (googleClientId && googleClientSecret) {
     socialProviders.google = {
       clientId: googleClientId,
@@ -38,8 +39,8 @@ export const createAuth = () => {
     plugins: [
       lastLoginMethod({
         cookieName: "better-auth.last_used_login_method",
-      }), 
-      ...authPlugins
+      }),
+      ...authPlugins,
     ],
   });
 };

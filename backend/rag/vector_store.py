@@ -1,147 +1,95 @@
+from collections import Counter
 import logging
-import time
+import math
+import re
 
 from config import BASE_DIR
 
 logger = logging.getLogger(__name__)
 
-try:
-    import chromadb
-except Exception:
-    chromadb = None
-
-try:
-    from sentence_transformers import SentenceTransformer
-except Exception:
-    SentenceTransformer = None
-
-
-_embedding_model = None
-_collection = None
+_TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _knowledge_dir = BASE_DIR / "knowledge"
-_model_init_time: float | None = None
-_collection_init_time: float | None = None
-_fallback_docs_cache: list[str] | None = None
-RETRY_DELAY = 60
+
+_documents: dict[str, str] = {}
+_doc_tokens: dict[str, Counter[str]] = {}
+_doc_lengths: dict[str, int] = {}
+_doc_freq: Counter[str] = Counter()
+
+
+def _tokenize(text: str) -> list[str]:
+    return _TOKEN_RE.findall(text.lower())
 
 
 def is_vector_store_available() -> bool:
-    return chromadb is not None and SentenceTransformer is not None
+    """Lightweight BM25 knowledge index has zero heavy ML/DB dependencies."""
+    return True
 
 
-def _get_embedding_model(force_retry: bool = False):
-    global _embedding_model, _model_init_time
-
-    if _embedding_model is not None:
-        return _embedding_model
-
-    if SentenceTransformer is None:
-        return None
-
-    if not force_retry and _model_init_time is not None:
-        if time.monotonic() - _model_init_time < RETRY_DELAY:
-            return None
-
-    try:
-        _embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
-        _model_init_time = time.monotonic()
-        logger.info("Embedding model loaded successfully")
-    except Exception as e:
-        logger.warning(f"Failed to load embedding model: {e}")
-        _model_init_time = time.monotonic()
-        _embedding_model = None
-
-    return _embedding_model
-
-
-def _get_collection(force_retry: bool = False):
-    global _collection, _collection_init_time
-
-    if _collection is not None:
-        return _collection
-
-    if chromadb is None or SentenceTransformer is None:
-        return None
-
-    if not force_retry and _collection_init_time is not None:
-        if time.monotonic() - _collection_init_time < RETRY_DELAY:
-            return None
-
-    try:
-        _collection = chromadb.Client().get_or_create_collection(name="ml_knowledge")
-        _collection_init_time = time.monotonic()
-        logger.info("ChromaDB collection initialized successfully")
-    except Exception as e:
-        logger.warning(f"Failed to initialize ChromaDB collection: {e}")
-        _collection_init_time = time.monotonic()
-        _collection = None
-
-    return _collection
-
-
-def reset_vector_store():
-    global _embedding_model, _collection, _model_init_time, _collection_init_time, _fallback_docs_cache
-    _embedding_model = None
-    _collection = None
-    _model_init_time = None
-    _collection_init_time = None
-    _fallback_docs_cache = None
+def reset_vector_store() -> None:
+    _documents.clear()
+    _doc_tokens.clear()
+    _doc_lengths.clear()
+    _doc_freq.clear()
 
 
 def _load_text_fallback() -> list[str]:
-    global _fallback_docs_cache
-    if _fallback_docs_cache is not None:
-        return _fallback_docs_cache
-
-    if not _knowledge_dir.exists():
-        _fallback_docs_cache = []
-        return _fallback_docs_cache
-
-    documents: list[str] = []
-    for path in sorted(_knowledge_dir.glob("*.txt")):
-        try:
-            documents.append(path.read_text(encoding="utf-8"))
-        except OSError:
-            continue
-    _fallback_docs_cache = documents
-    return _fallback_docs_cache
+    if not _documents and _knowledge_dir.exists():
+        for path in sorted(_knowledge_dir.glob("*.txt")):
+            try:
+                add_document(path.read_text(encoding="utf-8"), path.name)
+            except OSError:
+                continue
+    return list(_documents.values())
 
 
-def add_document(doc_text: str, doc_id: str, retry: bool = True):
-    if not is_vector_store_available():
-        return
+def add_document(doc_text: str, doc_id: str, retry: bool = True) -> None:
+    """Index a document in the lightweight in-memory BM25 store (idempotent by doc_id)."""
+    if doc_id in _doc_tokens:
+        for token in _doc_tokens[doc_id]:
+            _doc_freq[token] = max(0, _doc_freq[token] - 1)
+            if _doc_freq[token] == 0:
+                del _doc_freq[token]
 
-    embedding_model = _get_embedding_model(force_retry=retry)
-    collection = _get_collection(force_retry=retry)
-    if embedding_model is None or collection is None:
-        return
+    tokens = _tokenize(doc_text)
+    counts = Counter(tokens)
 
-    try:
-        embedding = embedding_model.encode(doc_text).tolist()
-        collection.add(documents=[doc_text], embeddings=[embedding], ids=[doc_id])
-    except Exception as e:
-        logger.warning(f"Failed to add document: {e}")
-        if retry:
-            reset_vector_store()
-            add_document(doc_text, doc_id, retry=False)
+    _documents[doc_id] = doc_text
+    _doc_tokens[doc_id] = counts
+    _doc_lengths[doc_id] = len(tokens)
+    for token in counts:
+        _doc_freq[token] += 1
 
 
-def search_documents(query: str, k: int = 4, retry: bool = True):
-    if not is_vector_store_available():
-        return _load_text_fallback()[:k]
+def search_documents(query: str, k: int = 4, retry: bool = True) -> list[str]:
+    """Return top-k knowledge documents ranked by BM25 without PyTorch or ChromaDB."""
+    if not _documents:
+        _load_text_fallback()
 
-    embedding_model = _get_embedding_model(force_retry=retry)
-    collection = _get_collection(force_retry=retry)
-    if embedding_model is None or collection is None:
-        return _load_text_fallback()[:k]
+    if not _documents or k <= 0:
+        return []
 
-    try:
-        query_embedding = embedding_model.encode(query).tolist()
-        results = collection.query(query_embeddings=[query_embedding], n_results=k)
-        return results.get("documents", [[]])[0]
-    except Exception as e:
-        logger.warning(f"Search failed: {e}")
-        if retry:
-            reset_vector_store()
-            return search_documents(query, k, retry=False)
-        return _load_text_fallback()[:k]
+    query_tokens = _tokenize(query)
+    if not query_tokens:
+        return list(_documents.values())[:k]
+
+    num_docs = len(_documents)
+    avg_dl = sum(_doc_lengths.values()) / max(1, num_docs)
+    k1 = 1.5
+    b = 0.75
+
+    scores: list[tuple[float, str]] = []
+    for doc_id, tf_map in _doc_tokens.items():
+        dl = _doc_lengths[doc_id] or 1
+        score = 0.0
+        for term in query_tokens:
+            tf = tf_map.get(term, 0)
+            if tf == 0:
+                continue
+            df = _doc_freq.get(term, 0)
+            idf = math.log(1.0 + (num_docs - df + 0.5) / (df + 0.5))
+            denom = tf + k1 * (1.0 - b + b * (dl / avg_dl))
+            score += idf * ((tf * (k1 + 1.0)) / denom)
+        scores.append((score, doc_id))
+
+    scores.sort(key=lambda item: item[0], reverse=True)
+    return [_documents[doc_id] for _, doc_id in scores[:k]]

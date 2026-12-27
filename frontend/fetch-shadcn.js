@@ -1,6 +1,6 @@
-const fs = require("fs");
-const path = require("path");
-const https = require("https");
+const fs = require("node:fs");
+const path = require("node:path");
+const https = require("node:https");
 
 const components = [
   "sidebar",
@@ -20,7 +20,9 @@ async function fetchComponent(name) {
     https
       .get(`https://ui.shadcn.com/r/styles/default/${name}.json`, (res) => {
         let data = "";
-        res.on("data", (chunk) => (data += chunk));
+        res.on("data", (chunk) => {
+          data += chunk;
+        });
         res.on("end", () => {
           try {
             resolve(JSON.parse(data));
@@ -42,7 +44,7 @@ async function main() {
     console.log(`Fetching ${comp}...`);
     try {
       const data = await fetchComponent(comp);
-      if (data && data.files) {
+      if (data?.files) {
         for (const file of data.files) {
           if (file.type === "registry:ui") {
             const destPath = path.join(basePath, file.path);

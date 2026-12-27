@@ -1,23 +1,18 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from dotenv import load_dotenv
-import os
+from constants import (
+    DATASETS_DIRNAME,
+    NOTEBOOKS_DIRNAME,
+    S3_DEFAULT_ENDPOINT_URL,
+    S3_DEFAULT_REGION,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
-REPO_ROOT = BASE_DIR.parent
 
-load_dotenv(BASE_DIR / ".env")
-
-IFLOW_API_KEY = os.getenv("IFLOW_API_KEY")
-IFLOW_MODEL = os.getenv("IFLOW_MODEL", "gemini-3.8-flash")
-IFLOW_API_URL = os.getenv(
-    "IFLOW_API_URL",
-    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-)
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -31,22 +26,66 @@ class Settings(BaseSettings):
     database_url: str = Field(..., alias="DATABASE_URL")
     better_auth_url: str = Field(..., alias="BETTER_AUTH_URL")
     better_auth_jwks_url: str | None = Field(default=None, alias="BETTER_AUTH_JWKS_URL")
-    jwt_audience: str | None = Field(default=None, alias="JWT_AUDIENCE")
-    jwt_issuer: str | None = Field(default=None, alias="JWT_ISSUER")
-    storage_root: Path = Field(default=BASE_DIR / "storage", alias="STORAGE_ROOT")
-    data_storage_url_prefix: str = Field("", alias="DATA_STORAGE_URL_PREFIX")
-    db_pool_size: int = Field(10, alias="DB_POOL_SIZE")
-    db_max_overflow: int = Field(20, alias="DB_MAX_OVERFLOW")
-    db_pool_timeout: int = Field(30, alias="DB_POOL_TIMEOUT")
-    db_pool_recycle: int = Field(1800, alias="DB_POOL_RECYCLE")
+    cors_origin: str = Field(default="http://localhost:3000", alias="CORS_ORIGIN")
 
-    @field_validator("storage_root", mode="before")
-    @classmethod
-    def resolve_storage_root(cls, value: str | Path) -> Path:
-        path = Path(value)
-        if path.is_absolute():
-            return path
-        return (REPO_ROOT / path).resolve()
+    iflow_api_key: str | None = Field(default=None, alias="IFLOW_API_KEY")
+    iflow_model: str = Field(default="gemini-3.8-flash", alias="IFLOW_MODEL")
+    iflow_api_url: str = Field(
+        default="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        alias="IFLOW_API_URL",
+    )
+    iflow_use_env_proxy: bool = Field(default=False, alias="IFLOW_USE_ENV_PROXY")
+
+    s3_endpoint_url: str = Field(
+        default=S3_DEFAULT_ENDPOINT_URL,
+        validation_alias=AliasChoices("S3_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"),
+    )
+    s3_bucket_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("S3_BUCKET_NAME", "AWS_S3_BUCKET_NAME", "TIGRIS_BUCKET_NAME"),
+    )
+    s3_access_key_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("S3_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"),
+    )
+    s3_secret_access_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("S3_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"),
+    )
+    s3_region: str = Field(
+        default=S3_DEFAULT_REGION,
+        validation_alias=AliasChoices("S3_REGION", "AWS_REGION"),
+    )
+    redis_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("REDIS_URL", "UPSTASH_REDIS_URL"),
+    )
+    chat_cache_ttl_seconds: int = Field(default=300, alias="CHAT_CACHE_TTL_SECONDS")
+    chat_cache_max_messages: int = Field(default=50, alias="CHAT_CACHE_MAX_MESSAGES")
+
+    @property
+    def is_redis_configured(self) -> bool:
+        return bool(self.redis_url and self.redis_url.strip())
+
+    @property
+    def storage_root(self) -> Path:
+        return BASE_DIR / "storage"
+
+    @property
+    def datasets_prefix(self) -> str:
+        return DATASETS_DIRNAME
+
+    @property
+    def notebooks_prefix(self) -> str:
+        return NOTEBOOKS_DIRNAME
+
+    @property
+    def is_s3_configured(self) -> bool:
+        return bool(
+            self.s3_bucket_name
+            and self.s3_access_key_id
+            and self.s3_secret_access_key
+        )
 
     @property
     def resolved_jwks_url(self) -> str:
@@ -54,11 +93,11 @@ class Settings(BaseSettings):
 
     @property
     def resolved_jwt_issuer(self) -> str:
-        return self.jwt_issuer or self.better_auth_url.rstrip("/")
+        return self.better_auth_url.rstrip("/")
 
     @property
     def resolved_jwt_audience(self) -> str:
-        return self.jwt_audience or self.better_auth_url.rstrip("/")
+        return self.better_auth_url.rstrip("/")
 
 
 @lru_cache

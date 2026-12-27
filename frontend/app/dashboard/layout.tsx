@@ -50,7 +50,11 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="ml-auto flex items-center gap-2">
-            <ThemeSwitch variant={"link"} />
+            <ThemeSwitch
+              variant="ghost"
+              tooltipSide="bottom"
+              tooltipAlign="end"
+            />
           </div>
         </header>
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden p-3 pt-0 sm:p-4 sm:pt-0">

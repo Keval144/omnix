@@ -158,11 +158,12 @@ alembic downgrade -1       # Rollback one migration
 | `DATABASE_URL` | PostgreSQL connection string |
 | `BETTER_AUTH_URL` | Frontend URL for auth |
 | `BETTER_AUTH_JWKS_URL` | JWKS endpoint for JWT verification |
-| `STORAGE_ROOT` | Root path for file storage |
-| `DATA_STORAGE_URL_PREFIX` | URL prefix for storage |
+| `S3_BUCKET_NAME` | Tigris / S3 bucket name for datasets and notebooks |
+| `AWS_ACCESS_KEY_ID` | S3 access key ID |
+| `AWS_SECRET_ACCESS_KEY` | S3 secret access key |
 | `IFLOW_API_KEY` | iFlow API key for LLM |
 | `IFLOW_MODEL` | LLM model name |
-| `DB_POOL_*` | Database connection pool settings |
+| `CORS_ORIGIN` | Allowed frontend CORS origins |
 
 ### Frontend
 
@@ -176,4 +177,4 @@ alembic downgrade -1       # Rollback one migration
 | `GITHUB_CLIENT_ID` | GitHub OAuth client ID |
 | `GITHUB_CLIENT_SECRET` | GitHub OAuth client secret |
 | `NEXT_PUBLIC_API_URL` | Backend API URL |
-| `NEXT_PUBLIC_DATA_STORAGE_URL` | Storage URL |
+| `NEXT_PUBLIC_LLM_LABEL` | Display label for the AI model |

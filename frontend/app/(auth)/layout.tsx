@@ -1,10 +1,15 @@
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { ThemeSwitch } from "@/components/common/theme-switch";
+import { Button } from "@/components/shadcn-ui/button";
+
 export default function AuthLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-x-hidden bg-background px-4 py-10 sm:px-6 sm:py-12">
+    <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-background">
       <div
         aria-hidden
         className="auth-dot-grid pointer-events-none absolute inset-0 z-0"
@@ -35,9 +40,31 @@ export default function AuthLayout({
         className="pointer-events-none absolute inset-0 z-10 bg-radial-[at_50%_45%] from-transparent from-45% to-background"
       />
 
-      <div className="relative z-20 flex w-full max-w-md items-center justify-center">
-        {children}
-      </div>
+      <header className="relative z-30 flex h-16 w-full shrink-0 items-center justify-between px-4 sm:px-6">
+        <Button
+          variant="ghost"
+          size="sm"
+          nativeButton={false}
+          render={<Link href="/" />}
+          className="gap-1.5 text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+          Back to home
+        </Button>
+
+        <ThemeSwitch
+          variant="outline"
+          tooltipSide="bottom"
+          tooltipAlign="end"
+          className="bg-background/60 backdrop-blur-sm"
+        />
+      </header>
+
+      <main className="relative z-20 flex flex-1 items-center justify-center px-4 pb-10 pt-2 sm:px-6 sm:pb-12">
+        <div className="flex w-full max-w-[420px] items-center justify-center">
+          {children}
+        </div>
+      </main>
     </div>
   );
 }

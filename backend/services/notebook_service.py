@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
+from config import get_settings
 from llm.iflow_client import IFlowClient
 from models.dataset import Dataset
 from models.notebook import Notebook
@@ -19,7 +20,15 @@ from prompts.notebook_prompts import build_notebook_prompt, get_notebook_section
 from services.dataset_analyzer import analyze_dataset_async
 from services.project_service import ProjectService
 from services.rag_service import retrieve_ml_context
-from utils.storage import resolve_storage_path
+from utils.storage import (
+    build_storage_key,
+    create_presigned_download_url_async,
+    delete_storage_object_async,
+    is_s3_configured,
+    is_s3_path,
+    put_bytes_to_s3_async,
+    resolve_storage_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +57,24 @@ class NotebookService:
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-        latest_dataset = await self.session.scalar(
-            select(Dataset)
-            .where(Dataset.project_id == project.project_id)
-            .order_by(Dataset.uploaded_at.desc())
-            .limit(1)
-        )
+        latest_dataset = None
+        if project.dataset_path:
+            latest_dataset = await self.session.scalar(
+                select(Dataset)
+                .where(
+                    Dataset.project_id == project.project_id,
+                    Dataset.file_path == project.dataset_path,
+                )
+                .order_by(Dataset.uploaded_at.desc())
+                .limit(1)
+            )
+        if not latest_dataset:
+            latest_dataset = await self.session.scalar(
+                select(Dataset)
+                .where(Dataset.project_id == project.project_id)
+                .order_by(Dataset.uploaded_at.desc())
+                .limit(1)
+            )
         if not latest_dataset:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -75,43 +96,77 @@ class NotebookService:
             latest_dataset.summary,
             allowed_user_id=user_id,
         )
-        notebook_content = json.loads(nbformat.writes(notebook_node))
-
+        notebook_json_text = nbformat.writes(notebook_node)
         filename = f"notebook_v{next_version}.ipynb"
-        # Virtual path keeps frontend filename extraction working without writing .ipynb files to disk.
-        virtual_path = f"/notebooks/{project.project_slug}/{filename}"
+
+        uploaded_s3_uri: str | None = None
+        notebooks_prefix = get_settings().notebooks_prefix
+        if is_s3_configured():
+            storage_key = build_storage_key(notebooks_prefix, user_id, project.project_slug, filename)
+            uploaded_s3_uri = await put_bytes_to_s3_async(
+                storage_key,
+                notebook_json_text.encode("utf-8"),
+                content_type="application/x-ipynb+json",
+            )
+            stored_path = uploaded_s3_uri
+            notebook_content = None
+        else:
+            # Virtual path keeps frontend filename extraction working without writing .ipynb files to disk.
+            stored_path = f"/{notebooks_prefix}/{project.project_slug}/{filename}"
+            notebook_content = json.loads(notebook_json_text)
 
         notebook_record = Notebook(
             project_id=project.project_id,
-            notebook_path=virtual_path,
+            notebook_path=stored_path,
             version=next_version,
             notebook_metadata={"source_dataset": latest_dataset.file_name},
             content=notebook_content,
         )
 
-        self.session.add(notebook_record)
-        project.notebook_path = virtual_path
-        await self.session.flush()
+        try:
+            self.session.add(notebook_record)
+            project.notebook_path = stored_path
+            await self.session.flush()
 
-        await self._prune_old_versions(project.project_id)
-        await self.session.commit()
-        await self.session.refresh(notebook_record)
+            pruned_paths = await self._prune_old_versions(project.project_id)
+            await self.session.commit()
+            await self.session.refresh(notebook_record)
+        except Exception:
+            await self.session.rollback()
+            if uploaded_s3_uri:
+                await delete_storage_object_async(uploaded_s3_uri)
+            raise
+
+        for pruned_path in pruned_paths:
+            if is_s3_path(pruned_path):
+                await delete_storage_object_async(pruned_path)
 
         return notebook_record
 
-    async def _prune_old_versions(self, project_id: UUID) -> None:
+    async def _prune_old_versions(self, project_id: UUID) -> list[str]:
         keep_ids_subq = (
             select(Notebook.notebook_id)
             .where(Notebook.project_id == project_id)
             .order_by(Notebook.version.desc())
             .limit(MAX_NOTEBOOK_VERSIONS_PER_PROJECT)
         )
-        await self.session.execute(
-            delete(Notebook).where(
-                Notebook.project_id == project_id,
-                Notebook.notebook_id.notin_(keep_ids_subq),
+        old_rows = (
+            await self.session.execute(
+                select(Notebook.notebook_id, Notebook.notebook_path).where(
+                    Notebook.project_id == project_id,
+                    Notebook.notebook_id.notin_(keep_ids_subq),
+                )
             )
+        ).all()
+        if not old_rows:
+            return []
+
+        old_ids = [row[0] for row in old_rows]
+        old_paths = [row[1] for row in old_rows if row[1]]
+        await self.session.execute(
+            delete(Notebook).where(Notebook.notebook_id.in_(old_ids))
         )
+        return old_paths
 
     async def get_notebook_for_download(self, notebook_path: str, user_id: str) -> Notebook:
         stmt = (
@@ -146,6 +201,20 @@ class NotebookService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook not found")
         return notebook
 
+    async def get_notebook_download_url(
+        self, notebook_path: str, user_id: str
+    ) -> tuple[str | None, str]:
+        notebook = await self.get_notebook_for_download(notebook_path, user_id)
+        filename = Path(notebook.notebook_path).name or f"notebook_v{notebook.version}.ipynb"
+        if is_s3_path(notebook.notebook_path) and is_s3_configured():
+            url = await create_presigned_download_url_async(
+                notebook.notebook_path,
+                filename=filename,
+                content_type="application/x-ipynb+json",
+            )
+            return url, filename
+        return None, filename
+
     @staticmethod
     async def _build_notebook_async(
         dataset_path: str,
@@ -155,6 +224,9 @@ class NotebookService:
     ) -> nbformat.NotebookNode:
         if cached_summary and cached_summary.get("column_names"):
             dataset_info = cached_summary
+            file_name = display_file_name or Path(dataset_path).name
+        elif is_s3_path(dataset_path):
+            dataset_info = await analyze_dataset_async(dataset_path)
             file_name = display_file_name or Path(dataset_path).name
         else:
             resolved_dataset_path = resolve_storage_path(dataset_path, allowed_user_id=allowed_user_id)

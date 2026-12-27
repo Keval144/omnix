@@ -23,7 +23,7 @@ class User(Base):
     ban_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     ban_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    projects: Mapped[list["Project"]] = relationship(back_populates="user", lazy="noload")
+    projects: Mapped[list["Project"]] = relationship(back_populates="user", lazy="raise")
 
 
 class Project(Base):
@@ -45,13 +45,13 @@ class Project(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
-    user: Mapped["User"] = relationship(back_populates="projects", lazy="noload")
+    user: Mapped["User"] = relationship(back_populates="projects", lazy="raise")
     datasets: Mapped[list["Dataset"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan", lazy="noload"
+        back_populates="project", cascade="all, delete-orphan", lazy="raise"
     )
     notebooks: Mapped[list["Notebook"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan", lazy="noload"
+        back_populates="project", cascade="all, delete-orphan", lazy="raise"
     )
     chat_sessions: Mapped[list["ChatSession"]] = relationship(
-        back_populates="project", cascade="all, delete-orphan", lazy="noload"
+        back_populates="project", cascade="all, delete-orphan", lazy="raise"
     )

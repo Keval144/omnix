@@ -1,17 +1,20 @@
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  authenticatedJsonFetch,
-  getChatHistory,
-  getSessionInfo,
+  authenticatedFetch,
   type ChatMessageResponse,
   type ChatSessionInfo,
+  getChatHistory,
+  getSessionInfo,
 } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 
 export type Message = {
   message_id: string;
   session_id: string;
+  project_id?: string | null;
+  seq_num?: number;
   role: "user" | "assistant";
+  status?: "STREAMING" | "COMPLETED" | "FAILED" | "CANCELLED";
   content: string;
   created_at: string;
 };
@@ -19,7 +22,8 @@ export type Message = {
 export type { ChatSessionInfo };
 
 function normalizeMessage(msg: ChatMessageResponse): Message {
-  const role = typeof msg.role === "string" ? msg.role.toLowerCase() : "assistant";
+  const role =
+    typeof msg.role === "string" ? msg.role.toLowerCase() : "assistant";
   return {
     ...msg,
     role: role === "user" ? "user" : "assistant",
@@ -28,6 +32,9 @@ function normalizeMessage(msg: ChatMessageResponse): Message {
 
 function sortMessages(messages: Message[]): Message[] {
   return [...messages].sort((a, b) => {
+    const seqA = a.seq_num ?? 0;
+    const seqB = b.seq_num ?? 0;
+    if (seqA > 0 && seqB > 0 && seqA !== seqB) return seqA - seqB;
     const timeA = new Date(a.created_at).getTime();
     const timeB = new Date(b.created_at).getTime();
     if (timeA !== timeB) return timeA - timeB;
@@ -35,6 +42,28 @@ function sortMessages(messages: Message[]): Message[] {
     return a.message_id.localeCompare(b.message_id);
   });
 }
+
+function createClientMessageId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+type StreamMetaPayload = {
+  type?: string;
+  message_id?: string;
+  assistant_message_id?: string;
+  session_id?: string;
+  project_id?: string;
+  seq_num?: number;
+  assistant_seq_num?: number;
+  created_at?: string;
+  error?: string;
+};
 
 export function useChat(projectId: string | null) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -46,11 +75,14 @@ export function useChat(projectId: string | null) {
   const [cursor, setCursor] = useState<string | null>(null);
   const isInitialLoad = useRef(true);
 
-  const loadHistory = useCallback(async (cursorToLoad?: string, limit = 20) => {
-    if (!projectId) return { items: [], next_cursor: null, has_more: false };
-    
-    return getChatHistory(projectId, cursorToLoad, limit);
-  }, [projectId]);
+  const loadHistory = useCallback(
+    async (cursorToLoad?: string, limit = 20) => {
+      if (!projectId) return { items: [], next_cursor: null, has_more: false };
+
+      return getChatHistory(projectId, cursorToLoad, limit);
+    },
+    [projectId],
+  );
 
   const fetchSessionInfo = useCallback(async (sid: string) => {
     try {
@@ -81,7 +113,9 @@ export function useChat(projectId: string | null) {
       setIsLoadingHistory(true);
       try {
         const data = await loadHistory(undefined, 20);
-        const normalized = sortMessages(data.items.map(normalizeMessage).reverse());
+        const normalized = sortMessages(
+          data.items.map(normalizeMessage).reverse(),
+        );
         setMessages(normalized);
         setCursor(data.next_cursor);
         setHasMore(data.has_more);
@@ -107,7 +141,9 @@ export function useChat(projectId: string | null) {
     setIsLoadingHistory(true);
     try {
       const data = await loadHistory(cursor, 20);
-      const normalized = sortMessages(data.items.map(normalizeMessage).reverse());
+      const normalized = sortMessages(
+        data.items.map(normalizeMessage).reverse(),
+      );
       setMessages((prev) => [...normalized, ...prev]);
       setCursor(data.next_cursor);
       setHasMore(data.has_more);
@@ -118,55 +154,184 @@ export function useChat(projectId: string | null) {
     }
   }, [projectId, cursor, isLoadingHistory, loadHistory]);
 
-  const sendMessage = useCallback(async (content: string) => {
-    if (!content.trim() || !projectId) return;
+  const sendMessage = useCallback(
+    async (content: string) => {
+      if (!content.trim() || !projectId) return;
 
-    const userMsg: Message = {
-      message_id: `temp-${Date.now()}`,
-      session_id: sessionId || "new",
-      role: "user",
-      content: content.trim(),
-      created_at: new Date().toISOString(),
-    };
+      const trimmed = content.trim();
+      const clientMessageId = createClientMessageId();
+      const tempUserId = `temp-user-${clientMessageId}`;
+      const tempAssistantId = `temp-assistant-${clientMessageId}`;
 
-    setMessages((prev) => [...prev, userMsg]);
-    setIsLoading(true);
-
-    try {
-      const payload: Record<string, string> = {
+      const userMsg: Message = {
+        message_id: tempUserId,
+        session_id: sessionId || "new",
         project_id: projectId,
-        content: userMsg.content,
+        role: "user",
+        status: "COMPLETED",
+        content: trimmed,
+        created_at: new Date().toISOString(),
       };
-      if (sessionId) payload.session_id = sessionId;
 
-      const res = await authenticatedJsonFetch<{
-        session_id: string;
-        messages: ChatMessageResponse[];
-      }>("/chat/message", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+      const placeholderAssistant: Message = {
+        message_id: tempAssistantId,
+        session_id: sessionId || "new",
+        project_id: projectId,
+        role: "assistant",
+        status: "STREAMING",
+        content: "",
+        created_at: new Date().toISOString(),
+      };
 
-      if (!sessionId) {
-        setSessionId(res.session_id);
-        userMsg.session_id = res.session_id;
-        fetchSessionInfo(res.session_id);
+      setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
+      setIsLoading(true);
+
+      let activeUserId = tempUserId;
+      let activeAssistantId = tempAssistantId;
+      let activeSessionId = sessionId;
+
+      try {
+        const payload: Record<string, string> = {
+          project_id: projectId,
+          content: trimmed,
+          client_message_id: clientMessageId,
+        };
+        if (sessionId) payload.session_id = sessionId;
+
+        const response = await authenticatedFetch("/chat/message/stream", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`Stream request failed (${response.status})`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let sawMeta = false;
+        let receivedError: string | null = null;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split("\n\n");
+          buffer = events.pop() ?? "";
+
+          for (const rawEvent of events) {
+            const dataLines = rawEvent
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).replace(/^ /, ""));
+
+            if (dataLines.length === 0) continue;
+            const data = dataLines.join("\n");
+
+            if (data === "[DONE]") {
+              continue;
+            }
+
+            if (data.startsWith("{")) {
+              try {
+                const parsed = JSON.parse(data) as StreamMetaPayload;
+                if (parsed.error) {
+                  receivedError = parsed.error;
+                  continue;
+                }
+                if (!sawMeta && parsed.session_id && parsed.message_id) {
+                  sawMeta = true;
+                  const metaSessionId = parsed.session_id;
+                  activeSessionId = metaSessionId;
+                  const newUserId = parsed.message_id;
+                  const newAssistantId =
+                    parsed.assistant_message_id || activeAssistantId;
+
+                  if (!sessionId) {
+                    setSessionId(metaSessionId);
+                  }
+
+                  setMessages((prev) =>
+                    prev.map((m) => {
+                      if (m.message_id === activeUserId) {
+                        return {
+                          ...m,
+                          message_id: newUserId,
+                          session_id: metaSessionId,
+                          seq_num: parsed.seq_num,
+                          created_at: parsed.created_at || m.created_at,
+                        };
+                      }
+                      if (m.message_id === activeAssistantId) {
+                        return {
+                          ...m,
+                          message_id: newAssistantId,
+                          session_id: metaSessionId,
+                          seq_num: parsed.assistant_seq_num,
+                        };
+                      }
+                      return m;
+                    }),
+                  );
+
+                  activeUserId = newUserId;
+                  activeAssistantId = newAssistantId;
+                  continue;
+                }
+              } catch {
+                // Not JSON metadata; treat as streamed text chunk below.
+              }
+            }
+
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.message_id === activeAssistantId
+                  ? { ...m, content: m.content + data }
+                  : m,
+              ),
+            );
+          }
+        }
+
+        if (receivedError) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.message_id === activeAssistantId
+                ? { ...m, status: "FAILED" }
+                : m,
+            ),
+          );
+          handleApiError(new Error(receivedError), receivedError);
+        } else {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.message_id === activeAssistantId
+                ? { ...m, status: "COMPLETED" }
+                : m,
+            ),
+          );
+          if (activeSessionId) {
+            fetchSessionInfo(activeSessionId);
+          }
+        }
+      } catch (error) {
+        console.error("Send message error:", error);
+        handleApiError(error, "Failed to send message");
+        setMessages((prev) =>
+          prev.filter(
+            (m) =>
+              m.message_id !== activeAssistantId &&
+              m.message_id !== activeUserId,
+          ),
+        );
+      } finally {
+        setIsLoading(false);
       }
-
-      const normalizedMessages = res.messages.map(normalizeMessage);
-
-      setMessages((prev) => {
-        const filtered = prev.filter((m) => m.message_id !== userMsg.message_id);
-        return [...filtered, ...normalizedMessages];
-      });
-    } catch (error) {
-      console.error("Send message error:", error);
-      handleApiError(error, "Failed to send message");
-      setMessages((prev) => prev.filter((m) => m.message_id !== userMsg.message_id));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [projectId, sessionId, fetchSessionInfo]);
+    },
+    [projectId, sessionId, fetchSessionInfo],
+  );
 
   return {
     messages,
