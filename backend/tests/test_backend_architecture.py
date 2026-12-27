@@ -139,6 +139,28 @@ async def seeded_project(db_session_factory):
         return SimpleNamespace(user_id=user_id, other_user_id=other_user_id, project_id=proj.project_id)
 
 
+@pytest.mark.asyncio
+async def test_unhandled_errors_keep_cors_headers():
+    async def boom():
+        raise RuntimeError("boom")
+
+    app.dependency_overrides[get_current_user] = boom
+    try:
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(
+                "/projects",
+                headers={"Origin": "https://omnix-ruby.vercel.app"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 500
+    assert response.headers["access-control-allow-origin"] == "https://omnix-ruby.vercel.app"
+    assert response.headers["access-control-allow-credentials"] == "true"
+    assert response.headers["x-request-id"]
+
+
 def test_computer_vision_prompt_no_keyerror():
     prompt = build_notebook_prompt(
         "cv context",

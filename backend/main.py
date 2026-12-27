@@ -125,40 +125,43 @@ async def lifespan(app: FastAPI):
 settings = get_settings()
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
-cors_origins = [o.strip() for o in settings.cors_origin.split(",") if o.strip()] or ["http://localhost:3000"]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger = logging.getLogger(__name__)
-    request_id = getattr(request.state, "request_id", None)
-    logger.exception(
-        "Unhandled server error on %s %s (request_id=%s)",
-        request.method,
-        request.url.path,
-        request_id,
-    )
-    content: dict[str, str] = {"detail": "Internal server error"}
-    if request_id:
-        content["request_id"] = request_id
-    return JSONResponse(status_code=500, content=content)
+cors_origins = [o.strip().rstrip("/") for o in settings.cors_origin.split(",") if o.strip()] or [
+    "http://localhost:3000"
+]
+cors_origin_regex = r"https://omnix(?:-[a-z0-9-]+)?\.vercel\.app"
 
 
 @app.middleware("http")
 async def attach_request_id(request: Request, call_next) -> Response:
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     request.state.request_id = request_id
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger = logging.getLogger(__name__)
+        logger.exception(
+            "Unhandled server error on %s %s (request_id=%s)",
+            request.method,
+            request.url.path,
+            request_id,
+        )
+        response = JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error", "request_id": request_id},
+        )
     response.headers["X-Request-ID"] = request_id
     return response
+
+
+# Added after attach_request_id so CORS wraps error responses too.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_origin_regex=cors_origin_regex,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 app.include_router(project_router, prefix=settings.api_v1_prefix)
