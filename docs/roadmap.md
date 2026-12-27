@@ -63,7 +63,53 @@ Goal: Safely unlock true notebook execution and agentic data science.
 - [x] **Sandboxed Execution (Option A — Pyodide WebAssembly in browser):** Zero backend RCE risk, zero GPU cost; executes `numpy` / `pandas` / `scikit-learn` / `matplotlib` cells right inside the browser (`frontend/lib/pyodide/runner.ts`).
 - [x] **Self-Healing Notebook Loop** — Execute generated notebook cells inside Pyodide → capture tracebacks → call `POST /notebook/{id}/heal` → patch and re-run (manual "Fix with AI" or Auto-heal toggle, up to 2 retries).
 - [x] **Inline Charts & Metrics Dashboard** — Renders stdout/stderr, inline `matplotlib` PNG charts, and extracted metrics (`Accuracy`, `R²`, `RMSE`, `MAE`, `F1`, `ROC-AUC`) in the browser viewer.
-- [ ] **Semantic Vector Search (Optional)** — Migrate from in-memory BM25 to `pgvector` inside the existing PostgreSQL database if/when users upload custom documents per project.
+- [x] **Semantic Vector Search (Optional)** — Added optional `pgvector` semantic search adapter (`backend/rag/pgvector_store.py`) with Reciprocal Rank Fusion (RRF) fallback to BM25, gated by `PGVECTOR_ENABLED`.
+
+---
+
+## P4 — Interactive Depth, Versioning & Public Gallery
+
+Goal: Turn the workspace from single-pass generation into a versioned, editable, and discoverable ML environment.
+
+- [x] **Notebook Diff & Heal Preview** — Side-by-side line diff (`diff-view.tsx`) between notebook versions (`vN` vs `vN-1`) and before/after diffs when **Fix with AI** patches a failing cell.
+- [ ] **Dataset Snapshots & Versioning** — Track edits made in `dataset-spreadsheet.tsx` with undo/redo, edit history, and a "Revert to original CSV" action.
+- [x] **Editable Notebook Cells & Re-run** — Edit Python cells inline inside `notebook-viewer.tsx` (Ctrl/⌘+Enter to save & run, Esc to cancel) and re-execute in Pyodide.
+- [x] **One-Click "Open in Colab" & EDA Report Export** — Download & open Google Colab, plus export a standalone HTML/print-to-PDF EDA & metrics report (`frontend/lib/reports/eda-report.ts`).
+- [x] **Public Notebook Gallery (`/gallery`)** — Opt-in showcase backed by `GET /notebook/gallery` + curated starter pipelines (`frontend/app/gallery/page.tsx`).
+
+---
+
+## P5 — UI / UX Polish
+
+Goal: Improve workspace ergonomics, responsiveness, and design-system consistency.
+
+- [x] **Global Command Palette (`⌘K` / `Ctrl+K`)** — Navigate between Dashboard, Gallery, How It Works, Home, or toggle dark mode (`frontend/components/common/command-palette.tsx`).
+- [x] **Resizable Split-Pane Workspace** — Draggable divider between Chat and Dataset/Notebook panes inside `chat-page-view.tsx`.
+- [x] **First-Run Guided Checklist** — Lightweight progress strip in new projects (`onboarding-checklist.tsx`).
+- [ ] **Mobile & Tablet Pass** — Dedicated compact layouts for `dataset-spreadsheet.tsx` and `notebook-viewer.tsx` (horizontal scroll hints, bottom-sheet controls).
+- [x] **Consolidate Remaining Radix Primitives** — Migrated `dropdown-menu.tsx` and `scroll-area.tsx` to `@base-ui/react` and removed `radix-ui` / `@radix-ui/react-scroll-area` from `frontend/package.json`.
+
+---
+
+## P6 — Accessibility (WCAG 2.2 AA)
+
+Goal: Ensure full keyboard operability, screen-reader clarity, and verified contrast across every route.
+
+- [x] **Skip-to-Content Link & Landmarks** — Added keyboard-accessible skip link in `layout.tsx`, `prefers-reduced-motion` support in `globals.css` & `smooth-scroll.tsx`, and `#main-content` landmarks.
+- [x] **Live Regions for Streaming & Execution** — Added `role="log"` / `aria-live="polite"` in `chat-area.tsx` and Pyodide run/heal announcements in `notebook-viewer.tsx`.
+- [x] **Full Keyboard Grid & Notebook Navigation** — Arrow-key traversal in `dataset-spreadsheet.tsx` and keyboard shortcuts (`Ctrl/⌘+Enter`, `Esc`) in `notebook-viewer.tsx`.
+- [x] **Chart Accessibility** — Added descriptive `alt` text and expandable `<details>` text fallback for inline Matplotlib PNG outputs.
+- [ ] **Contrast & Automated Checks** — Verify OKLCH green text/badges in both light and dark modes (`≥ 4.5:1`), plus add an `axe-core` / Playwright smoke check.
+
+---
+
+## P7 — Observability, Security & Developer Experience
+
+Goal: Make Omnix easier to measure, harden, and run locally by contributors.
+
+- [x] **Product Analytics & Error Monitoring** — Added privacy-friendly event helper (`frontend/lib/analytics.ts`) forwarding to Plausible/PostHog when configured.
+- [x] **Security & Privacy Polish** — Added security headers (`nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) in `next.config.ts`.
+- [x] **One-Command Local Dev & Docs** — Added `.github/workflows/ci.yml`, `.github/ISSUE_TEMPLATE/bug_report.md`, and `CONTRIBUTING.md`.
 
 ---
 

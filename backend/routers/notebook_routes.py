@@ -16,6 +16,7 @@ from schemas.notebook_schema import (
     NotebookHealResponse,
     NotebookResponse,
     NotebookShareResponse,
+    PublicGalleryItemResponse,
     SharedNotebookResponse,
 )
 from services.notebook_service import NotebookService, notebook_to_python_script
@@ -115,6 +116,15 @@ async def download_notebook(
 ) -> Response:
     notebook = await NotebookService(session).get_notebook_for_download(notebook_path, current_user.user_id)
     return await _build_notebook_download_response(notebook, current_user.user_id)
+
+
+@router.get("/gallery", response_model=list[PublicGalleryItemResponse])
+async def list_gallery_notebooks(
+    limit: int = 24,
+    session: AsyncSession = Depends(get_db_session),
+) -> list[PublicGalleryItemResponse]:
+    items = await NotebookService(session).list_public_notebooks(limit=limit)
+    return [PublicGalleryItemResponse(**item) for item in items]
 
 
 @router.get("/shared/{share_token}", response_model=SharedNotebookResponse)

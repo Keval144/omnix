@@ -175,28 +175,32 @@ export function AppSidebar({
           <SidebarMenu>
             <SidebarMenuItem>
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <SidebarMenuButton
-                    size="lg"
-                    className="flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-muted/50 transition"
-                  >
-                    <Avatar className="h-9 w-9 rounded-lg">
-                      <AvatarImage src={user.avatar} />
-                      <AvatarFallback>
-                        {user.name?.charAt(0) || "U"}
-                      </AvatarFallback>
-                    </Avatar>
+                <DropdownMenuTrigger
+                  render={
+                    <SidebarMenuButton
+                      size="lg"
+                      className="flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-muted/50 transition"
+                    >
+                      <Avatar className="h-9 w-9 rounded-lg">
+                        <AvatarImage src={user.avatar} />
+                        <AvatarFallback>
+                          {user.name?.charAt(0) || "U"}
+                        </AvatarFallback>
+                      </Avatar>
 
-                    <div className="flex flex-col text-left text-sm leading-tight flex-1 min-w-0">
-                      <span className="truncate font-medium">{user.name}</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {user.email}
-                      </span>
-                    </div>
+                      <div className="flex flex-col text-left text-sm leading-tight flex-1 min-w-0">
+                        <span className="truncate font-medium">
+                          {user.name}
+                        </span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {user.email}
+                        </span>
+                      </div>
 
-                    <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0 rotate-90" />
-                  </SidebarMenuButton>
-                </DropdownMenuTrigger>
+                      <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0 rotate-90" />
+                    </SidebarMenuButton>
+                  }
+                />
 
                 <DropdownMenuContent
                   side="top"

@@ -59,7 +59,13 @@ export function ChatArea({
         className="min-h-0 flex-1 px-4 py-4 sm:px-5"
         viewportRef={scrollContainerRef}
       >
-        <div className="flex flex-col gap-6">
+        <div
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="AI conversation messages"
+          className="flex flex-col gap-6"
+        >
           {isLoadingHistory && messages.length === 0 ? (
             <LoadingSpinner />
           ) : messages.length === 0 ? (

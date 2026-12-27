@@ -201,6 +201,10 @@
   html {
     @apply font-sans scroll-smooth;
   }
+
+  body {
+    @apply bg-background text-foreground;
+  }
 }
 
 @layer utilities {
@@ -217,5 +221,20 @@
     );
     background-size: 26px 26px;
     mask-image: radial-gradient(ellipse 75% 65% at 50% 45%, black, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: must override utility animations for WCAG reduced motion */
+    animation-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: must override utility animations for WCAG reduced motion */
+    animation-iteration-count: 1 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: must override utility transitions for WCAG reduced motion */
+    transition-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: must override smooth scrolling for WCAG reduced motion */
+    scroll-behavior: auto !important;
   }
 }

@@ -324,6 +324,65 @@ class NotebookService:
         notebook.is_public = False
         await self.session.commit()
 
+    async def list_public_notebooks(self, limit: int = 24) -> list[dict]:
+        """List publicly shared notebooks for the /gallery showcase."""
+        clamped_limit = max(1, min(limit, 60))
+        rows = (
+            await self.session.execute(
+                select(Notebook, Project)
+                .join(Project, Notebook.project_id == Project.project_id)
+                .where(
+                    Notebook.is_public.is_(True),
+                    Notebook.share_token.is_not(None),
+                )
+                .order_by(Notebook.created_at.desc())
+                .limit(clamped_limit)
+            )
+        ).all()
+        if not rows:
+            return []
+
+        project_ids = [project.project_id for _, project in rows]
+        datasets_by_project: dict[UUID, Dataset] = {}
+        dataset_rows = (
+            await self.session.scalars(
+                select(Dataset)
+                .where(Dataset.project_id.in_(project_ids))
+                .order_by(Dataset.uploaded_at.desc())
+            )
+        ).all()
+        for ds in dataset_rows:
+            datasets_by_project.setdefault(ds.project_id, ds)
+
+        items: list[dict] = []
+        for notebook, project in rows:
+            if not notebook.share_token:
+                continue
+            ds = datasets_by_project.get(project.project_id)
+            summary = ds.summary if ds and isinstance(ds.summary, dict) else {}
+            nb_meta = notebook.notebook_metadata if isinstance(notebook.notebook_metadata, dict) else {}
+            project_name = (
+                project.metadata_json.get("name")
+                if isinstance(project.metadata_json, dict)
+                else None
+            )
+            items.append(
+                {
+                    "notebook_id": notebook.notebook_id,
+                    "share_token": notebook.share_token,
+                    "project_slug": project.project_slug,
+                    "project_name": project_name,
+                    "version": notebook.version,
+                    "problem_type": nb_meta.get("problem_type") or summary.get("problem_type"),
+                    "target_column": nb_meta.get("target_column"),
+                    "dataset_file_name": ds.file_name if ds else project.dataset_file_name,
+                    "rows": summary.get("rows"),
+                    "columns": summary.get("columns"),
+                    "created_at": notebook.created_at,
+                }
+            )
+        return items
+
     async def get_shared_notebook(self, share_token: str) -> dict:
         notebook = await self.session.scalar(
             select(Notebook)

@@ -71,6 +71,20 @@ export type SharedNotebookResponse = {
   content: NotebookContent;
 };
 
+export type PublicGalleryItem = {
+  notebook_id: string;
+  share_token: string;
+  project_slug: string;
+  project_name?: string | null;
+  version: number;
+  problem_type?: string | null;
+  target_column?: string | null;
+  dataset_file_name?: string | null;
+  rows?: number | null;
+  columns?: number | null;
+  created_at: string;
+};
+
 export type NotebookHealResponse = {
   cell_index: number;
   patched_source: string;

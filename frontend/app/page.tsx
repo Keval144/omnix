@@ -34,7 +34,7 @@ export default function Home() {
         <RedirectIfAuthenticated />
       </Suspense>
       <Header />
-      <main>
+      <main id="main-content">
         <Hero />
         <StatsSection />
         <FeaturesSection />

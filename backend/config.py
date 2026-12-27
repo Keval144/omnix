@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     )
     chat_cache_ttl_seconds: int = Field(default=300, alias="CHAT_CACHE_TTL_SECONDS")
     chat_cache_max_messages: int = Field(default=50, alias="CHAT_CACHE_MAX_MESSAGES")
+    pgvector_enabled: bool = Field(default=False, alias="PGVECTOR_ENABLED")
+    pgvector_table: str = Field(default="knowledge_embeddings", alias="PGVECTOR_TABLE")
+    embedding_model: str = Field(default="text-embedding-004", alias="EMBEDDING_MODEL")
+    embedding_api_url: str | None = Field(default=None, alias="EMBEDDING_API_URL")
 
     @property
     def is_redis_configured(self) -> bool:

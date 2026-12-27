@@ -1,6 +1,12 @@
 "use client";
 
-import { Bot, Database, FileCode2, MessageSquare } from "lucide-react";
+import {
+  Bot,
+  Columns2,
+  Database,
+  FileCode2,
+  MessageSquare,
+} from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -9,6 +15,7 @@ import { ChatArea } from "@/features/chat/components/chat-area";
 import { DatasetInspector } from "@/features/chat/components/dataset-inspector";
 import { GenerateNotebookDialog } from "@/features/chat/components/generate-notebook-dialog";
 import { NotebookViewer } from "@/features/chat/components/notebook-viewer";
+import { OnboardingChecklist } from "@/features/chat/components/onboarding-checklist";
 import { ProjectSidebar } from "@/features/chat/components/project-sidebar";
 import { loadSampleDataset, type NotebookGenerateOptions } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
@@ -62,6 +69,10 @@ export function ChatPageView() {
   const { uploadDataset, isUploading: isUploadingDataset } = useUploadDataset();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
+  const [splitView, setSplitView] = useState(false);
+  const [splitRatio, setSplitRatio] = useState(46);
+  const isDraggingSplitRef = useRef(false);
+  const workspaceBodyRef = useRef<HTMLDivElement>(null);
   const [selectedNotebookId, setSelectedNotebookId] = useState<string | null>(
     null,
   );
@@ -136,6 +147,25 @@ export function ChatPageView() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [activeTab]);
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!isDraggingSplitRef.current || !workspaceBodyRef.current) return;
+      const rect = workspaceBodyRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      setSplitRatio(Math.min(72, Math.max(28, pct)));
+    };
+    const handlePointerUp = () => {
+      isDraggingSplitRef.current = false;
+    };
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, []);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,55 +326,112 @@ export function ChatPageView() {
               label="Notebook"
               badge={notebooks.length > 0 ? `${notebooks.length}` : undefined}
             />
+            <button
+              type="button"
+              onClick={() => {
+                setSplitView((prev) => {
+                  const next = !prev;
+                  if (next && activeTab === "chat") {
+                    setActiveTab(notebooks.length > 0 ? "notebook" : "dataset");
+                  }
+                  return next;
+                });
+              }}
+              aria-pressed={splitView}
+              title="Toggle resizable split-pane view"
+              className={`hidden shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition-colors lg:inline-flex ${
+                splitView
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              <span>Split</span>
+            </button>
           </div>
         </div>
 
-        {activeTab === "chat" && (
-          <ChatArea
-            input={input}
-            onInputChange={setInput}
-            onSubmit={handleSend}
-            isLoading={isLoading}
-            isLoadingHistory={isLoadingHistory}
-            hasMore={hasMore}
-            messages={messages}
-            hasDataset={hasDataset}
-            scrollContainerRef={scrollContainerRef}
-            scrollRef={scrollRef}
-            inputRef={inputRef}
-            onSuggestionClick={setInput}
-            onStop={stopGeneration}
-            onRetry={retryMessage}
-          />
-        )}
+        <OnboardingChecklist
+          hasDataset={hasDataset}
+          hasMessages={messages.length > 0}
+          hasNotebook={notebooks.length > 0}
+          hasPublicShare={notebooks.some((n) => n.is_public)}
+          onSelectStep={(step) => setActiveTab(step)}
+        />
 
-        {activeTab === "dataset" && (
-          <DatasetInspector
-            projectId={projectId}
-            dataset={datasetSummary}
-            isLoading={isLoadingDataset}
-            hasDataset={hasDataset}
-            onAskChat={handleAskChatFromDataset}
-            onDatasetMutated={handleDatasetMutated}
-            onDownload={
-              project?.dataset_path
-                ? () => handleDownload(project.dataset_path as string)
-                : undefined
-            }
-          />
-        )}
+        <div
+          ref={workspaceBodyRef}
+          className="flex min-h-0 flex-1 flex-col lg:flex-row"
+        >
+          {(activeTab === "chat" || splitView) && (
+            <div
+              className="flex min-h-0 min-w-0 flex-1 flex-col"
+              style={splitView ? { flex: `0 0 ${splitRatio}%` } : undefined}
+            >
+              <ChatArea
+                input={input}
+                onInputChange={setInput}
+                onSubmit={handleSend}
+                isLoading={isLoading}
+                isLoadingHistory={isLoadingHistory}
+                hasMore={hasMore}
+                messages={messages}
+                hasDataset={hasDataset}
+                scrollContainerRef={scrollContainerRef}
+                scrollRef={scrollRef}
+                inputRef={inputRef}
+                onSuggestionClick={setInput}
+                onStop={stopGeneration}
+                onRetry={retryMessage}
+              />
+            </div>
+          )}
 
-        {activeTab === "notebook" && (
-          <NotebookViewer
-            notebooks={notebooks}
-            isLoadingList={isLoadingNotebooks}
-            selectedNotebookId={selectedNotebookId}
-            onSelectNotebook={setSelectedNotebookId}
-            hasDataset={hasDataset}
-            isGenerating={isGenerating}
-            onOpenGenerateDialog={() => setIsGenerateDialogOpen(true)}
-          />
-        )}
+          {splitView && (
+            <button
+              type="button"
+              aria-label="Resize split pane"
+              title="Drag to resize panes"
+              onPointerDown={() => {
+                isDraggingSplitRef.current = true;
+              }}
+              className="hidden w-1.5 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/60 focus-visible:bg-primary focus-visible:outline-none lg:block"
+            />
+          )}
+
+          {(activeTab === "dataset" || (splitView && activeTab === "chat")) && (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <DatasetInspector
+                projectId={projectId}
+                dataset={datasetSummary}
+                isLoading={isLoadingDataset}
+                hasDataset={hasDataset}
+                onAskChat={handleAskChatFromDataset}
+                onDatasetMutated={handleDatasetMutated}
+                onDownload={
+                  project?.dataset_path
+                    ? () => handleDownload(project.dataset_path as string)
+                    : undefined
+                }
+              />
+            </div>
+          )}
+
+          {activeTab === "notebook" && (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <NotebookViewer
+                notebooks={notebooks}
+                isLoadingList={isLoadingNotebooks}
+                selectedNotebookId={selectedNotebookId}
+                onSelectNotebook={setSelectedNotebookId}
+                hasDataset={hasDataset}
+                datasetSummary={datasetSummary}
+                isGenerating={isGenerating}
+                onOpenGenerateDialog={() => setIsGenerateDialogOpen(true)}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       <GenerateNotebookDialog

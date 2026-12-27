@@ -5,11 +5,15 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   FileCode2,
+  FileSpreadsheet,
   FileText,
+  GitCompareArrows,
   History,
   Link2,
   Loader2,
+  Pencil,
   Play,
   Share2,
   Sparkles,
@@ -24,8 +28,10 @@ import {
 } from "@/components/common/loading-spinner";
 import { Button } from "@/components/shadcn-ui/button";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
+import { LineDiffView } from "@/features/chat/components/diff-view";
 import { MarkdownContent } from "@/features/chat/components/markdown-content";
 import {
+  type DatasetSummaryResponse,
   exportNotebookPython,
   getNotebookDetail,
   healNotebookCell,
@@ -42,6 +48,7 @@ import {
   type ExtractedMetric,
   runNotebookCell,
 } from "@/lib/pyodide/runner";
+import { buildEdaHtmlReport } from "@/lib/reports/eda-report";
 
 function cellSourceToString(source: NotebookCell["source"]): string {
   return Array.isArray(source) ? source.join("") : source || "";
@@ -54,8 +61,10 @@ function NotebookCodeCell({
   isRunning,
   isHealing,
   healNote,
+  preHealCode,
   onRun,
   onHeal,
+  onCodeChange,
 }: {
   code: string;
   index: number;
@@ -63,10 +72,19 @@ function NotebookCodeCell({
   isRunning: boolean;
   isHealing: boolean;
   healNote?: string;
+  preHealCode?: string;
   onRun: () => void;
   onHeal: () => void;
+  onCodeChange: (nextCode: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState(code);
+  const [showHealDiff, setShowHealDiff] = useState(false);
+
+  useEffect(() => {
+    if (!isEditing) setDraft(code);
+  }, [code, isEditing]);
 
   const handleCopy = async () => {
     try {
@@ -78,8 +96,13 @@ function NotebookCodeCell({
     }
   };
 
+  const commitEdit = () => {
+    onCodeChange(draft);
+    setIsEditing(false);
+  };
+
   return (
-    <div className="overflow-hidden rounded-lg border bg-muted/30">
+    <div className="overflow-hidden rounded-lg border bg-muted/30 focus-within:ring-2 focus-within:ring-primary/40">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5 text-[11px] text-muted-foreground">
         <span className="font-mono">
           In [{index}] · python
@@ -88,10 +111,44 @@ function NotebookCodeCell({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={onRun}
+            onClick={() => {
+              if (isEditing) {
+                commitEdit();
+              } else {
+                setDraft(code);
+                setIsEditing(true);
+              }
+            }}
+            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-background hover:text-foreground"
+            aria-label={isEditing ? `Save cell ${index}` : `Edit cell ${index}`}
+          >
+            {isEditing ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-500" />
+                Save
+              </>
+            ) : (
+              <>
+                <Pencil className="h-3 w-3" />
+                Edit
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const targetCode = isEditing ? draft : code;
+              if (isEditing) {
+                onCodeChange(draft);
+                setIsEditing(false);
+              }
+              if (targetCode !== code) onCodeChange(targetCode);
+              onRun();
+            }}
             disabled={isRunning || isHealing}
             className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-emerald-600 transition-colors hover:bg-background disabled:opacity-50 dark:text-emerald-400"
             title="Run cell in browser (Pyodide WebAssembly sandbox)"
+            aria-label={`Run cell ${index}`}
           >
             {isRunning ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -104,6 +161,7 @@ function NotebookCodeCell({
             type="button"
             onClick={handleCopy}
             className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-background hover:text-foreground"
+            aria-label={`Copy cell ${index}`}
           >
             {copied ? (
               <>
@@ -120,17 +178,65 @@ function NotebookCodeCell({
         </div>
       </div>
 
-      <div className="px-3 py-2 text-xs [&_pre]:my-0 [&_div.relative]:my-0 [&_div.relative]:border-0 [&_div.relative]:bg-transparent [&_div.relative]:p-0 [&_button]:hidden [&_div.absolute.left-2]:hidden [&_pre.pt-6]:pt-0">
-        <MarkdownContent content={`\`\`\`python\n${code}\n\`\`\``} />
-      </div>
+      {isEditing ? (
+        <div className="p-2">
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setDraft(code);
+                setIsEditing(false);
+              } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                commitEdit();
+                onRun();
+              }
+            }}
+            aria-label={`Edit Python code for cell ${index}`}
+            spellCheck={false}
+            rows={Math.max(4, draft.split("\n").length + 1)}
+            className="w-full resize-y rounded-md border bg-background p-2.5 font-mono text-xs leading-relaxed text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+          />
+          <p className="mt-1 px-1 text-[10px] text-muted-foreground">
+            Press Ctrl/⌘+Enter to save &amp; run, or Esc to cancel.
+          </p>
+        </div>
+      ) : (
+        <div className="px-3 py-2 text-xs [&_pre]:my-0 [&_div.relative]:my-0 [&_div.relative]:border-0 [&_div.relative]:bg-transparent [&_div.relative]:p-0 [&_button]:hidden [&_div.absolute.left-2]:hidden [&_pre.pt-6]:pt-0">
+          <MarkdownContent content={`\`\`\`python\n${code}\n\`\`\``} />
+        </div>
+      )}
 
       {healNote && (
-        <div className="border-t bg-primary/5 px-3 py-1.5 text-[11px] text-primary">
-          <span className="inline-flex items-center gap-1 font-medium">
-            <Wand2 className="h-3 w-3" />
-            AI patched:
-          </span>{" "}
-          {healNote}
+        <div className="space-y-2 border-t bg-primary/5 px-3 py-1.5 text-[11px] text-primary">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <span className="inline-flex items-center gap-1 font-medium">
+                <Wand2 className="h-3 w-3" />
+                AI patched:
+              </span>{" "}
+              {healNote}
+            </span>
+            {preHealCode && preHealCode !== code && (
+              <button
+                type="button"
+                onClick={() => setShowHealDiff((prev) => !prev)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-primary/30 bg-background px-1.5 py-0.5 text-[10px] font-medium hover:bg-primary/10"
+              >
+                <GitCompareArrows className="h-3 w-3" />
+                {showHealDiff ? "Hide diff" : "Show diff"}
+              </button>
+            )}
+          </div>
+          {showHealDiff && preHealCode && (
+            <LineDiffView
+              before={preHealCode}
+              after={code}
+              beforeLabel="Original"
+              afterLabel="AI Patched"
+            />
+          )}
         </div>
       )}
 
@@ -153,13 +259,25 @@ function NotebookCodeCell({
             {result.images.length > 0 && (
               <div className="space-y-2">
                 {result.images.map((src, imgIdx) => (
-                  // biome-ignore lint/performance/noImgElement: base64 PNG from Pyodide matplotlib
-                  <img
-                    key={`${index}-${src.slice(-24)}`}
-                    src={src}
-                    alt={`Cell ${index} output plot ${imgIdx + 1}`}
-                    className="h-auto max-h-96 max-w-full rounded-md border bg-white p-1"
-                  />
+                  <figure key={`${index}-${src.slice(-24)}`} className="m-0">
+                    {/* biome-ignore lint/performance/noImgElement: base64 PNG from Pyodide matplotlib */}
+                    <img
+                      src={src}
+                      alt={`Cell ${index} generated matplotlib chart ${imgIdx + 1}${result.stdout ? `: ${result.stdout.slice(0, 120)}` : ""}`}
+                      className="h-auto max-h-96 max-w-full rounded-md border bg-white p-1"
+                    />
+                    <figcaption className="mt-1">
+                      <details className="text-[11px] text-muted-foreground">
+                        <summary className="cursor-pointer hover:text-foreground">
+                          Chart {imgIdx + 1} text alternative
+                        </summary>
+                        <p className="mt-1 rounded border bg-muted/40 p-2 font-mono whitespace-pre-wrap">
+                          {result.stdout?.trim() ||
+                            `Matplotlib plot generated by Python cell ${index}. Review the cell code above for plotted series and axis labels.`}
+                        </p>
+                      </details>
+                    </figcaption>
+                  </figure>
                 ))}
               </div>
             )}
@@ -196,6 +314,7 @@ export function NotebookViewer({
   selectedNotebookId,
   onSelectNotebook,
   hasDataset,
+  datasetSummary,
   isGenerating,
   onOpenGenerateDialog,
 }: {
@@ -204,10 +323,15 @@ export function NotebookViewer({
   selectedNotebookId: string | null;
   onSelectNotebook: (notebookId: string) => void;
   hasDataset: boolean;
+  datasetSummary?: DatasetSummaryResponse | null;
   isGenerating: boolean;
   onOpenGenerateDialog: () => void;
 }) {
   const [detail, setDetail] = useState<NotebookDetailResponse | null>(null);
+  const [prevDetail, setPrevDetail] = useState<NotebookDetailResponse | null>(
+    null,
+  );
+  const [showVersionDiff, setShowVersionDiff] = useState(false);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isExportingPy, setIsExportingPy] = useState(false);
@@ -217,6 +341,7 @@ export function NotebookViewer({
 
   // P3: Pyodide sandbox execution + self-healing state
   const [cellCodes, setCellCodes] = useState<Record<number, string>>({});
+  const [preHealCodes, setPreHealCodes] = useState<Record<number, string>>({});
   const [cellResults, setCellResults] = useState<
     Record<number, CellExecutionResult>
   >({});
@@ -226,6 +351,7 @@ export function NotebookViewer({
   const [isRunningAll, setIsRunningAll] = useState(false);
   const [autoHeal, setAutoHeal] = useState(true);
   const [sandboxStatus, setSandboxStatus] = useState<string | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
   const activeId =
     selectedNotebookId &&
@@ -246,6 +372,9 @@ export function NotebookViewer({
     setCellResults({});
     setHealNotes({});
     setCellCodes({});
+    setPreHealCodes({});
+    setShowVersionDiff(false);
+    setPrevDetail(null);
     getNotebookDetail(activeId)
       .then((data) => {
         if (!cancelled) {
@@ -281,6 +410,74 @@ export function NotebookViewer({
       value,
     }));
   }, [cellResults]);
+
+  const allImages = useMemo<string[]>(() => {
+    const imgs: string[] = [];
+    for (const res of Object.values(cellResults)) {
+      imgs.push(...res.images);
+    }
+    return imgs;
+  }, [cellResults]);
+
+  const activeIdx = notebooks.findIndex((n) => n.notebook_id === activeId);
+  const previousNotebook =
+    activeIdx >= 0 && activeIdx + 1 < notebooks.length
+      ? notebooks[activeIdx + 1]
+      : null;
+
+  const handleToggleVersionDiff = async () => {
+    if (showVersionDiff) {
+      setShowVersionDiff(false);
+      return;
+    }
+    if (!previousNotebook) return;
+    if (
+      !prevDetail ||
+      prevDetail.notebook_id !== previousNotebook.notebook_id
+    ) {
+      try {
+        const data = await getNotebookDetail(previousNotebook.notebook_id);
+        setPrevDetail(data);
+      } catch (err) {
+        handleApiError(err, "Failed to load previous version for diff");
+        return;
+      }
+    }
+    setShowVersionDiff(true);
+  };
+
+  const handleExportEdaReport = () => {
+    if (!detail) return;
+    const html = buildEdaHtmlReport({
+      notebook: detail,
+      dataset: datasetSummary,
+      metrics: allMetrics,
+      images: allImages,
+    });
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `omnix_eda_report_v${detail.version}.html`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.success("Exported standalone EDA HTML report");
+  };
+
+  const handleOpenInColab = async () => {
+    if (!detail) return;
+    await handleDownloadActive();
+    window.open(
+      "https://colab.research.google.com/#create=true",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    toast.success(
+      "Notebook downloaded — upload it in Google Colab (File → Upload notebook).",
+    );
+  };
 
   const handleDownloadActive = async () => {
     if (!detail) return;
@@ -351,12 +548,14 @@ export function NotebookViewer({
     allowAutoHeal: boolean,
   ): Promise<CellExecutionResult | null> => {
     setRunningCellIdx(cellIdx);
+    setLiveAnnouncement(`Running cell ${cellIdx}`);
     try {
       let currentCode = code;
       let result = await runNotebookCell(currentCode, setSandboxStatus);
       setCellResults((prev) => ({ ...prev, [cellIdx]: result }));
 
       if (allowAutoHeal && detail && result.error) {
+        setLiveAnnouncement(`Cell ${cellIdx} failed. Starting auto-heal.`);
         for (let attempt = 1; attempt <= 2; attempt += 1) {
           setHealingCellIdx(cellIdx);
           setSandboxStatus(
@@ -368,19 +567,31 @@ export function NotebookViewer({
               source: currentCode,
               traceback: result.error,
             });
+            setPreHealCodes((prev) =>
+              prev[cellIdx] ? prev : { ...prev, [cellIdx]: currentCode },
+            );
             currentCode = heal.patched_source;
             setCellCodes((prev) => ({ ...prev, [cellIdx]: currentCode }));
             setHealNotes((prev) => ({ ...prev, [cellIdx]: heal.explanation }));
             setHealingCellIdx(null);
             result = await runNotebookCell(currentCode, setSandboxStatus);
             setCellResults((prev) => ({ ...prev, [cellIdx]: result }));
-            if (!result.error) break;
+            if (!result.error) {
+              setLiveAnnouncement(`Cell ${cellIdx} healed and succeeded.`);
+              break;
+            }
           } catch (healErr) {
             setHealingCellIdx(null);
             handleApiError(healErr, "Auto-heal failed");
             break;
           }
         }
+      } else if (!result.error) {
+        setLiveAnnouncement(
+          `Cell ${cellIdx} completed in ${result.durationMs}ms.`,
+        );
+      } else {
+        setLiveAnnouncement(`Cell ${cellIdx} finished with an error.`);
       }
       return result;
     } catch (err) {
@@ -405,9 +616,13 @@ export function NotebookViewer({
         source,
         traceback: prevErr,
       });
+      setPreHealCodes((prev) =>
+        prev[cellIdx] ? prev : { ...prev, [cellIdx]: source },
+      );
       setCellCodes((prev) => ({ ...prev, [cellIdx]: heal.patched_source }));
       setHealNotes((prev) => ({ ...prev, [cellIdx]: heal.explanation }));
       setHealingCellIdx(null);
+      setLiveAnnouncement(`Cell ${cellIdx} patched with AI. Re-running.`);
       await executeSingleCell(cellIdx, heal.patched_source, false);
       toast.success("Cell patched and re-executed");
     } catch (err) {
@@ -581,6 +796,43 @@ export function NotebookViewer({
               )}
               Run All
             </Button>
+            {previousNotebook && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 cursor-pointer gap-1.5 text-xs"
+                disabled={!detail}
+                onClick={handleToggleVersionDiff}
+                title={`Compare v${detail?.version} with v${previousNotebook.version}`}
+              >
+                <GitCompareArrows className="h-3.5 w-3.5" />
+                {showVersionDiff
+                  ? "Hide Diff"
+                  : `Diff v${previousNotebook.version}`}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 cursor-pointer gap-1.5 text-xs"
+              disabled={!detail}
+              onClick={handleExportEdaReport}
+              title="Export standalone HTML EDA & metrics report (print to PDF)"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              EDA
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 cursor-pointer gap-1.5 text-xs"
+              disabled={!detail || isDownloading}
+              onClick={handleOpenInColab}
+              title="Download .ipynb and open Google Colab"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Colab
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -638,10 +890,31 @@ export function NotebookViewer({
           </div>
         </div>
 
+        <output aria-live="polite" className="sr-only">
+          {liveAnnouncement}
+        </output>
+
         {sandboxStatus && (
           <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-[11px] text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin" />
             {sandboxStatus}
+          </div>
+        )}
+
+        {showVersionDiff && prevDetail && detail && (
+          <div className="border-b bg-muted/20 p-3">
+            <LineDiffView
+              before={(prevDetail.content?.cells || [])
+                .filter((c) => c.cell_type === "code")
+                .map((c) => cellSourceToString(c.source))
+                .join("\n\n# --- cell ---\n\n")}
+              after={(detail.content?.cells || [])
+                .filter((c) => c.cell_type === "code")
+                .map((c) => cellSourceToString(c.source))
+                .join("\n\n# --- cell ---\n\n")}
+              beforeLabel={`v${prevDetail.version}`}
+              afterLabel={`v${detail.version}`}
+            />
           </div>
         )}
 
@@ -699,6 +972,13 @@ export function NotebookViewer({
                       isRunning={runningCellIdx === currentIdx}
                       isHealing={healingCellIdx === currentIdx}
                       healNote={healNotes[currentIdx]}
+                      preHealCode={preHealCodes[currentIdx]}
+                      onCodeChange={(nextCode) =>
+                        setCellCodes((prev) => ({
+                          ...prev,
+                          [currentIdx]: nextCode,
+                        }))
+                      }
                       onRun={() =>
                         void executeSingleCell(
                           currentIdx,

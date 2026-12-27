@@ -46,6 +46,20 @@ class SharedNotebookResponse(BaseModel):
     content: dict
 
 
+class PublicGalleryItemResponse(BaseModel):
+    notebook_id: UUID
+    share_token: str
+    project_slug: str
+    project_name: str | None = None
+    version: int
+    problem_type: str | None = None
+    target_column: str | None = None
+    dataset_file_name: str | None = None
+    rows: int | None = None
+    columns: int | None = None
+    created_at: datetime
+
+
 class NotebookHealRequest(BaseModel):
     cell_index: int = Field(ge=0)
     source: str = Field(min_length=1, max_length=20000)

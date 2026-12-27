@@ -276,11 +276,13 @@ export default function ChatBotClient({ chatId }: { chatId?: string }) {
               </InputGroupButton>
 
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <InputGroupButton variant="ghost" disabled>
-                    {process.env.NEXT_PUBLIC_LLM_LABEL || "Gemini"}
-                  </InputGroupButton>
-                </DropdownMenuTrigger>
+                <DropdownMenuTrigger
+                  render={
+                    <InputGroupButton variant="ghost" disabled>
+                      {process.env.NEXT_PUBLIC_LLM_LABEL || "Gemini"}
+                    </InputGroupButton>
+                  }
+                />
                 <DropdownMenuContent side="top" align="start">
                   <DropdownMenuItem>
                     {process.env.NEXT_PUBLIC_LLM_LABEL || "Gemini"}
