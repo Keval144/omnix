@@ -14,9 +14,11 @@ import type {
   NotebookHealResponse,
   NotebookResponse,
   NotebookShareResponse,
+  ProjectShareResponse,
   PublicGalleryItem,
   SampleDatasetInfo,
   SharedNotebookResponse,
+  SharedProjectResponse,
 } from "./types";
 
 const TOKEN_REFRESH_BUFFER_MS = 30_000;
@@ -329,6 +331,41 @@ export async function listGalleryNotebooks(
     return [];
   }
   return response.json() as Promise<PublicGalleryItem[]>;
+}
+
+export async function enableProjectShare(
+  projectId: string,
+): Promise<ProjectShareResponse> {
+  return authenticatedJsonFetch<ProjectShareResponse>(
+    `/projects/${projectId}/share`,
+    { method: "POST" },
+  );
+}
+
+export async function disableProjectShare(
+  projectId: string,
+): Promise<ProjectShareResponse> {
+  return authenticatedJsonFetch<ProjectShareResponse>(
+    `/projects/${projectId}/share`,
+    { method: "DELETE" },
+  );
+}
+
+export async function getSharedProject(
+  shareToken: string,
+): Promise<SharedProjectResponse> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const response = await fetch(
+    `${baseUrl.replace(/\/$/, "")}/projects/shared/${encodeURIComponent(shareToken)}`,
+    { method: "GET", cache: "no-store" },
+  );
+  if (!response.ok) {
+    throw new ApiClientError(
+      "This shared workspace is private or the link has been revoked.",
+      response,
+    );
+  }
+  return response.json() as Promise<SharedProjectResponse>;
 }
 
 export async function getSharedNotebook(

@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 MAX_RETRIES = 3
 RETRY_DELAYS = [1, 3, 6]
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
-_LLM_TIMEOUT = httpx.Timeout(timeout=120.0, connect=10.0)
+_LLM_TIMEOUT = httpx.Timeout(timeout=60.0, connect=10.0)
 _LLM_LIMITS = httpx.Limits(max_connections=50, max_keepalive_connections=20)
 
 _async_client: httpx.AsyncClient | None = None
@@ -39,6 +39,8 @@ def _build_payload(
     stream: bool = False,
     temperature: float = 0.0,
     messages: list[dict[str, str]] | None = None,
+    max_tokens: int | None = None,
+    json_mode: bool = False,
 ) -> dict:
     if messages is not None:
         api_messages = [{"role": "system", "content": system_prompt}, *messages]
@@ -52,6 +54,10 @@ def _build_payload(
         "messages": api_messages,
         "temperature": temperature,
     }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    if json_mode and not stream:
+        payload["response_format"] = {"type": "json_object"}
     if stream:
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
@@ -160,12 +166,20 @@ class IFlowClient:
         system_prompt: str = "You are a helpful assistant.",
         temperature: float = 0.0,
         messages: list[dict[str, str]] | None = None,
+        max_tokens: int | None = None,
+        json_mode: bool = False,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> str:
         content, _ = await IFlowClient.generate_with_usage_async(
             prompt,
             system_prompt,
             temperature=temperature,
             messages=messages,
+            max_tokens=max_tokens,
+            json_mode=json_mode,
+            timeout=timeout,
+            max_retries=max_retries,
         )
         return content
 
@@ -175,6 +189,10 @@ class IFlowClient:
         system_prompt: str = "You are a helpful assistant.",
         temperature: float = 0.0,
         messages: list[dict[str, str]] | None = None,
+        max_tokens: int | None = None,
+        json_mode: bool = False,
+        timeout: float | None = None,
+        max_retries: int | None = None,
     ) -> tuple[str, dict | None]:
         headers = _build_headers()
         payload = _build_payload(
@@ -183,13 +201,36 @@ class IFlowClient:
             stream=False,
             temperature=temperature,
             messages=messages,
+            max_tokens=max_tokens,
+            json_mode=json_mode,
         )
         client = await get_async_http_client()
+        retries = MAX_RETRIES if max_retries is None else max(1, max_retries)
+        req_timeout = httpx.Timeout(timeout=timeout, connect=10.0) if timeout is not None else _LLM_TIMEOUT
 
         last_error: Exception | None = None
-        for attempt in range(MAX_RETRIES):
+        for attempt in range(retries):
             try:
-                response = await client.post(get_settings().iflow_api_url, headers=headers, json=payload)
+                response = await client.post(
+                    get_settings().iflow_api_url,
+                    headers=headers,
+                    json=payload,
+                    timeout=req_timeout,
+                )
+
+                # Some OpenAI-compatible providers reject response_format; retry once without it.
+                if (
+                    response.status_code == 400
+                    and "response_format" in payload
+                    and "response_format" in response.text.lower()
+                ):
+                    payload.pop("response_format", None)
+                    response = await client.post(
+                        get_settings().iflow_api_url,
+                        headers=headers,
+                        json=payload,
+                        timeout=req_timeout,
+                    )
 
                 if response.status_code in RETRYABLE_STATUS_CODES:
                     raise _RetryableLLMError(
@@ -209,10 +250,10 @@ class IFlowClient:
 
             except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
                 last_error = exc
-                if attempt < MAX_RETRIES - 1:
-                    delay = RETRY_DELAYS[attempt]
+                if attempt < retries - 1:
+                    delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
                     logger.warning(
-                        f"LLM async request failed (attempt {attempt + 1}/{MAX_RETRIES}), retrying in {delay}s: {type(exc).__name__}: {exc}"
+                        f"LLM async request failed (attempt {attempt + 1}/{retries}), retrying in {delay}s: {type(exc).__name__}: {exc}"
                     )
                     await asyncio.sleep(delay)
                     continue
@@ -221,7 +262,7 @@ class IFlowClient:
                 break
 
         raise RuntimeError(
-            f"LLM request failed after {MAX_RETRIES} retries: {type(last_error).__name__}: {last_error}"
+            f"LLM request failed after {retries} retries: {type(last_error).__name__}: {last_error}"
         )
 
     @staticmethod

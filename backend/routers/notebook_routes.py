@@ -130,8 +130,10 @@ async def list_gallery_notebooks(
 @router.get("/shared/{share_token}", response_model=SharedNotebookResponse)
 async def get_shared_notebook(
     share_token: str,
+    response: Response,
     session: AsyncSession = Depends(get_db_session),
 ) -> SharedNotebookResponse:
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     data = await NotebookService(session).get_shared_notebook(share_token)
     return SharedNotebookResponse(**data)
 

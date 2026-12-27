@@ -2,23 +2,42 @@
 
 import {
   Bot,
+  Check,
   Columns2,
+  Copy,
   Database,
+  ExternalLink,
   FileCode2,
+  Globe,
+  Loader2,
+  Lock,
   MessageSquare,
+  Share2,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/loading-spinner";
+import { Button } from "@/components/shadcn-ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/shadcn-ui/dialog";
 import { ChatArea } from "@/features/chat/components/chat-area";
 import { DatasetInspector } from "@/features/chat/components/dataset-inspector";
 import { GenerateNotebookDialog } from "@/features/chat/components/generate-notebook-dialog";
 import { NotebookViewer } from "@/features/chat/components/notebook-viewer";
-import { OnboardingChecklist } from "@/features/chat/components/onboarding-checklist";
 import { ProjectSidebar } from "@/features/chat/components/project-sidebar";
 import { trackEvent } from "@/lib/analytics";
-import { loadSampleDataset, type NotebookGenerateOptions } from "@/lib/api";
+import {
+  disableProjectShare,
+  enableProjectShare,
+  loadSampleDataset,
+  type NotebookGenerateOptions,
+} from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import {
   downloadFile,
@@ -71,9 +90,26 @@ export function ChatPageView() {
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
   const [splitView, setSplitView] = useState(false);
-  const [splitRatio, setSplitRatio] = useState(46);
+  const [splitRatio, setSplitRatio] = useState(44);
+  const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
+  const [isUpdatingShare, setIsUpdatingShare] = useState(false);
+  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
   const isDraggingSplitRef = useRef(false);
   const workspaceBodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("omnix:workspace-split-ratio");
+      if (saved) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 25 && parsed <= 75) {
+          setSplitRatio(parsed);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [selectedNotebookId, setSelectedNotebookId] = useState<string | null>(
     null,
   );
@@ -155,16 +191,32 @@ export function ChatPageView() {
       const rect = workspaceBodyRef.current.getBoundingClientRect();
       if (rect.width <= 0) return;
       const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      setSplitRatio(Math.min(72, Math.max(28, pct)));
+      setSplitRatio(Math.min(75, Math.max(25, pct)));
     };
     const handlePointerUp = () => {
+      if (!isDraggingSplitRef.current) return;
       isDraggingSplitRef.current = false;
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      setSplitRatio((current) => {
+        try {
+          window.localStorage.setItem(
+            "omnix:workspace-split-ratio",
+            String(Math.round(current)),
+          );
+        } catch {
+          // ignore storage errors
+        }
+        return current;
+      });
     };
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerUp);
     return () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
     };
   }, []);
 
@@ -258,6 +310,46 @@ export function ChatPageView() {
     refreshProject();
   };
 
+  const shareUrl =
+    project?.is_public && project?.share_token && typeof window !== "undefined"
+      ? `${window.location.origin}/share/${project.share_token}`
+      : "";
+
+  const handleToggleShare = async (makePublic: boolean) => {
+    if (!projectId) return;
+    setIsUpdatingShare(true);
+    try {
+      if (makePublic) {
+        await enableProjectShare(projectId);
+        trackEvent("workspace_share_enabled");
+        toast.success(
+          "Share link enabled — only notebooks & chat are visible.",
+        );
+      } else {
+        await disableProjectShare(projectId);
+        trackEvent("workspace_share_disabled");
+        toast.success("Workspace set to private — link revoked.");
+      }
+      await refreshProject();
+    } catch (error) {
+      handleApiError(error, "Failed to update sharing settings");
+    } finally {
+      setIsUpdatingShare(false);
+    }
+  };
+
+  const handleCopyShareUrl = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShareUrl(true);
+      toast.success("Share link copied!");
+      setTimeout(() => setCopiedShareUrl(false), 1800);
+    } catch {
+      toast.error("Unable to copy link");
+    }
+  };
+
   if (!projectId) {
     return (
       <EmptyState
@@ -309,63 +401,78 @@ export function ChatPageView() {
             </div>
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Workspace views"
-            className="inline-flex max-w-full items-center overflow-x-auto rounded-lg bg-muted p-0.5 text-xs"
-          >
-            <WorkspaceTabButton
-              active={activeTab === "chat"}
-              onClick={() => setActiveTab("chat")}
-              icon={MessageSquare}
-              label="Chat"
-            />
-            <WorkspaceTabButton
-              active={activeTab === "dataset"}
-              onClick={() => setActiveTab("dataset")}
-              icon={Database}
-              label="Dataset"
-              badge={colCount ? `${colCount}` : undefined}
-            />
-            <WorkspaceTabButton
-              active={activeTab === "notebook"}
-              onClick={() => setActiveTab("notebook")}
-              icon={FileCode2}
-              label="Notebook"
-              badge={notebooks.length > 0 ? `${notebooks.length}` : undefined}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setSplitView((prev) => {
-                  const next = !prev;
-                  if (next && activeTab === "chat") {
-                    setActiveTab(notebooks.length > 0 ? "notebook" : "dataset");
-                  }
-                  return next;
-                });
-              }}
-              aria-pressed={splitView}
-              title="Toggle resizable split-pane view"
-              className={`hidden shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition-colors lg:inline-flex ${
-                splitView
-                  ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Workspace views"
+              className="inline-flex max-w-full items-center overflow-x-auto rounded-lg bg-muted p-0.5 text-xs"
             >
-              <Columns2 className="h-3.5 w-3.5" />
-              <span>Split</span>
-            </button>
+              <WorkspaceTabButton
+                active={activeTab === "chat"}
+                onClick={() => setActiveTab("chat")}
+                icon={MessageSquare}
+                label="Chat"
+              />
+              <WorkspaceTabButton
+                active={activeTab === "dataset"}
+                onClick={() => setActiveTab("dataset")}
+                icon={Database}
+                label="Dataset"
+                badge={colCount ? `${colCount}` : undefined}
+              />
+              <WorkspaceTabButton
+                active={activeTab === "notebook"}
+                onClick={() => setActiveTab("notebook")}
+                icon={FileCode2}
+                label="Notebook"
+                badge={notebooks.length > 0 ? `${notebooks.length}` : undefined}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSplitView((prev) => {
+                    const next = !prev;
+                    if (next && activeTab === "chat") {
+                      setActiveTab(
+                        notebooks.length > 0 ? "notebook" : "dataset",
+                      );
+                    }
+                    return next;
+                  });
+                }}
+                aria-pressed={splitView}
+                title="Toggle resizable split-pane view"
+                className={`hidden shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition-colors lg:inline-flex ${
+                  splitView
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                <span>Split</span>
+              </button>
+            </div>
+
+            <Button
+              variant={project?.is_public ? "default" : "outline"}
+              size="sm"
+              className="h-8 shrink-0 cursor-pointer gap-1.5 text-xs"
+              onClick={() => setIsShareDialogOpen(true)}
+              title={
+                project?.is_public
+                  ? "Workspace is shareable (notebooks & chat only)"
+                  : "Workspace is private"
+              }
+            >
+              {project?.is_public ? (
+                <Globe className="h-3.5 w-3.5" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" />
+              )}
+              <span>{project?.is_public ? "Shared" : "Share"}</span>
+            </Button>
           </div>
         </div>
-
-        <OnboardingChecklist
-          hasDataset={hasDataset}
-          hasMessages={messages.length > 0}
-          hasNotebook={notebooks.length > 0}
-          hasPublicShare={notebooks.some((n) => n.is_public)}
-          onSelectStep={(step) => setActiveTab(step)}
-        />
 
         <div
           ref={workspaceBodyRef}
@@ -399,12 +506,37 @@ export function ChatPageView() {
             <button
               type="button"
               aria-label="Resize split pane"
-              title="Drag to resize panes"
-              onPointerDown={() => {
+              title="Drag to resize panes (double-click to reset)"
+              onPointerDown={(e) => {
+                e.preventDefault();
                 isDraggingSplitRef.current = true;
+                document.body.style.userSelect = "none";
+                document.body.style.cursor = "col-resize";
               }}
-              className="hidden w-1.5 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/60 focus-visible:bg-primary focus-visible:outline-none lg:block"
-            />
+              onDoubleClick={() => {
+                setSplitRatio(50);
+                try {
+                  window.localStorage.setItem(
+                    "omnix:workspace-split-ratio",
+                    "50",
+                  );
+                } catch {
+                  // ignore
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setSplitRatio((r) => Math.max(25, r - 3));
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setSplitRatio((r) => Math.min(75, r + 3));
+                }
+              }}
+              className="group relative hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center border-x bg-border/30 transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none lg:flex"
+            >
+              <span className="h-10 w-0.5 rounded-full bg-muted-foreground/40 transition-colors group-hover:bg-primary" />
+            </button>
           )}
 
           {(activeTab === "dataset" || (splitView && activeTab === "chat")) && (
@@ -449,6 +581,95 @@ export function ChatPageView() {
         isGenerating={isGenerating}
         onGenerate={handleGenerateNotebook}
       />
+
+      <Dialog open={isShareDialogOpen} onOpenChange={setIsShareDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {project?.is_public ? (
+                <Globe className="h-4 w-4 text-primary" />
+              ) : (
+                <Lock className="h-4 w-4 text-muted-foreground" />
+              )}
+              Share Workspace
+            </DialogTitle>
+            <DialogDescription>
+              Share a read-only link containing{" "}
+              <span className="font-medium text-foreground">
+                only notebook versions and chat
+              </span>
+              . Your dataset, account details, and editing remain private. Share
+              links are never indexed by Google.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-1">
+            <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">
+                  {project?.is_public ? "Shareable link active" : "Private"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {project?.is_public
+                    ? "Anyone with the link can view notebooks & chat without logging in."
+                    : "Only you can access this workspace."}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant={project?.is_public ? "outline" : "default"}
+                className="shrink-0 cursor-pointer gap-1.5"
+                disabled={isUpdatingShare}
+                onClick={() => handleToggleShare(!project?.is_public)}
+              >
+                {isUpdatingShare && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                {project?.is_public ? "Make Private" : "Enable Link"}
+              </Button>
+            </div>
+
+            {project?.is_public && shareUrl && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={shareUrl}
+                    aria-label="Share link URL"
+                    className="h-9 min-w-0 flex-1 rounded-md border bg-muted/40 px-3 font-mono text-xs text-foreground focus:outline-none"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-9 shrink-0 cursor-pointer gap-1.5"
+                    onClick={handleCopyShareUrl}
+                  >
+                    {copiedShareUrl ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedShareUrl ? "Copied" : "Copy"}
+                  </Button>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>noindex · hidden from search engines</span>
+                  <a
+                    href={shareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                  >
+                    Open preview
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 from rag.vector_store import search_chunks_with_budget, search_documents_with_metadata
 
-NOTEBOOK_RAG_MAX_TOKENS = 1200
+NOTEBOOK_RAG_MAX_TOKENS = 500
 CHAT_RAG_MAX_TOKENS = 350
 
 RAG_QUERIES = {

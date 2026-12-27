@@ -1,13 +1,25 @@
+import asyncio
+import json
+import secrets
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from constants import MAX_PROJECTS_PER_USER
+from models.chat import ChatMessage, ChatSession
+from models.notebook import Notebook
 from models.project import Project
 from utils.slug_generator import generate_project_slug
-from utils.storage import delete_storage_object_async
+from utils.storage import (
+    delete_storage_object_async,
+    is_s3_configured,
+    is_s3_path,
+    resolve_storage_path,
+    stream_s3_object,
+)
 
 
 class ProjectLimitExceededError(Exception):
@@ -91,3 +103,121 @@ class ProjectService:
             await delete_storage_object_async(path, allowed_user_id=user_id)
 
         return True
+
+    async def enable_share(self, project_id: UUID, user_id: str) -> Project | None:
+        project = await self.get_project_for_user(project_id, user_id)
+        if not project:
+            return None
+        if not project.share_token:
+            project.share_token = secrets.token_urlsafe(24)
+        project.is_public = True
+        await self.session.commit()
+        await self.session.refresh(project)
+        return project
+
+    async def disable_share(self, project_id: UUID, user_id: str) -> Project | None:
+        project = await self.get_project_for_user(project_id, user_id)
+        if not project:
+            return None
+        project.share_token = None
+        project.is_public = False
+        await self.session.commit()
+        await self.session.refresh(project)
+        return project
+
+    async def get_shared_workspace(self, share_token: str) -> dict | None:
+        """Return ONLY notebook versions and chat messages for a publicly shared project."""
+        project = await self.session.scalar(
+            select(Project).where(
+                Project.share_token == share_token,
+                Project.is_public.is_(True),
+            )
+        )
+        if not project:
+            return None
+
+        notebooks = list(
+            (
+                await self.session.scalars(
+                    select(Notebook)
+                    .options(undefer(Notebook.content))
+                    .where(Notebook.project_id == project.project_id)
+                    .order_by(Notebook.version.desc())
+                    .limit(10)
+                )
+            ).all()
+        )
+
+        notebook_items: list[dict] = []
+        for nb in notebooks:
+            content: dict | None = None
+            if nb.content is not None:
+                content = nb.content
+            elif is_s3_path(nb.notebook_path) and is_s3_configured():
+                try:
+                    raw_bytes = await asyncio.to_thread(
+                        lambda p=nb.notebook_path: b"".join(stream_s3_object(p))
+                    )
+                    content = json.loads(raw_bytes.decode("utf-8"))
+                except Exception:
+                    content = None
+            else:
+                try:
+                    resolved = resolve_storage_path(nb.notebook_path, allowed_user_id=project.user_id)
+                    path_obj = Path(resolved)
+                    if path_obj.exists():
+                        raw_text = await asyncio.to_thread(path_obj.read_text, encoding="utf-8")
+                        content = json.loads(raw_text)
+                except Exception:
+                    content = None
+
+            if not isinstance(content, dict):
+                continue
+
+            nb_meta = nb.notebook_metadata if isinstance(nb.notebook_metadata, dict) else {}
+            notebook_items.append(
+                {
+                    "version": nb.version,
+                    "problem_type": nb_meta.get("problem_type"),
+                    "target_column": nb_meta.get("target_column"),
+                    "created_at": nb.created_at,
+                    "content": content,
+                }
+            )
+
+        session_ids = list(
+            (
+                await self.session.scalars(
+                    select(ChatSession.session_id).where(ChatSession.project_id == project.project_id)
+                )
+            ).all()
+        )
+        messages: list[dict] = []
+        if session_ids:
+            chat_rows = list(
+                (
+                    await self.session.scalars(
+                        select(ChatMessage)
+                        .where(ChatMessage.session_id.in_(session_ids))
+                        .order_by(ChatMessage.created_at.asc(), ChatMessage.seq_num.asc())
+                        .limit(500)
+                    )
+                ).all()
+            )
+            messages = [
+                {
+                    "role": row.role.value.lower() if hasattr(row.role, "value") else str(row.role).lower(),
+                    "content": row.content,
+                    "created_at": row.created_at,
+                }
+                for row in chat_rows
+            ]
+
+        raw_name = (project.metadata_json or {}).get("name") if isinstance(project.metadata_json, dict) else None
+        project_name = str(raw_name).strip() if raw_name and str(raw_name).strip() else "Shared Workspace"
+
+        return {
+            "project_name": project_name,
+            "notebooks": notebook_items,
+            "messages": messages,
+        }

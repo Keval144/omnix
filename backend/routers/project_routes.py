@@ -4,7 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db_session
-from schemas.project_schema import ProjectCreate, ProjectResponse, ProjectUpdate
+from schemas.project_schema import (
+    ProjectCreate,
+    ProjectResponse,
+    ProjectShareResponse,
+    ProjectUpdate,
+    SharedProjectResponse,
+)
 from services.project_service import ProjectLimitExceededError, ProjectService
 from utils.auth import AuthenticatedUser, get_current_user
 
@@ -24,6 +30,23 @@ async def create_project(
     except ProjectLimitExceededError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return ProjectResponse.model_validate(project)
+
+
+@router.get("/shared/{share_token}", response_model=SharedProjectResponse)
+async def get_shared_project(
+    share_token: str,
+    response: Response,
+    session: AsyncSession = Depends(get_db_session),
+) -> SharedProjectResponse:
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    service = ProjectService(session)
+    data = await service.get_shared_workspace(share_token)
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Shared workspace is private or link has been revoked",
+        )
+    return SharedProjectResponse(**data)
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
@@ -75,3 +98,37 @@ async def delete_project(
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{project_id}/share", response_model=ProjectShareResponse)
+async def enable_project_share(
+    project_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> ProjectShareResponse:
+    service = ProjectService(session)
+    project = await service.enable_share(project_id, current_user.user_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    return ProjectShareResponse(
+        project_id=project.project_id,
+        share_token=project.share_token,
+        is_public=project.is_public,
+    )
+
+
+@router.delete("/{project_id}/share", response_model=ProjectShareResponse)
+async def disable_project_share(
+    project_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> ProjectShareResponse:
+    service = ProjectService(session)
+    project = await service.disable_share(project_id, current_user.user_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    return ProjectShareResponse(
+        project_id=project.project_id,
+        share_token=None,
+        is_public=False,
+    )

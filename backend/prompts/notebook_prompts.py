@@ -484,13 +484,14 @@ def build_notebook_prompt(
         file_name=file_name,
     )
 
-    extra_lines: list[str] = []
+    extra_lines: list[str] = [
+        "Performance Rule: Keep every Python code cell concise, clean, and directly runnable. Avoid bloated comments or unnecessary boilerplate."
+    ]
     if target_column:
         extra_lines.append(f"Selected Target Column: {target_column} (use this exact column as y)")
     if instructions and instructions.strip():
         extra_lines.append(f"Additional User Instructions:\n{instructions.strip()}")
-    if extra_lines:
-        prompt = f"{prompt}\n\n" + "\n\n".join(extra_lines)
+    prompt = f"{prompt}\n\n" + "\n\n".join(extra_lines)
 
     return prompt
 

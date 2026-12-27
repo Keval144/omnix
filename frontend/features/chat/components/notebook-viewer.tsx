@@ -11,16 +11,13 @@ import {
   FileText,
   GitCompareArrows,
   History,
-  Link2,
   Loader2,
   Pencil,
   Play,
-  Share2,
   Sparkles,
-  Trash2,
   Wand2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   EmptyState,
@@ -39,8 +36,6 @@ import {
   type NotebookCell,
   type NotebookDetailResponse,
   type NotebookResponse,
-  revokeNotebookShare,
-  shareNotebook,
 } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import { downloadNotebookVersion } from "@/lib/hooks";
@@ -336,9 +331,63 @@ export function NotebookViewer({
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isExportingPy, setIsExportingPy] = useState(false);
-  const [isSharing, setIsSharing] = useState(false);
-  const [shareToken, setShareToken] = useState<string | null>(null);
-  const [isPublic, setIsPublic] = useState(false);
+
+  // Resizable version history rail (desktop)
+  const [versionRailWidth, setVersionRailWidth] = useState(224);
+  const isDraggingRailRef = useRef(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(
+        "omnix:notebook-version-rail-width",
+      );
+      if (saved) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 152 && parsed <= 440) {
+          setVersionRailWidth(parsed);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!isDraggingRailRef.current || !containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      const next = Math.round(
+        Math.min(440, Math.max(152, e.clientX - rect.left)),
+      );
+      setVersionRailWidth(next);
+    };
+    const handlePointerUp = () => {
+      if (!isDraggingRailRef.current) return;
+      isDraggingRailRef.current = false;
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      setVersionRailWidth((current) => {
+        try {
+          window.localStorage.setItem(
+            "omnix:notebook-version-rail-width",
+            String(current),
+          );
+        } catch {
+          // ignore storage errors
+        }
+        return current;
+      });
+    };
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+  }, []);
 
   // P3: Pyodide sandbox execution + self-healing state
   const [cellCodes, setCellCodes] = useState<Record<number, string>>({});
@@ -363,8 +412,6 @@ export function NotebookViewer({
   useEffect(() => {
     if (!activeId) {
       setDetail(null);
-      setShareToken(null);
-      setIsPublic(false);
       return;
     }
 
@@ -380,8 +427,6 @@ export function NotebookViewer({
       .then((data) => {
         if (!cancelled) {
           setDetail(data);
-          setShareToken(data.share_token ?? null);
-          setIsPublic(Boolean(data.is_public));
         }
       })
       .catch((error) => {
@@ -512,40 +557,6 @@ export function NotebookViewer({
       handleApiError(error, "Failed to export Python script");
     } finally {
       setIsExportingPy(false);
-    }
-  };
-
-  const handleShareToggle = async () => {
-    if (!detail) return;
-    setIsSharing(true);
-    try {
-      const res = await shareNotebook(detail.notebook_id);
-      setShareToken(res.share_token);
-      setIsPublic(res.is_public);
-      const shareUrl = `${window.location.origin}/share/${res.share_token}`;
-      await navigator.clipboard.writeText(shareUrl).catch(() => {});
-      trackEvent("notebook_shared", { version: detail.version });
-      toast.success("Public read-only share link copied!");
-    } catch (error) {
-      handleApiError(error, "Failed to create share link");
-    } finally {
-      setIsSharing(false);
-    }
-  };
-
-  const handleRevokeShare = async () => {
-    if (!detail) return;
-    setIsSharing(true);
-    try {
-      await revokeNotebookShare(detail.notebook_id);
-      trackEvent("notebook_share_revoked", { version: detail.version });
-      setShareToken(null);
-      setIsPublic(false);
-      toast.success("Share link revoked");
-    } catch (error) {
-      handleApiError(error, "Failed to revoke share link");
-    } finally {
-      setIsSharing(false);
     }
   };
 
@@ -708,9 +719,19 @@ export function NotebookViewer({
   let codeIndex = 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      {/* Version History Rail */}
-      <aside className="flex shrink-0 flex-col border-b bg-muted/20 md:w-56 md:border-b-0 md:border-r">
+    <div
+      ref={containerRef}
+      className="flex min-h-0 flex-1 flex-col md:flex-row"
+    >
+      {/* Version History Rail (resizable on desktop) */}
+      <aside
+        className="flex shrink-0 flex-col border-b bg-muted/20 md:w-[var(--version-rail-width)] md:border-b-0"
+        style={
+          {
+            "--version-rail-width": `${versionRailWidth}px`,
+          } as React.CSSProperties
+        }
+      >
         <div className="flex items-center justify-between border-b px-3 py-2.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <History className="h-3.5 w-3.5" />
@@ -769,6 +790,42 @@ export function NotebookViewer({
           })}
         </div>
       </aside>
+
+      {/* Resizable divider handle between versions rail and notebook cells */}
+      <button
+        type="button"
+        aria-label="Resize versions column"
+        title="Drag to resize versions column (double-click to reset)"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          isDraggingRailRef.current = true;
+          document.body.style.userSelect = "none";
+          document.body.style.cursor = "col-resize";
+        }}
+        onDoubleClick={() => {
+          setVersionRailWidth(224);
+          try {
+            window.localStorage.setItem(
+              "omnix:notebook-version-rail-width",
+              "224",
+            );
+          } catch {
+            // ignore
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            setVersionRailWidth((w) => Math.max(152, w - 16));
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            setVersionRailWidth((w) => Math.min(440, w + 16));
+          }
+        }}
+        className="group relative hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center border-r bg-border/30 transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none md:flex"
+      >
+        <span className="h-8 w-0.5 rounded-full bg-muted-foreground/40 transition-colors group-hover:bg-primary" />
+      </button>
 
       {/* Notebook Cell Viewer */}
       <div className="flex min-h-0 flex-1 flex-col">
@@ -848,33 +905,6 @@ export function NotebookViewer({
               <ExternalLink className="h-3.5 w-3.5" />
               Colab
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 cursor-pointer gap-1.5 text-xs"
-              disabled={!detail || isSharing}
-              onClick={handleShareToggle}
-              title="Create or copy read-only public share link"
-            >
-              {isPublic && shareToken ? (
-                <Link2 className="h-3.5 w-3.5 text-primary" />
-              ) : (
-                <Share2 className="h-3.5 w-3.5" />
-              )}
-              {isPublic ? "Copy Link" : "Share"}
-            </Button>
-            {isPublic && shareToken && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 cursor-pointer px-2 text-xs text-destructive hover:text-destructive"
-                disabled={isSharing}
-                onClick={handleRevokeShare}
-                title="Revoke public share link"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            )}
             <Button
               variant="outline"
               size="sm"

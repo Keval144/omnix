@@ -541,7 +541,15 @@ class NotebookService:
         )
 
         try:
-            response = await IFlowClient.generate_async(prompt)
+            response = await IFlowClient.generate_async(
+                prompt,
+                system_prompt="You are a senior ML engineer. Return ONLY valid JSON mapping section keys to concise, runnable Python code strings.",
+                temperature=0.0,
+                max_tokens=4096,
+                json_mode=True,
+                timeout=45.0,
+                max_retries=1,
+            )
             sections = _parse_llm_sections(response)
         except Exception as exc:
             logger.warning(f"Falling back to deterministic notebook template: {exc}")
@@ -555,6 +563,16 @@ class NotebookService:
         return notebook_node, effective_target, problem_type
 
     @staticmethod
+    def _coerce_section_code(value: object) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return "\n".join(str(item) for item in value)
+        return str(value)
+
+    @staticmethod
     def _build_notebook_cells(file_name: str, sections: dict, problem_type: str, domain: str) -> nbformat.NotebookNode:
         notebook = nbformat.v4.new_notebook()
         sections_template = get_notebook_sections(problem_type, domain)
@@ -563,7 +581,7 @@ class NotebookService:
 
         for section in sections_template:
             cells.append(nbformat.v4.new_markdown_cell(f"## {section['title']}"))
-            cells.append(nbformat.v4.new_code_cell(sections.get(section["key"], "")))
+            cells.append(nbformat.v4.new_code_cell(NotebookService._coerce_section_code(sections.get(section["key"], ""))))
 
         notebook["cells"] = cells
         return notebook

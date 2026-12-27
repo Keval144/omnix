@@ -5,8 +5,36 @@ export type Project = {
   dataset_file_name: string | null;
   notebook_path: string | null;
   metadata?: { name?: string; description?: string; tags?: string[] };
+  share_token?: string | null;
+  is_public?: boolean;
   created_at: string;
   updated_at: string;
+};
+
+export type ProjectShareResponse = {
+  project_id: string;
+  share_token: string | null;
+  is_public: boolean;
+};
+
+export type SharedNotebookVersionItem = {
+  version: number;
+  problem_type?: string | null;
+  target_column?: string | null;
+  created_at: string;
+  content: NotebookContent;
+};
+
+export type SharedChatMessageItem = {
+  role: "user" | "assistant" | string;
+  content: string;
+  created_at: string;
+};
+
+export type SharedProjectResponse = {
+  project_name: string;
+  notebooks: SharedNotebookVersionItem[];
+  messages: SharedChatMessageItem[];
 };
 
 export type NotebookMetadata = {

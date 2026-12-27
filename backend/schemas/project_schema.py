@@ -64,5 +64,35 @@ class ProjectResponse(BaseModel):
     dataset_file_name: str | None = None
     notebook_path: str | None = None
     metadata: dict | None = Field(default=None, validation_alias="metadata_json")
+    share_token: str | None = None
+    is_public: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class ProjectShareResponse(BaseModel):
+    project_id: UUID
+    share_token: str | None = None
+    is_public: bool = False
+
+
+class SharedNotebookVersionItem(BaseModel):
+    version: int
+    problem_type: str | None = None
+    target_column: str | None = None
+    created_at: datetime
+    content: dict
+
+
+class SharedChatMessageItem(BaseModel):
+    role: str
+    content: str
+    created_at: datetime
+
+
+class SharedProjectResponse(BaseModel):
+    """Strict public projection: ONLY notebook versions and chat messages."""
+
+    project_name: str
+    notebooks: list[SharedNotebookVersionItem]
+    messages: list[SharedChatMessageItem]
