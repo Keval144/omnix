@@ -1,3 +1,5 @@
+Tags: feature_engineering, encoding, onehot, target_encoding, polynomial, datetime, interaction, scaling, feature_selection
+
 # Feature Engineering
 
 ## Overview

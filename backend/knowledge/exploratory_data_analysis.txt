@@ -1,3 +1,5 @@
+Tags: eda, exploratory_data_analysis, distribution, correlation, histogram, boxplot, summary_statistics, visualization, profiling
+
 # Exploratory Data Analysis (EDA)
 
 ## Overview

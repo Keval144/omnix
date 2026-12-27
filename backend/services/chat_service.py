@@ -287,7 +287,12 @@ class ChatService:
             rag_citations=citations,
         )
         if citations:
-            yield f"data: {json.dumps({'type': 'sources', 'sources': citations})}\n\n"
+            public_sources = [
+                {"doc_id": c["doc_id"], "title": c["title"], "score": c["score"]}
+                for c in citations
+                if c.get("doc_id")
+            ]
+            yield f"data: {json.dumps({'type': 'sources', 'sources': public_sources})}\n\n"
 
         # Phase 2: stream from LLM with zero DB connections held open.
         accumulated_content = ""

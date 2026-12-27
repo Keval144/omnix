@@ -1,3 +1,5 @@
+Tags: data_cleaning, preprocessing, missing_values, imputation, duplicates, outliers, datatypes, scaling, normalization
+
 # Data Cleaning
 
 ## Overview

@@ -1,3 +1,5 @@
+Tags: deep_learning, neural_network, mlp, keras, tensorflow, pytorch, batchnorm, dropout, early_stopping, adam, callbacks
+
 # Deep Learning Pipeline
 
 ## Overview

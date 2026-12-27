@@ -1,3 +1,5 @@
+Tags: end_to_end, example, reference, workflow, template
+
 # End-to-End ML Pipeline Example
 
 ## Complete Machine Learning Pipeline

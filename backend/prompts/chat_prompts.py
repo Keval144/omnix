@@ -45,14 +45,31 @@ def build_chat_messages(
         system_parts.append(f"Dataset Information:\n{context}")
     if earlier_summary:
         system_parts.append(f"Earlier conversation summary:\n{earlier_summary}")
-    if rag_citations:
-        titles = ", ".join(c.get("title") or c.get("doc_id", "") for c in rag_citations if c.get("doc_id"))
-        if titles:
-            system_parts.append(f"Relevant ML Guides: {titles}")
 
     system_prompt = "\n\n".join(system_parts)
 
-    budget = max(256, max_context_tokens - _estimate_tokens(system_prompt) - _estimate_tokens(prompt))
+    # Keep per-turn RAG context inside the latest user message so the system prompt
+    # prefix remains stable for provider KV/prompt caching.
+    rag_block = ""
+    if rag_citations:
+        snippet_parts: list[str] = []
+        for c in rag_citations:
+            title = c.get("title") or c.get("doc_id", "")
+            snippet = str(c.get("snippet") or "").strip()
+            if title and snippet:
+                section = c.get("section")
+                label = f"{title} — {section}" if section else title
+                snippet_parts.append(f"[{label}]\n{snippet}")
+        if snippet_parts:
+            rag_block = "Relevant ML Reference:\n" + "\n\n".join(snippet_parts) + "\n\nUser Question:\n"
+        else:
+            titles = ", ".join(c.get("title") or c.get("doc_id", "") for c in rag_citations if c.get("doc_id"))
+            if titles:
+                rag_block = f"Relevant ML Guides: {titles}\n\nUser Question:\n"
+
+    user_content = f"{rag_block}{prompt}" if rag_block else prompt
+
+    budget = max(256, max_context_tokens - _estimate_tokens(system_prompt) - _estimate_tokens(user_content))
 
     selected_history: list[dict[str, str]] = []
     if conversation_history:
@@ -74,7 +91,7 @@ def build_chat_messages(
             selected_history.append({"role": role, "content": content})
         selected_history.reverse()
 
-    messages: list[dict[str, str]] = [*selected_history, {"role": "user", "content": prompt}]
+    messages: list[dict[str, str]] = [*selected_history, {"role": "user", "content": user_content}]
     return messages, system_prompt
 
 

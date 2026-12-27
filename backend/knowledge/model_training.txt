@@ -1,3 +1,5 @@
+Tags: model_training, pipeline, fit, predict, scikit_learn, sklearn, random_forest, xgboost, lightgbm, gradient_boosting, training
+
 # Model Training
 
 ## Overview

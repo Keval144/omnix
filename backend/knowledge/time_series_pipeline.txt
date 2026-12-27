@@ -1,3 +1,5 @@
+Tags: time_series, forecasting, sequence, arima, prophet, lstm, rnn, lag_features, seasonality, decomposition, smape, rolling
+
 # Time Series Pipeline
 
 ## Overview

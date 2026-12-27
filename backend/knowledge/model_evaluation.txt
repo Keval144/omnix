@@ -1,3 +1,5 @@
+Tags: model_evaluation, metrics, accuracy, precision, recall, f1, roc_auc, rmse, mae, r2, confusion_matrix, calibration, learning_curve
+
 # Model Evaluation
 
 ## Overview

@@ -1,3 +1,5 @@
+Tags: computer_vision, image, cnn, resnet, vgg, efficientnet, transfer_learning, augmentation, classification, pytorch, keras
+
 # Computer Vision Pipeline
 
 ## Overview

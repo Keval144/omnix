@@ -439,6 +439,28 @@ def get_notebook_sections(problem_type: str, domain: str) -> list[dict]:
     return NOTEBOOK_SECTIONS_TEMPLATES.get(key, NOTEBOOK_SECTIONS_TEMPLATES["default"])
 
 
+def _compact_dataset_info(dataset_info: dict, max_sample_rows: int = 3) -> str:
+    """Format dataset metadata compactly to avoid dumping 15 raw sample rows into the prompt."""
+    lines: list[str] = []
+    if "rows" in dataset_info:
+        lines.append(f"rows: {dataset_info['rows']}")
+    if "columns" in dataset_info:
+        lines.append(f"columns: {dataset_info['columns']}")
+    if col_names := dataset_info.get("column_names"):
+        lines.append(f"column_names: {col_names}")
+    if col_types := dataset_info.get("column_types"):
+        lines.append(f"column_types: {col_types}")
+    if missing := dataset_info.get("missing_values"):
+        nonzero_missing = {k: v for k, v in missing.items() if v}
+        lines.append(f"missing_values: {nonzero_missing if nonzero_missing else 'none'}")
+    for key in ("problem_type", "domain", "complexity"):
+        if key in dataset_info and dataset_info[key] is not None:
+            lines.append(f"{key}: {dataset_info[key]}")
+    if sample_rows := dataset_info.get("sample_rows"):
+        lines.append(f"sample_rows ({min(len(sample_rows), max_sample_rows)}): {sample_rows[:max_sample_rows]}")
+    return "\n".join(lines) if lines else str(dataset_info)
+
+
 def build_notebook_prompt(
     rag_context: str,
     dataset_info: dict,
@@ -446,15 +468,19 @@ def build_notebook_prompt(
     target_column: str | None = None,
     instructions: str | None = None,
 ) -> str:
+    import textwrap
+
     problem_type = dataset_info.get("problem_type", "classification")
     domain = dataset_info.get("domain", "tabular")
 
     template_key = get_template_key(problem_type, domain)
-    prompt_template = PROBLEM_PROMPTS.get(template_key, PROBLEM_PROMPTS["default"])
+    prompt_template = textwrap.dedent(PROBLEM_PROMPTS.get(template_key, PROBLEM_PROMPTS["default"])).strip()
+    # Normalize accidental deep indentation on continuation lines inside PROBLEM_PROMPTS.
+    prompt_template = "\n".join(line.lstrip() for line in prompt_template.splitlines())
 
     prompt = prompt_template.format(
         context=rag_context,
-        dataset_info=dataset_info,
+        dataset_info=_compact_dataset_info(dataset_info),
         file_name=file_name,
     )
 

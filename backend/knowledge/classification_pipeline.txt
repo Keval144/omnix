@@ -1,3 +1,5 @@
+Tags: classification, tabular, supervised, binary, multiclass, smote, class_imbalance, random_forest, xgboost, lightgbm, logistic_regression, f1, roc_auc, confusion_matrix
+
 # Classification Pipeline
 
 ## Overview

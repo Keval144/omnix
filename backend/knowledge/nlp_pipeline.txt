@@ -1,3 +1,5 @@
+Tags: nlp, text, sentiment, classification, tfidf, tokenization, embeddings, bert, transformers, sequence, text_generation, gpt
+
 # NLP Pipeline
 
 ## Overview

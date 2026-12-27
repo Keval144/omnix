@@ -1,3 +1,5 @@
+Tags: regression, tabular, supervised, continuous, target, rmse, mae, r2, mape, residual, ridge, lasso, xgboost, lightgbm, random_forest
+
 # Regression Pipeline
 
 ## Overview

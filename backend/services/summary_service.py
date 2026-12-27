@@ -43,8 +43,13 @@ async def summarize_messages(
             existing_summary_section=existing_section,
             conversation=conversation_text,
         )
-        summary = await IFlowClient.generate_async(prompt, SUMMARY_SYSTEM_PROMPT)
-        tokens_used = count_tokens(prompt) + count_tokens(summary)
+        summary, usage = await IFlowClient.generate_with_usage_async(prompt, SUMMARY_SYSTEM_PROMPT)
+        if usage and usage.get("total_tokens"):
+            tokens_used = int(usage["total_tokens"])
+        elif usage and (usage.get("prompt_tokens") or usage.get("completion_tokens")):
+            tokens_used = int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))
+        else:
+            tokens_used = count_tokens(prompt) + count_tokens(summary)
         logger.info(f"Summary generated for session {session_id}: {tokens_used} tokens")
         return summary.strip(), tokens_used
     except Exception as exc:

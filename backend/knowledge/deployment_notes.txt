@@ -1,3 +1,5 @@
+Tags: deployment, joblib, pickle, onnx, fastapi, model_saving, inference, production, serialization, versioning
+
 # Deployment Notes
 
 ## Overview
