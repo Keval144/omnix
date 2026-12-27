@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import csv
 import gc
 import math
 import os
@@ -16,6 +17,49 @@ MAX_SAMPLE_ROWS = 5000
 MAX_ANALYSIS_ROWS = 50000
 MAX_EDITABLE_ROWS = 50000
 ROW_COUNT_CHUNK_SIZE = 1024 * 1024  # 1 MiB
+DELIMITER_SAMPLE_BYTES = 64 * 1024  # 64 KiB
+CSV_CANDIDATE_DELIMITERS = (",", ";", "\t", "|")
+
+
+def _detect_csv_delimiter(path: str) -> str:
+    """Detect the field delimiter for a CSV file (supports ',', ';', '\\t', '|')."""
+    try:
+        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as file_obj:
+            sample = file_obj.read(DELIMITER_SAMPLE_BYTES)
+    except OSError:
+        return ","
+
+    lines = [line for line in sample.splitlines() if line.strip()][:15]
+    if not lines:
+        return ","
+
+    # First try csv.Sniffer on the sample and verify it splits the header cleanly.
+    try:
+        dialect = csv.Sniffer().sniff("\n".join(lines), delimiters="".join(CSV_CANDIDATE_DELIMITERS))
+        sniffed = dialect.delimiter
+        if sniffed in CSV_CANDIDATE_DELIMITERS:
+            header_cols = len(next(csv.reader([lines[0]], delimiter=sniffed)))
+            if header_cols > 1:
+                return sniffed
+    except csv.Error:
+        pass
+
+    # Fallback: score each candidate delimiter by consistent column counts across sample lines.
+    best_delimiter = ","
+    best_score: tuple[int, int, int] = (0, 0, 0)
+    for idx, delim in enumerate(CSV_CANDIDATE_DELIMITERS):
+        counts = [len(next(csv.reader([line], delimiter=delim))) for line in lines]
+        header_cols = counts[0]
+        if header_cols < 2:
+            continue
+        consistent_lines = sum(1 for c in counts if c == header_cols)
+        # Prefer consistency across rows, then wider split, then canonical delimiter order.
+        score = (consistent_lines, header_cols, -idx)
+        if score > best_score:
+            best_score = score
+            best_delimiter = delim
+
+    return best_delimiter
 
 
 def _count_csv_rows(path: str) -> int:
@@ -37,12 +81,12 @@ def _count_csv_rows(path: str) -> int:
     return max(0, total_lines - 1)
 
 
-def _compute_csv_missing_values(path: str, columns: list[str]) -> dict[str, int]:
+def _compute_csv_missing_values(path: str, columns: list[str], sep: str = ",") -> dict[str, int]:
     """Accumulate missing value counts in bounded chunks without holding the full CSV in RAM."""
     missing_counts = {str(col): 0 for col in columns}
     rows_scanned = 0
 
-    for chunk in pd.read_csv(path, chunksize=MAX_SAMPLE_ROWS, low_memory=True):
+    for chunk in pd.read_csv(path, sep=sep, chunksize=MAX_SAMPLE_ROWS, low_memory=True):
         chunk_nulls = chunk.isnull().sum().to_dict()
         for col, count in chunk_nulls.items():
             key = str(col)
@@ -127,12 +171,15 @@ class DatasetAnalyzer:
         dataframe: pd.DataFrame | None = None
 
         try:
+            detected_delimiter: str | None = None
             if suffix == ".csv":
+                delimiter = _detect_csv_delimiter(path)
+                detected_delimiter = delimiter
                 total_rows = _count_csv_rows(path)
-                dataframe = pd.read_csv(path, nrows=MAX_SAMPLE_ROWS, low_memory=True)
+                dataframe = pd.read_csv(path, sep=delimiter, nrows=MAX_SAMPLE_ROWS, low_memory=True)
                 column_names = [str(c) for c in dataframe.columns]
                 if total_rows > MAX_SAMPLE_ROWS:
-                    missing_values = _compute_csv_missing_values(path, column_names)
+                    missing_values = _compute_csv_missing_values(path, column_names, sep=delimiter)
                 else:
                     missing_values = {str(k): int(v) for k, v in dataframe.isnull().sum().to_dict().items()}
             elif suffix in {".xlsx", ".xlsm"}:
@@ -152,6 +199,8 @@ class DatasetAnalyzer:
                 "missing_values": missing_values,
                 "sample_rows": _sanitize_sample_rows(dataframe),
             }
+            if detected_delimiter is not None:
+                dataset_info["delimiter"] = detected_delimiter
 
             dataset_info["problem_type"] = detect_problem_type(dataframe)
             dataset_info["domain"] = detect_domain(dataframe)
@@ -271,9 +320,10 @@ def _sanitize_cell_value(value):
 def _load_dataframe_for_grid(path: str, max_rows: int = MAX_EDITABLE_ROWS) -> tuple[pd.DataFrame, bool]:
     suffix = Path(path).suffix.lower()
     if suffix == ".csv":
+        delimiter = _detect_csv_delimiter(path)
         total_rows = _count_csv_rows(path)
         truncated = total_rows > max_rows
-        df = pd.read_csv(path, nrows=max_rows, low_memory=False)
+        df = pd.read_csv(path, sep=delimiter, nrows=max_rows, low_memory=False)
         return df, truncated
     if suffix in {".xlsx", ".xlsm"}:
         df = pd.read_excel(path, nrows=max_rows + 1)
@@ -521,13 +571,13 @@ def _apply_edits_to_dataframe(
     return df_obj, applied_edits, deleted_count, added_count
 
 
-def _write_dataframe_to_path(df: pd.DataFrame, target_path: str, suffix: str) -> None:
+def _write_dataframe_to_path(df: pd.DataFrame, target_path: str, suffix: str, sep: str = ",") -> None:
     if suffix == ".csv":
-        df.to_csv(target_path, index=False)
+        df.to_csv(target_path, index=False, sep=sep)
     elif suffix in {".xlsx", ".xlsm"}:
         df.to_excel(target_path, index=False)
     else:
-        df.to_csv(target_path, index=False)
+        df.to_csv(target_path, index=False, sep=sep)
 
 
 def _edit_local_dataset_file(
@@ -537,6 +587,7 @@ def _edit_local_dataset_file(
     add_rows: list[dict],
 ) -> dict:
     suffix = Path(path).suffix.lower() or ".csv"
+    delimiter = _detect_csv_delimiter(path) if suffix == ".csv" else ","
     df, truncated = _load_dataframe_for_grid(path)
     if truncated:
         raise ValueError(
@@ -550,7 +601,7 @@ def _edit_local_dataset_file(
         fd, temp_out = tempfile.mkstemp(dir=parent_dir, suffix=suffix)
         os.close(fd)
         try:
-            _write_dataframe_to_path(updated_df, temp_out, suffix)
+            _write_dataframe_to_path(updated_df, temp_out, suffix, sep=delimiter)
             os.replace(temp_out, path)
             file_size = os.path.getsize(path)
         except Exception:

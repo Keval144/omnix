@@ -136,7 +136,7 @@ export function ChatPageView() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key?.toLowerCase() === "k") {
         e.preventDefault();
         setActiveTab("chat");
         requestAnimationFrame(() => inputRef.current?.focus());

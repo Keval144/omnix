@@ -48,8 +48,8 @@ type ChatResponse = {
   messages: BackendMessage[];
 };
 
-function normalizeRole(role: BackendMessage["role"]): ChatMessage["role"] {
-  return role.toLowerCase() === "user" ? "user" : "assistant";
+function normalizeRole(role?: BackendMessage["role"]): ChatMessage["role"] {
+  return (role ?? "").toLowerCase() === "user" ? "user" : "assistant";
 }
 
 function mapMessage(message: BackendMessage): ChatMessage {

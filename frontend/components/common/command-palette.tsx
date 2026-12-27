@@ -36,7 +36,7 @@ export function CommandPalette() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key?.toLowerCase() === "k") {
         // Don't hijack if user explicitly wants to focus a chat textarea
         const target = e.target as HTMLElement | null;
         if (target?.dataset.chatCmdk === "true") return;

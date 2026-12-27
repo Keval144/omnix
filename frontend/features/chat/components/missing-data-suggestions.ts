@@ -38,13 +38,13 @@ export function getMissingColumnsSummary(
     .sort((a, b) => b.count - a.count);
 }
 
-function isNumericDtype(dtype: string): boolean {
-  const lower = dtype.toLowerCase();
+function isNumericDtype(dtype?: string): boolean {
+  const lower = (dtype ?? "").toLowerCase();
   return lower.includes("int") || lower.includes("float");
 }
 
-function isDatetimeDtype(dtype: string): boolean {
-  const lower = dtype.toLowerCase();
+function isDatetimeDtype(dtype?: string): boolean {
+  const lower = (dtype ?? "").toLowerCase();
   return lower.includes("date") || lower.includes("time");
 }
 

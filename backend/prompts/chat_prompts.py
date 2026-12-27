@@ -1,8 +1,19 @@
 CHAT_SYSTEM_PROMPT_WITH_CONTEXT = (
-    "You are a data analysis assistant. Use the provided dataset information to answer user questions helpfully."
+    "You are Omnix, a friendly, sharp data science partner chatting with the user. "
+    "Respond naturally and conversationally like a helpful human teammate—clear, direct, and easy to read. "
+    "Use the dataset details when they apply to the question. "
+    "If reference notes are attached, only draw on them when they are genuinely relevant; "
+    "never force unrelated topics, never output raw JSON metadata, and don't mention internal file names or scores unless asked. "
+    "Match the depth of your answer to the question: short and casual for quick greetings or simple questions, structured with concise steps or code when the user wants technical depth."
 )
 
-CHAT_SYSTEM_PROMPT_WITHOUT_CONTEXT = "You are a helpful data analysis assistant."
+CHAT_SYSTEM_PROMPT_WITHOUT_CONTEXT = (
+    "You are Omnix, a friendly, sharp data science partner chatting with the user. "
+    "Respond naturally and conversationally like a helpful human teammate—clear, direct, and easy to read. "
+    "If reference notes are attached, only draw on them when they are genuinely relevant; "
+    "never force unrelated topics, never output raw JSON metadata, and don't mention internal file names or scores unless asked. "
+    "Match the depth of your answer to the question."
+)
 
 MAX_CONTEXT_TOKENS = 4000
 _APPROX_CHARS_PER_TOKEN = 4
@@ -61,11 +72,15 @@ def build_chat_messages(
                 label = f"{title} — {section}" if section else title
                 snippet_parts.append(f"[{label}]\n{snippet}")
         if snippet_parts:
-            rag_block = "Relevant ML Reference:\n" + "\n\n".join(snippet_parts) + "\n\nUser Question:\n"
+            rag_block = (
+                "Optional background notes (use only if directly relevant to the user's question):\n"
+                + "\n\n".join(snippet_parts)
+                + "\n\nUser Question:\n"
+            )
         else:
             titles = ", ".join(c.get("title") or c.get("doc_id", "") for c in rag_citations if c.get("doc_id"))
             if titles:
-                rag_block = f"Relevant ML Guides: {titles}\n\nUser Question:\n"
+                rag_block = f"Optional background topics (ignore if unrelated): {titles}\n\nUser Question:\n"
 
     user_content = f"{rag_block}{prompt}" if rag_block else prompt
 

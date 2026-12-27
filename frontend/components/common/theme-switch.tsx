@@ -54,7 +54,7 @@ export function ThemeSwitch({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey)
         return;
-      if (event.key.toLowerCase() !== "d") return;
+      if (event.key?.toLowerCase() !== "d") return;
       if (isTypingTarget(event.target)) return;
 
       event.preventDefault();

@@ -78,15 +78,24 @@ export function ChatArea({
               {isLoadingHistory && hasMore && (
                 <LoadingSpinner size="sm" text="Loading older messages..." />
               )}
-              {messages.map((message) => (
-                <ChatMessage
-                  key={message.message_id}
-                  message={message}
-                  onRetry={onRetry}
-                  userImage={userImage}
-                  userLabel={userLabel}
-                />
-              ))}
+              {messages
+                .filter(
+                  (message) =>
+                    !(
+                      message.role === "assistant" &&
+                      message.status === "STREAMING" &&
+                      message.content.length === 0
+                    ),
+                )
+                .map((message) => (
+                  <ChatMessage
+                    key={message.message_id}
+                    message={message}
+                    onRetry={onRetry}
+                    userImage={userImage}
+                    userLabel={userLabel}
+                  />
+                ))}
               {isLoading && !hasStreamingTokens && (
                 <div className="flex gap-3">
                   <Avatar className="h-8 w-8 shrink-0">

@@ -26,6 +26,27 @@ const PROBLEM_TYPE_OPTIONS = [
   { value: "nlp", label: "NLP / Text" },
 ];
 
+function resolveDisplayColumns(columnNames: string[]): {
+  columns: string[];
+  wasUnsplit: boolean;
+} {
+  if (columnNames.length === 1 && typeof columnNames[0] === "string") {
+    const raw = columnNames[0];
+    for (const delim of [";", "\t", "|"]) {
+      if (raw.includes(delim)) {
+        const parts = raw
+          .split(delim)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        if (parts.length > 1) {
+          return { columns: parts, wasUnsplit: true };
+        }
+      }
+    }
+  }
+  return { columns: columnNames, wasUnsplit: false };
+}
+
 export function GenerateNotebookDialog({
   open,
   onOpenChange,
@@ -39,20 +60,22 @@ export function GenerateNotebookDialog({
   isGenerating: boolean;
   onGenerate: (options: NotebookGenerateOptions) => Promise<void>;
 }) {
-  const columns = dataset?.summary?.column_names || [];
-  const defaultTarget = columns.length > 0 ? columns[columns.length - 1] : "";
+  const { columns, wasUnsplit } = resolveDisplayColumns(
+    dataset?.summary?.column_names || [],
+  );
+  const autoTarget = columns.length > 0 ? columns[columns.length - 1] : "";
 
-  const [targetColumn, setTargetColumn] = useState(defaultTarget);
+  const [targetColumn, setTargetColumn] = useState("");
   const [problemType, setProblemType] = useState("");
   const [instructions, setInstructions] = useState("");
 
   useEffect(() => {
     if (open) {
-      setTargetColumn(defaultTarget);
+      setTargetColumn("");
       setProblemType("");
       setInstructions("");
     }
-  }, [open, defaultTarget]);
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,21 +110,22 @@ export function GenerateNotebookDialog({
                 id="target-column"
                 value={targetColumn}
                 onChange={(e) => setTargetColumn(e.target.value)}
-                disabled={columns.length === 0 || isGenerating}
+                disabled={isGenerating}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {columns.length === 0 ? (
-                  <option value="">Auto-detect (last column)</option>
-                ) : (
-                  columns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                      {dataset?.summary?.column_types?.[col]
-                        ? ` (${dataset.summary.column_types[col]})`
-                        : ""}
-                    </option>
-                  ))
-                )}
+                <option value="">
+                  {autoTarget
+                    ? `Auto-detect (${autoTarget})`
+                    : "Auto-detect (last column)"}
+                </option>
+                {columns.map((col) => (
+                  <option key={col} value={col}>
+                    {col}
+                    {!wasUnsplit && dataset?.summary?.column_types?.[col]
+                      ? ` (${dataset.summary.column_types[col]})`
+                      : ""}
+                  </option>
+                ))}
               </select>
             </div>
 

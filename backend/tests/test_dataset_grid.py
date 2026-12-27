@@ -2,6 +2,8 @@ import pandas as pd
 import pytest
 
 from services.dataset_analyzer import (
+    DatasetAnalyzer,
+    _detect_csv_delimiter,
     _edit_local_dataset_file,
     read_dataset_rows,
 )
@@ -115,3 +117,51 @@ def test_read_and_edit_xlsx(tmp_path):
     )
     assert res["summary"]["missing_values"]["region"] == 0
     assert res["summary"]["missing_values"]["revenue"] == 0
+
+
+def test_semicolon_csv_auto_detected_and_preserved_on_edit(tmp_path):
+    csv_path = tmp_path / "cardio.csv"
+    csv_path.write_text(
+        "id;age;gender;height;weight;ap_hi;ap_lo;cholesterol;gluc;smoke;alco;active;cardio\n"
+        "0;18393;2;168;62.0;110;80;1;1;0;0;1;0\n"
+        "1;20228;1;156;85.0;140;90;3;1;0;0;1;1\n",
+        encoding="utf-8",
+    )
+
+    assert _detect_csv_delimiter(str(csv_path)) == ";"
+
+    summary = DatasetAnalyzer.analyze(str(csv_path))
+    assert summary["rows"] == 2
+    assert summary["columns"] == 13
+    assert summary["column_names"][:5] == ["id", "age", "gender", "height", "weight"]
+    assert summary["column_types"]["weight"] == "float64"
+
+    grid = read_dataset_rows(str(csv_path), page=1, page_size=10)
+    assert len(grid["columns"]) == 13
+    assert grid["rows"][0]["values"]["id"] == 0
+    assert grid["rows"][0]["values"]["age"] == 18393
+    assert grid["rows"][0]["values"]["weight"] == 62.0
+
+    edit_res = _edit_local_dataset_file(
+        str(csv_path),
+        edits=[{"row_index": 0, "column": "weight", "value": "63.5"}],
+        delete_rows=[],
+        add_rows=[],
+    )
+    assert edit_res["applied_edits"] == 1
+    assert ";" in csv_path.read_text(encoding="utf-8").splitlines()[0]
+    after = read_dataset_rows(str(csv_path), page=1, page_size=10)
+    assert after["rows"][0]["values"]["weight"] == 63.5
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "\t", "|"])
+def test_detect_csv_delimiter_variants(tmp_path, delimiter):
+    csv_path = tmp_path / "sample.csv"
+    csv_path.write_text(
+        f"a{delimiter}b{delimiter}c\n1{delimiter}2{delimiter}3\n4{delimiter}5{delimiter}6\n",
+        encoding="utf-8",
+    )
+    assert _detect_csv_delimiter(str(csv_path)) == delimiter
+    grid = read_dataset_rows(str(csv_path), page=1, page_size=10)
+    assert grid["columns"] == ["a", "b", "c"]
+    assert grid["rows"][0]["values"] == {"a": 1, "b": 2, "c": 3}

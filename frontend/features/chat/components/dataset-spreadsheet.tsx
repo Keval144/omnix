@@ -458,7 +458,7 @@ export function DatasetSpreadsheet({
   // Global Cmd/Ctrl+S shortcut when inside spreadsheet
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      if ((e.metaKey || e.ctrlKey) && e.key?.toLowerCase() === "s") {
         if (pendingChangeCount > 0) {
           e.preventDefault();
           handleSave();

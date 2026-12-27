@@ -136,6 +136,22 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger = logging.getLogger(__name__)
+    request_id = getattr(request.state, "request_id", None)
+    logger.exception(
+        "Unhandled server error on %s %s (request_id=%s)",
+        request.method,
+        request.url.path,
+        request_id,
+    )
+    content: dict[str, str] = {"detail": "Internal server error"}
+    if request_id:
+        content["request_id"] = request_id
+    return JSONResponse(status_code=500, content=content)
+
+
 @app.middleware("http")
 async def attach_request_id(request: Request, call_next) -> Response:
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())

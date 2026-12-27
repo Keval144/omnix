@@ -484,6 +484,13 @@ class NotebookService:
         }
 
     @staticmethod
+    def _summary_looks_unsplit(summary: dict | None) -> bool:
+        if not summary:
+            return False
+        cols = summary.get("column_names") or []
+        return len(cols) == 1 and isinstance(cols[0], str) and any(d in cols[0] for d in (";", "\t", "|"))
+
+    @staticmethod
     async def _build_notebook_async(
         dataset_path: str,
         display_file_name: str,
@@ -493,7 +500,11 @@ class NotebookService:
         problem_type_override: str | None = None,
         instructions: str | None = None,
     ) -> tuple[nbformat.NotebookNode, str | None, str]:
-        if cached_summary and cached_summary.get("column_names"):
+        if (
+            cached_summary
+            and cached_summary.get("column_names")
+            and not NotebookService._summary_looks_unsplit(cached_summary)
+        ):
             dataset_info = dict(cached_summary)
             file_name = display_file_name or Path(dataset_path).name
         elif is_s3_path(dataset_path):
@@ -568,6 +579,12 @@ class NotebookService:
         )
         extension = Path(file_name).suffix.lower()
         reader = "pd.read_csv" if extension == ".csv" else "pd.read_excel"
+        delimiter = dataset_info.get("delimiter")
+        read_call = (
+            f"{reader}(dataset_path, sep={delimiter!r})"
+            if extension == ".csv" and isinstance(delimiter, str) and delimiter != ","
+            else f"{reader}(dataset_path)"
+        )
 
         numeric_columns = [
             column
@@ -596,7 +613,7 @@ class NotebookService:
             "data_loading": "\n".join(
                 [
                     f'dataset_path = Path(r"{file_name}")',
-                    f"df = {reader}(dataset_path)",
+                    f"df = {read_call}",
                     "df.head()",
                 ]
             ),

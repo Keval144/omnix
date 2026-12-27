@@ -53,9 +53,16 @@ function createClientMessageId(): string {
   return `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+type StreamSource = {
+  doc_id?: string;
+  title?: string;
+  score?: number;
+};
+
 type StreamMetaPayload = {
   type?: string;
   text?: string;
+  sources?: StreamSource[];
   message_id?: string;
   assistant_message_id?: string;
   session_id?: string;
@@ -301,6 +308,9 @@ export function useChat(projectId: string | null) {
                     typeof parsed.text === "string"
                   ) {
                     enqueueDelta(parsed.text);
+                    continue;
+                  }
+                  if (parsed.type === "sources") {
                     continue;
                   }
                   if (parsed.error) {
