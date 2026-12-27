@@ -50,20 +50,27 @@ export function BreadcrumbNav() {
 
   return (
     <>
-      <SidebarTrigger className="-ml-1 " />
-      <Separator orientation="vertical" className="mr-2 h-4 mt-2" />
-      <Breadcrumb>
-        <BreadcrumbList>
+      <SidebarTrigger className="-ml-1 shrink-0" />
+      <Separator orientation="vertical" className="mr-2 mt-2 h-4 shrink-0" />
+      <Breadcrumb className="min-w-0 overflow-hidden">
+        <BreadcrumbList className="flex-nowrap overflow-hidden">
           {breadcrumbs.map((crumb, index) => (
-            <div key={crumb.label} className="flex items-center">
-              {index > 0 && <BreadcrumbSeparator className="mx-2" />}
-              <BreadcrumbItem>
+            <div key={crumb.label} className="flex min-w-0 items-center">
+              {index > 0 && (
+                <BreadcrumbSeparator className="mx-1.5 shrink-0 sm:mx-2" />
+              )}
+              <BreadcrumbItem className="min-w-0">
                 {crumb.href ? (
-                  <BreadcrumbLink render={<Link href={crumb.href} />}>
+                  <BreadcrumbLink
+                    className="truncate"
+                    render={<Link href={crumb.href} />}
+                  >
                     {crumb.label}
                   </BreadcrumbLink>
                 ) : (
-                  <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
+                  <BreadcrumbPage className="truncate">
+                    {crumb.label}
+                  </BreadcrumbPage>
                 )}
               </BreadcrumbItem>
             </div>

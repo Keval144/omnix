@@ -354,7 +354,7 @@ export function ProductPreview() {
           <div
             role="tablist"
             aria-label="Workspace preview tabs"
-            className="inline-flex items-center gap-1 rounded-lg border border-border/70 bg-background/90 p-0.5 text-[11px]"
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-border/70 bg-background/90 p-0.5 text-[11px]"
           >
             {TABS.map((tab) => {
               const Icon = tab.icon;

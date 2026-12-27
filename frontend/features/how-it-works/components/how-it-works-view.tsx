@@ -252,7 +252,7 @@ for doc_id, tf_map in _doc_tokens.items():
                   <code className="font-mono text-xs font-medium text-primary">
                     {row.key}
                   </code>
-                  <p className="font-mono text-xs text-muted-foreground">
+                  <p className="min-w-0 font-mono text-xs wrap-break-word text-muted-foreground">
                     &quot;{row.query}&quot;
                   </p>
                 </div>

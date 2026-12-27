@@ -126,8 +126,8 @@ export default function SharedNotebookPage() {
   return (
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-10 border-b bg-background/90 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <Link href="/" className="shrink-0">
               <Logo />
             </Link>
@@ -145,6 +145,7 @@ export default function SharedNotebookPage() {
             render={<Link href="/sign-up" />}
             nativeButton={false}
             size="sm"
+            className="shrink-0"
           >
             Try Omnix free
           </Button>
@@ -211,7 +212,7 @@ export default function SharedNotebookPage() {
               return (
                 <div
                   key={cellKey}
-                  className="prose prose-sm max-w-none dark:prose-invert"
+                  className="prose prose-sm max-w-none wrap-break-word dark:prose-invert [&_table]:block [&_table]:overflow-x-auto"
                 >
                   <MarkdownContent content={sourceText} />
                 </div>

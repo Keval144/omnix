@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 
 function DashboardShellFallback() {
   return (
-    <div className="flex h-screen w-full items-center justify-center bg-background">
+    <div className="flex h-dvh w-full items-center justify-center bg-background">
       <LoadingSpinner size="lg" />
     </div>
   );
@@ -43,13 +43,13 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
 
   return (
     <AppSidebar defaultOpen={defaultOpen} user={safeUser}>
-      <div className="flex h-screen w-full flex-col bg-background">
+      <div className="flex h-dvh w-full flex-col bg-background">
         <header className="flex h-16 shrink-0 items-center gap-2 border-b px-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             <BreadcrumbNav />
           </div>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <ThemeSwitch
               variant="ghost"
               tooltipSide="bottom"

@@ -5,9 +5,9 @@ import { Button } from "@/components/shadcn-ui/button";
 
 export default function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-6 p-8 text-center">
+    <div className="flex min-h-screen flex-col items-center justify-center gap-6 p-4 text-center sm:p-8">
       <div className="relative">
-        <h1 className="text-[12rem] font-bold leading-none tracking-tight text-primary/40 select-none">
+        <h1 className="text-8xl font-bold leading-none tracking-tight text-primary/40 select-none sm:text-[10rem] md:text-[12rem]">
           404
         </h1>
       </div>
@@ -21,7 +21,7 @@ export default function NotFound() {
         </p>
       </div>
 
-      <div className="flex gap-3">
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <BackButton />
         <Button nativeButton={false} render={<Link href="/" />}>
           <Home className="mr-2 h-4 w-4" />

@@ -109,12 +109,12 @@ export function ProjectSidebar({
   return (
     <div className="w-full lg:w-72 lg:shrink-0 lg:px-2 lg:pr-3">
       <Card className="border lg:hidden">
-        <Accordion className="w-full" defaultValue={["project"]}>
+        <Accordion className="w-full">
           <AccordionItem value="project">
             <AccordionTrigger className="px-4 text-sm font-medium">
               Project Details
             </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 space-y-4">
+            <AccordionContent className="max-h-[45vh] space-y-4 overflow-y-auto px-4 pb-4">
               <ProjectDetails {...detailsProps} />
             </AccordionContent>
           </AccordionItem>

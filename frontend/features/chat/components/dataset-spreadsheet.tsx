@@ -647,7 +647,7 @@ export function DatasetSpreadsheet({
             })}
 
             {activeSuggestionInfo && activeSuggestions.length > 0 && (
-              <div className="ml-auto flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 sm:ml-auto">
                 <span className="text-[10px] text-muted-foreground">
                   Try for{" "}
                   <code className="font-mono">

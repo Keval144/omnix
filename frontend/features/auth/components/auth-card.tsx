@@ -141,7 +141,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
 
   return (
     <Card className="mx-auto w-full max-w-[420px] gap-0 overflow-hidden border-border/60 bg-card/85 py-0 shadow-2xl shadow-black/5 backdrop-blur-2xl dark:shadow-black/40">
-      <CardHeader className="gap-1 px-6 pb-5 pt-6 text-center">
+      <CardHeader className="gap-1 px-4 pb-5 pt-6 text-center sm:px-6">
         <Link
           href="/"
           className="mx-auto mb-2 inline-flex items-center gap-2 rounded-md px-2 py-1 transition-opacity hover:opacity-80"
@@ -192,7 +192,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
         </nav>
       </CardHeader>
 
-      <CardContent className="px-6 pb-6">
+      <CardContent className="px-4 pb-6 sm:px-6">
         <form
           onSubmit={handleSubmit}
           className="flex flex-col gap-4"
@@ -417,7 +417,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
         </div>
       </CardContent>
 
-      <CardFooter className="justify-center border-t border-border/50 bg-muted/25 px-6 py-3.5">
+      <CardFooter className="justify-center border-t border-border/50 bg-muted/25 px-4 py-3.5 sm:px-6">
         <p className="text-xs text-muted-foreground">
           {isSignIn ? "Don't have an account? " : "Already have an account? "}
           <Link

@@ -274,7 +274,7 @@ export function ChatPageView() {
           <div
             role="tablist"
             aria-label="Workspace views"
-            className="inline-flex items-center rounded-lg bg-muted p-0.5 text-xs"
+            className="inline-flex max-w-full items-center overflow-x-auto rounded-lg bg-muted p-0.5 text-xs"
           >
             <WorkspaceTabButton
               active={activeTab === "chat"}
@@ -377,7 +377,7 @@ function WorkspaceTabButton({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+      className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 font-medium transition-colors ${
         active
           ? "bg-background text-foreground shadow-xs"
           : "text-muted-foreground hover:text-foreground"

@@ -158,7 +158,7 @@ function NotebookCodeCell({
                     key={`${index}-${src.slice(-24)}`}
                     src={src}
                     alt={`Cell ${index} output plot ${imgIdx + 1}`}
-                    className="max-h-96 rounded-md border bg-white p-1"
+                    className="h-auto max-h-96 max-w-full rounded-md border bg-white p-1"
                   />
                 ))}
               </div>
@@ -680,7 +680,7 @@ export function NotebookViewer({
                   return (
                     <div
                       key={cellKey}
-                      className="prose prose-sm max-w-none dark:prose-invert"
+                      className="prose prose-sm max-w-none wrap-break-word dark:prose-invert [&_table]:block [&_table]:overflow-x-auto"
                     >
                       <MarkdownContent content={sourceText} />
                     </div>
