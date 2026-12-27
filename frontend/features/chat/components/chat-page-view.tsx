@@ -17,6 +17,7 @@ import { GenerateNotebookDialog } from "@/features/chat/components/generate-note
 import { NotebookViewer } from "@/features/chat/components/notebook-viewer";
 import { OnboardingChecklist } from "@/features/chat/components/onboarding-checklist";
 import { ProjectSidebar } from "@/features/chat/components/project-sidebar";
+import { trackEvent } from "@/lib/analytics";
 import { loadSampleDataset, type NotebookGenerateOptions } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import {
@@ -180,6 +181,10 @@ export function ChatPageView() {
     setIsGenerating(true);
     try {
       const created = await generateNotebookAction(projectId, options);
+      trackEvent("notebook_generated", {
+        version: created.version,
+        problem_type: options.problem_type || undefined,
+      });
       toast.success(`Notebook v${created.version} generated!`);
       setIsGenerateDialogOpen(false);
       setSelectedNotebookId(created.notebook_id);
@@ -209,6 +214,7 @@ export function ChatPageView() {
 
     try {
       await uploadDataset(projectId, file);
+      trackEvent("dataset_uploaded", { file_type: file.type || undefined });
       toast.success("Dataset uploaded successfully!");
       refreshProject();
       refreshDataset();
@@ -224,6 +230,7 @@ export function ChatPageView() {
     setLoadingSampleId(sampleId);
     try {
       const uploaded = await loadSampleDataset(projectId, sampleId);
+      trackEvent("sample_dataset_loaded", { sample_id: sampleId });
       toast.success(`Loaded sample dataset: ${uploaded.file_name}`);
       refreshProject();
       refreshDataset();

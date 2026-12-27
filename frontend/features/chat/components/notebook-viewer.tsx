@@ -30,6 +30,7 @@ import { Button } from "@/components/shadcn-ui/button";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
 import { LineDiffView } from "@/features/chat/components/diff-view";
 import { MarkdownContent } from "@/features/chat/components/markdown-content";
+import { trackEvent } from "@/lib/analytics";
 import {
   type DatasetSummaryResponse,
   exportNotebookPython,
@@ -463,6 +464,7 @@ export function NotebookViewer({
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+    trackEvent("eda_report_exported", { version: detail.version });
     toast.success("Exported standalone EDA HTML report");
   };
 
@@ -502,6 +504,7 @@ export function NotebookViewer({
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
+      trackEvent("notebook_exported_py", { version: detail.version });
       toast.success("Exported as Python script (.py)");
     } catch (error) {
       handleApiError(error, "Failed to export Python script");
@@ -519,6 +522,7 @@ export function NotebookViewer({
       setIsPublic(res.is_public);
       const shareUrl = `${window.location.origin}/share/${res.share_token}`;
       await navigator.clipboard.writeText(shareUrl).catch(() => {});
+      trackEvent("notebook_shared", { version: detail.version });
       toast.success("Public read-only share link copied!");
     } catch (error) {
       handleApiError(error, "Failed to create share link");
@@ -552,6 +556,10 @@ export function NotebookViewer({
     try {
       let currentCode = code;
       let result = await runNotebookCell(currentCode, setSandboxStatus);
+      trackEvent("notebook_run_pyodide", {
+        cell_index: cellIdx,
+        has_error: Boolean(result.error),
+      });
       setCellResults((prev) => ({ ...prev, [cellIdx]: result }));
 
       if (allowAutoHeal && detail && result.error) {
@@ -621,6 +629,10 @@ export function NotebookViewer({
       );
       setCellCodes((prev) => ({ ...prev, [cellIdx]: heal.patched_source }));
       setHealNotes((prev) => ({ ...prev, [cellIdx]: heal.explanation }));
+      trackEvent("notebook_cell_healed", {
+        cell_index: cellIdx,
+        mode: "manual",
+      });
       setHealingCellIdx(null);
       setLiveAnnouncement(`Cell ${cellIdx} patched with AI. Re-running.`);
       await executeSingleCell(cellIdx, heal.patched_source, false);

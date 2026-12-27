@@ -107,9 +107,9 @@ Goal: Ensure full keyboard operability, screen-reader clarity, and verified cont
 
 Goal: Make Omnix easier to measure, harden, and run locally by contributors.
 
-- [x] **Product Analytics & Error Monitoring** — Added privacy-friendly event helper (`frontend/lib/analytics.ts`) forwarding to Plausible/PostHog when configured.
+- [x] **Product Analytics & Error Monitoring** — Integrated **PostHog** (`posthog-js`, `posthog-provider.tsx`, `lib/analytics.ts`) with user identification and funnel events (`dataset_uploaded`, `sample_dataset_loaded`, `notebook_generated`, `notebook_run_pyodide`, `notebook_cell_healed`, `notebook_shared`, `notebook_exported_py`, `eda_report_exported`). Set `NEXT_PUBLIC_POSTHOG_KEY` to enable.
 - [x] **Security & Privacy Polish** — Added security headers (`nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) in `next.config.ts`.
-- [x] **One-Command Local Dev & Docs** — Added `.github/workflows/ci.yml`, `.github/ISSUE_TEMPLATE/bug_report.md`, and `CONTRIBUTING.md`.
+- [x] **One-Command Local Dev & Docs** — Added `.github/ISSUE_TEMPLATE/bug_report.md` and `CONTRIBUTING.md`.
 
 ---
 

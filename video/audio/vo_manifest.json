@@ -1,0 +1,79 @@
+{
+  "voice": "en-US-AndrewNeural",
+  "sample_rate": 48000,
+  "scenes": [
+    {
+      "id": "s1_hook",
+      "text": "Okay, real talk. Most AI data tools promise to replace your whole data team. This one doesn't.",
+      "wav": "/home/keval144/project/omnix/video/audio/s1_hook.wav",
+      "audio_duration": 6.193,
+      "lead_in": 0.35,
+      "tail_out": 0.45,
+      "scene_duration": 6.993,
+      "words": [],
+      "start": 0.0,
+      "end": 6.993
+    },
+    {
+      "id": "s2_problem",
+      "text": "You just have a CSV file, a deadline, and zero desire to Google 'how to handle missing values' for the hundredth time.",
+      "wav": "/home/keval144/project/omnix/video/audio/s2_problem.wav",
+      "audio_duration": 6.617,
+      "lead_in": 0.15,
+      "tail_out": 0.4,
+      "scene_duration": 7.167,
+      "words": [],
+      "start": 6.993,
+      "end": 14.16
+    },
+    {
+      "id": "s3_upload",
+      "text": "So here's Omnix. Drop in a CSV or Excel file, or click a sample dataset like Titanic or Churn. It automatically checks your rows, column types, and what's missing.",
+      "wav": "/home/keval144/project/omnix/video/audio/s3_upload.wav",
+      "audio_duration": 10.632,
+      "lead_in": 0.15,
+      "tail_out": 0.4,
+      "scene_duration": 11.182,
+      "words": [],
+      "start": 14.16,
+      "end": 25.342
+    },
+    {
+      "id": "s4_chat",
+      "text": "Then chat with it. Under the hood, we keep it honest and simple: your dataset summary, plus fifteen curated ML guides. Ask what features matter, or why a model fits.",
+      "wav": "/home/keval144/project/omnix/video/audio/s4_chat.wav",
+      "audio_duration": 10.535,
+      "lead_in": 0.15,
+      "tail_out": 0.4,
+      "scene_duration": 11.085,
+      "words": [],
+      "start": 25.342,
+      "end": 36.427
+    },
+    {
+      "id": "s5_notebook",
+      "text": "Pick your target column, hit generate, and Omnix builds a real Jupyter notebook. Markdown explanations, Python code, previewed right in your browser, with up to ten versions to compare and download.",
+      "wav": "/home/keval144/project/omnix/video/audio/s5_notebook.wav",
+      "audio_duration": 11.398,
+      "lead_in": 0.15,
+      "tail_out": 0.45,
+      "scene_duration": 11.998,
+      "words": [],
+      "start": 36.427,
+      "end": 48.425
+    },
+    {
+      "id": "s6_cta",
+      "text": "And honestly? You still run the code yourself, locally or in Colab. Up to ten free projects. Zero credit card. Give it a spin at omnix dot easelabs dot in.",
+      "wav": "/home/keval144/project/omnix/video/audio/s6_cta.wav",
+      "audio_duration": 10.192,
+      "lead_in": 0.2,
+      "tail_out": 1.8,
+      "scene_duration": 12.192,
+      "words": [],
+      "start": 48.425,
+      "end": 60.617
+    }
+  ],
+  "total_duration": 60.616
+}
