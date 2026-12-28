@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import Depends, HTTPException, status
@@ -29,7 +29,9 @@ _parsed_jwk_cache: dict[str, tuple[Any, str]] = {}
 _jwks_lock = asyncio.Lock()
 JWKS_CACHE_TTL = timedelta(hours=1)
 JWKS_MIN_REFRESH_INTERVAL = timedelta(seconds=60)
-_verified_users_cache = AsyncSafeCache(ttl=300, max_size=2000)
+# Short TTL so admin bans take effect on FastAPI within seconds.
+_verified_users_cache = AsyncSafeCache(ttl=30, max_size=2000)
+USER_OK_REDIS_TTL_SECONDS = 30
 
 
 class AuthenticatedUser(BaseModel):
@@ -152,18 +154,46 @@ async def _ensure_user(session: AsyncSession, user_id: str, email: str | None = 
         except Exception:
             pass
 
-    existing_user_id = await session.scalar(
-        text('SELECT id FROM "user" WHERE id = :user_id'),
-        {"user_id": user_id},
-    )
-    if existing_user_id:
+    row = (
+        await session.execute(
+            text('SELECT id, banned, ban_expires FROM "user" WHERE id = :user_id'),
+            {"user_id": user_id},
+        )
+    ).mappings().first()
+    if row:
+        is_banned = bool(row.get("banned"))
+        ban_expires = row.get("ban_expires")
+        if is_banned:
+            if ban_expires is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Your account has been suspended.",
+                )
+            exp = ban_expires
+            if isinstance(exp, str):
+                try:
+                    exp = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+                except ValueError:
+                    exp = None
+            if exp is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Your account has been suspended.",
+                )
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp > datetime.now(timezone.utc):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Your account has been suspended.",
+                )
         await _verified_users_cache.set(user_id, True)
         if redis_client is not None:
             try:
-                await redis_client.set(redis_key, "1", ex=3600)
+                await redis_client.set(redis_key, "1", ex=USER_OK_REDIS_TTL_SECONDS)
             except Exception:
                 pass
-        return str(existing_user_id)
+        return str(row["id"])
 
     await session.execute(
         text(
@@ -183,7 +213,7 @@ async def _ensure_user(session: AsyncSession, user_id: str, email: str | None = 
     await _verified_users_cache.set(user_id, True)
     if redis_client is not None:
         try:
-            await redis_client.set(redis_key, "1", ex=3600)
+            await redis_client.set(redis_key, "1", ex=USER_OK_REDIS_TTL_SECONDS)
         except Exception:
             pass
     return user_id

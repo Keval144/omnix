@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 import { useSyncExternalStore } from "react";
 
 export type CommandPaletteGroup =
+  | "Admin"
   | "Workspace"
   | "Dataset"
   | "Notebook"

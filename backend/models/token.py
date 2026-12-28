@@ -12,6 +12,9 @@ from db.base import Base
 class TokenRequestType(str, Enum):
     CHAT = "CHAT"
     SUMMARY = "SUMMARY"
+    NOTEBOOK = "NOTEBOOK"
+    HEAL = "HEAL"
+    EDA = "EDA"
 
 
 class UserProjectToken(Base):

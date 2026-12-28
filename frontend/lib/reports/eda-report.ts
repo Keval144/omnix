@@ -272,16 +272,17 @@ export function buildEdaHtmlReport({
           <h2>Data Quality Findings &amp; Risks</h2>
           <div class="insights">
             ${eda.insights
-              .map(
-                (i) => `<div class="insight ${i.severity}">
+              .map((i) => {
+                const sev = escapeHtml(i.severity);
+                return `<div class="insight ${sev}">
                   <div class="insight-head">
-                    <span class="dot ${i.severity}"></span>
+                    <span class="dot ${sev}"></span>
                     <strong>${escapeHtml(i.title)}</strong>
                   </div>
                   <p class="small">${escapeHtml(i.detail)}</p>
                   <p class="small action"><strong>Action:</strong> ${escapeHtml(i.action)}</p>
-                </div>`,
-              )
+                </div>`;
+              })
               .join("")}
           </div>
         </section>`
@@ -442,12 +443,13 @@ export function buildEdaHtmlReport({
           .join("")}</div></section>`
       : "";
 
+  const safeImages = images.filter((src) => src.startsWith("data:image/"));
   const chartsHtml =
-    images.length > 0
-      ? `<section><h2>Executed Matplotlib Charts</h2><div class="charts">${images
+    safeImages.length > 0
+      ? `<section><h2>Executed Matplotlib Charts</h2><div class="charts">${safeImages
           .map(
             (src, i) =>
-              `<figure class="card"><img src="${src}" alt="Notebook output chart ${i + 1}" /><figcaption class="tiny muted">Output plot ${i + 1}</figcaption></figure>`,
+              `<figure class="card"><img src="${escapeHtml(src)}" alt="Notebook output chart ${i + 1}" /><figcaption class="tiny muted">Output plot ${i + 1}</figcaption></figure>`,
           )
           .join("")}</div></section>`
       : "";

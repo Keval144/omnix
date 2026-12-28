@@ -3,7 +3,6 @@
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { ReactNode } from "react";
-import { CommandPalette } from "@/components/common/command-palette";
 import { Toaster } from "@/components/shadcn-ui/sonner";
 import { PostHogProvider } from "./posthog-provider";
 import { ThemeProvider } from "./theme-provider";
@@ -18,7 +17,6 @@ export function AppProviders({ children }: { children: ReactNode }) {
         disableTransitionOnChange
       >
         {children}
-        <CommandPalette />
         <Toaster />
         <Analytics />
         <SpeedInsights />

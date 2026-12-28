@@ -9,7 +9,7 @@ const CommandPaletteDialog = dynamic(
   { ssr: false },
 );
 
-export function CommandPalette() {
+export function CommandPalette({ isAdmin = false }: { isAdmin?: boolean }) {
   const [open, setOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
 
@@ -30,5 +30,11 @@ export function CommandPalette() {
 
   if (!hasOpened) return null;
 
-  return <CommandPaletteDialog open={open} onOpenChange={setOpen} />;
+  return (
+    <CommandPaletteDialog
+      open={open}
+      onOpenChange={setOpen}
+      isAdmin={isAdmin}
+    />
+  );
 }

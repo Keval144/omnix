@@ -400,7 +400,6 @@ def resolve_storage_path(path: str, allowed_user_id: str | None = None) -> str:
         resolved = candidate.resolve()
         try:
             resolved.relative_to(storage_root)
-            return str(resolved)
         except ValueError:
             resolved = (storage_root / relative).resolve()
     else:

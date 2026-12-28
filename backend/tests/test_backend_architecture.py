@@ -160,6 +160,14 @@ async def test_unhandled_errors_keep_cors_headers():
     assert response.headers["access-control-allow-credentials"] == "true"
     assert response.headers["x-request-id"]
 
+    # Arbitrary attacker-controlled omnix-*.vercel.app origins must NOT pass CORS
+    async with AsyncClient(transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test") as client:
+        evil_res = await client.get(
+            "/ready",
+            headers={"Origin": "https://omnix-evil.vercel.app"},
+        )
+    assert "access-control-allow-origin" not in evil_res.headers
+
 
 def test_computer_vision_prompt_no_keyerror():
     prompt = build_notebook_prompt(
@@ -185,10 +193,10 @@ async def test_notebook_stored_in_postgres_and_not_on_disk(db_session_factory, s
 
     async def slow_mock_generate(*args, **kwargs):
         await asyncio.sleep(0.05)
-        return fenced_llm_json
+        return fenced_llm_json, {"total_tokens": 120}
 
     async with db_session_factory() as session:
-        with patch("services.notebook_service.IFlowClient.generate_async", side_effect=slow_mock_generate):
+        with patch("services.notebook_service.IFlowClient.generate_with_usage_async", side_effect=slow_mock_generate):
             svc = NotebookService(session)
 
             # Verify other async tasks run concurrently while notebook generation awaits LLM
@@ -221,8 +229,8 @@ async def test_notebook_stored_in_postgres_and_not_on_disk(db_session_factory, s
 async def test_notebook_prunes_beyond_max_versions(db_session_factory, seeded_project):
     async with db_session_factory() as session:
         with patch(
-            "services.notebook_service.IFlowClient.generate_async",
-            new=AsyncMock(return_value='{"imports": "import os"}'),
+            "services.notebook_service.IFlowClient.generate_with_usage_async",
+            new=AsyncMock(return_value=('{"imports": "import os"}', {"total_tokens": 80})),
         ):
             svc = NotebookService(session)
             for _ in range(MAX_NOTEBOOK_VERSIONS_PER_PROJECT + 3):
@@ -238,8 +246,8 @@ async def test_notebook_prunes_beyond_max_versions(db_session_factory, seeded_pr
 async def test_notebook_download_auth_and_ownership(db_session_factory, seeded_project):
     async with db_session_factory() as session:
         with patch(
-            "services.notebook_service.IFlowClient.generate_async",
-            new=AsyncMock(return_value='{"imports": "import pandas as pd"}'),
+            "services.notebook_service.IFlowClient.generate_with_usage_async",
+            new=AsyncMock(return_value=('{"imports": "import pandas as pd"}', {"total_tokens": 80})),
         ):
             nb = await NotebookService(session).generate_notebook(
                 seeded_project.project_id, seeded_project.user_id
@@ -284,6 +292,8 @@ async def test_notebook_download_auth_and_ownership(db_session_factory, seeded_p
 
 
 def test_resolve_storage_path_blocks_traversal():
+    from config import get_settings
+
     with pytest.raises(HTTPException) as exc:
         resolve_storage_path("/etc/passwd", allowed_user_id="user-1")
     assert exc.value.status_code == 403
@@ -291,6 +301,12 @@ def test_resolve_storage_path_blocks_traversal():
     with pytest.raises(HTTPException) as exc2:
         resolve_storage_path("/datasets/user-2/proj/secret.csv", allowed_user_id="user-1")
     assert exc2.value.status_code == 403
+
+    # Absolute path inside storage_root belonging to another user must also be blocked.
+    cross_user_abs = str((get_settings().storage_root / "datasets" / "user-2" / "proj" / "secret.csv").resolve())
+    with pytest.raises(HTTPException) as exc3:
+        resolve_storage_path(cross_user_abs, allowed_user_id="user-1")
+    assert exc3.value.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -624,8 +640,8 @@ async def test_s3_presign_confirm_notebook_and_cleanup(db_session_factory, seede
                 assert "fake-tigris.example" in ds_dl_res.headers["location"]
 
                 with patch(
-                    "services.notebook_service.IFlowClient.generate_async",
-                    new=AsyncMock(return_value='{"imports": "import pandas as pd"}'),
+                    "services.notebook_service.IFlowClient.generate_with_usage_async",
+                    new=AsyncMock(return_value=('{"imports": "import pandas as pd"}', {"total_tokens": 80})),
                 ):
                     for _ in range(MAX_NOTEBOOK_VERSIONS_PER_PROJECT + 2):
                         nb_res = await client.post(
@@ -763,7 +779,7 @@ async def test_p1_notebook_list_detail_and_generation_options(db_session_factory
             # Generate v1 with explicit target_column, problem_type, and instructions
             # Force fallback template by raising in LLM so we verify fallback honors target_column
             with patch(
-                "services.notebook_service.IFlowClient.generate_async",
+                "services.notebook_service.IFlowClient.generate_with_usage_async",
                 side_effect=RuntimeError("mock llm unavailable"),
             ):
                 gen_res = await client.post(
@@ -791,8 +807,8 @@ async def test_p1_notebook_list_detail_and_generation_options(db_session_factory
 
             # Generate v2
             with patch(
-                "services.notebook_service.IFlowClient.generate_async",
-                new=AsyncMock(return_value='{"imports": "import pandas as pd"}'),
+                "services.notebook_service.IFlowClient.generate_with_usage_async",
+                new=AsyncMock(return_value=('{"imports": "import pandas as pd"}', {"total_tokens": 80})),
             ):
                 gen_res2 = await client.post("/notebook/generate", json={"project_id": pid})
             assert gen_res2.status_code == 201
@@ -1114,10 +1130,18 @@ async def test_p2_p3_share_export_heal_rag_and_ready(db_session_factory, seeded_
     app.dependency_overrides[get_current_user] = _override_user
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            # /ready + X-Request-ID
+            # /ready + X-Request-ID + security headers
             ready_res = await client.get("/ready")
             assert ready_res.status_code in (200, 503)
             assert "X-Request-ID" in ready_res.headers
+            assert ready_res.headers.get("X-Content-Type-Options") == "nosniff"
+            assert ready_res.headers.get("X-Frame-Options") == "DENY"
+            assert ready_res.headers.get("Referrer-Policy") == "no-referrer"
+
+            # API schema/docs disabled by default so hosted deployments don't expose them
+            for docs_path in ("/docs", "/redoc", "/openapi.json"):
+                docs_res = await client.get(docs_path)
+                assert docs_res.status_code == 404, f"{docs_path} should be disabled by default"
 
             # Export .py
             py_res = await client.get(f"/notebook/{nb_id}/export-py")
@@ -1146,8 +1170,13 @@ async def test_p2_p3_share_export_heal_rag_and_ready(db_session_factory, seeded_
 
             # Heal endpoint
             with patch(
-                "services.notebook_service.IFlowClient.generate_async",
-                new=AsyncMock(return_value='{"patched_source": "x = 2\\nprint(x)", "explanation": "Fixed value."}'),
+                "services.notebook_service.IFlowClient.generate_with_usage_async",
+                new=AsyncMock(
+                    return_value=(
+                        '{"patched_source": "x = 2\\nprint(x)", "explanation": "Fixed value."}',
+                        {"total_tokens": 55},
+                    )
+                ),
             ):
                 heal_res = await client.post(
                     f"/notebook/{nb_id}/heal",
@@ -1157,6 +1186,29 @@ async def test_p2_p3_share_export_heal_rag_and_ready(db_session_factory, seeded_
             assert heal_res.json()["patched_source"] == "x = 2\nprint(x)"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ensure_user_blocks_banned_user(db_session_factory):
+    from utils.auth import _ensure_user, _verified_users_cache
+
+    async with db_session_factory() as session:
+        banned_id = "banned-user-test-1"
+        session.add(
+            User(
+                id=banned_id,
+                name="Banned",
+                email="banned-test@example.com",
+                banned=True,
+                ban_reason="token abuse",
+            )
+        )
+        await session.commit()
+        await _verified_users_cache.delete(banned_id)
+
+        with pytest.raises(HTTPException) as exc:
+            await _ensure_user(session, banned_id)
+        assert exc.value.status_code == 403
 
 
 @pytest.mark.asyncio

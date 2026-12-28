@@ -250,18 +250,14 @@ def _run_query_from_path(
     filters: list[dict[str, Any]] | None,
     logic: str,
     top_n: int,
+    allowed_user_id: str | None = None,
 ) -> dict[str, Any]:
     if is_s3_path(file_path):
-        tmp_path = download_s3_to_tempfile(file_path)
-        try:
+        suffix = f".{(file_type or 'csv').lstrip('.')}"
+        with download_s3_to_tempfile(file_path, suffix=suffix) as tmp_path:
             df = _load_dataframe(tmp_path, file_type=file_type)
-        finally:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
     else:
-        resolved = resolve_storage_path(file_path)
+        resolved = resolve_storage_path(file_path, allowed_user_id=allowed_user_id)
         fast_path = get_fast_readable_path(resolved)
         if fast_path.lower().endswith(".csv"):
             delimiter = _detect_csv_delimiter(fast_path)
@@ -296,6 +292,7 @@ async def run_dataset_query_async(
     filters: list[dict[str, Any]] | None = None,
     logic: str = "and",
     top_n: int = 10,
+    allowed_user_id: str | None = None,
 ) -> dict[str, Any]:
     """Run a structured dataset query off the async event loop."""
     return await asyncio.to_thread(
@@ -307,6 +304,7 @@ async def run_dataset_query_async(
         filters,
         logic,
         top_n,
+        allowed_user_id,
     )
 
 

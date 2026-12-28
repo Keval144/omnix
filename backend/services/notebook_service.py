@@ -18,6 +18,7 @@ from llm.iflow_client import IFlowClient
 from models.dataset import Dataset
 from models.notebook import Notebook
 from models.project import Project
+from models.token import TokenRequestType
 from prompts.notebook_prompts import (
     build_notebook_prompt,
     get_notebook_sections,
@@ -31,7 +32,9 @@ from services.chat_tools import (
 from services.dataset_analyzer import analyze_dataset_async, summary_looks_unsplit
 from services.project_service import ProjectService
 from services.rag_service import retrieve_ml_context
+from services.token_service import TokenService
 from utils.chat_cache import cache_get_json, cache_set_json
+from utils.token_counter import count_tokens
 from utils.storage import (
     build_storage_key,
     create_presigned_download_url_async,
@@ -337,6 +340,7 @@ class NotebookService:
         else:
             clean_instructions = None
 
+        usage_tokens: dict[str, int] = {}
         notebook_node, effective_target, effective_problem_type = await self._build_notebook_async(
             latest_dataset.file_path,
             latest_dataset.file_name,
@@ -346,7 +350,19 @@ class NotebookService:
             problem_type_override=clean_problem_type,
             instructions=clean_instructions,
             previous_version_context=previous_version_context,
+            usage_tokens_out=usage_tokens,
         )
+        notebook_tokens = int(usage_tokens.get("total_tokens") or 0)
+        if notebook_tokens > 0:
+            try:
+                await TokenService(self.session).increment_tokens(
+                    user_id=user_id,
+                    project_id=project.project_id,
+                    tokens_used=notebook_tokens,
+                    request_type=TokenRequestType.NOTEBOOK,
+                )
+            except Exception as exc:
+                logger.warning(f"Failed to record NOTEBOOK token usage for {user_id}: {exc}")
         notebook_json_text = nbformat.writes(notebook_node)
         filename = f"notebook_v{next_version}.ipynb"
 
@@ -646,11 +662,25 @@ class NotebookService:
             f"Error traceback:\n```\n{traceback[-4000:]}\n```\n\n"
             "Return the minimal fixed Python code in JSON format."
         )
-        raw = await IFlowClient.generate_async(
+        raw, usage = await IFlowClient.generate_with_usage_async(
             user_prompt,
             system_prompt=system_prompt,
             temperature=0.0,
         )
+        heal_tokens = int((usage or {}).get("total_tokens") or 0)
+        if heal_tokens <= 0:
+            heal_tokens = count_tokens(user_prompt) + count_tokens(raw)
+        if heal_tokens > 0:
+            try:
+                await TokenService(self.session).increment_tokens(
+                    user_id=user_id,
+                    project_id=notebook.project_id,
+                    tokens_used=heal_tokens,
+                    request_type=TokenRequestType.HEAL,
+                )
+                await self.session.commit()
+            except Exception as exc:
+                logger.warning(f"Failed to record HEAL token usage for {user_id}: {exc}")
         parsed = _parse_llm_sections(raw)
         patched_source = str(parsed.get("patched_source") or "").strip()
         explanation = str(parsed.get("explanation") or "Fixed the reported runtime error.").strip()
@@ -695,6 +725,7 @@ class NotebookService:
         problem_type_override: str | None = None,
         instructions: str | None = None,
         previous_version_context: str | None = None,
+        usage_tokens_out: dict[str, int] | None = None,
     ) -> tuple[nbformat.NotebookNode, str | None, str]:
         if (
             cached_summary
@@ -778,7 +809,7 @@ class NotebookService:
 
         used_fallback = False
         try:
-            response = await IFlowClient.generate_async(
+            response, usage = await IFlowClient.generate_with_usage_async(
                 prompt,
                 system_prompt="You are a senior ML engineer. Return ONLY valid JSON mapping section keys to concise, runnable Python code strings.",
                 temperature=0.0,
@@ -787,6 +818,11 @@ class NotebookService:
                 timeout=45.0,
                 max_retries=1,
             )
+            if usage_tokens_out is not None:
+                total = int((usage or {}).get("total_tokens") or 0)
+                if total <= 0:
+                    total = count_tokens(prompt) + count_tokens(response)
+                usage_tokens_out["total_tokens"] = total
             sections = _sanitize_llm_notebook_sections(
                 _parse_llm_sections(response),
                 effective_target=effective_target,
