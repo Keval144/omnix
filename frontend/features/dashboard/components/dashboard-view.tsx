@@ -8,6 +8,7 @@ import { RecentChatsCard } from "@/features/dashboard/components/recent-chats";
 import { StatsGrid } from "@/features/dashboard/components/stats-grid";
 import { MAX_CHATS } from "@/features/dashboard/constants";
 import { trackEvent } from "@/lib/analytics";
+import { loadSampleDataset } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import {
   createProject,
@@ -16,16 +17,19 @@ import {
   generateNotebookAction,
   renameProject,
   useProjects,
+  useSampleDatasets,
 } from "@/lib/hooks";
 
 export function DashboardView() {
   const router = useRouter();
   const { projects, isLoading, refresh } = useProjects();
+  const { samples } = useSampleDatasets(projects.length < MAX_CHATS);
 
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
 
   const completedCount = projects.filter(
@@ -60,6 +64,29 @@ export function DashboardView() {
       handleApiError(error, "Failed to create project");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleUseSample = async (sampleId: string, sampleName: string) => {
+    setLoadingSampleId(sampleId);
+    try {
+      const project = await createProject(
+        name.trim() || sampleName,
+        description,
+      );
+      await loadSampleDataset(project.project_id, sampleId);
+      trackEvent("project_created", {
+        source: "dashboard",
+        has_initial_file: true,
+      });
+      trackEvent("sample_dataset_loaded", { sample_id: sampleId });
+      toast.success(`Loaded ${sampleName}!`);
+      refresh();
+      router.push(`/dashboard/chat?project_id=${project.project_id}`);
+    } catch (error) {
+      handleApiError(error, "Failed to launch sample project");
+    } finally {
+      setLoadingSampleId(null);
     }
   };
 
@@ -123,9 +150,12 @@ export function DashboardView() {
           isSubmitting={isSubmitting}
           usedSlots={usedSlots}
           maxChats={MAX_CHATS}
+          samples={samples}
+          loadingSampleId={loadingSampleId}
           onNameChange={setName}
           onDescriptionChange={setDescription}
           onFileChange={handleFileChange}
+          onUseSample={handleUseSample}
           onSubmit={handleSubmit}
         />
 

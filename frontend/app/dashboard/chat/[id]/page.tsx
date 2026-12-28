@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
-import ChatBotClient from "@/features/chat/components/chat-bot-client";
+import { ChatRouteResolver } from "@/features/chat/components/chat-route-resolver";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 
 async function ChatBotRoute({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <ChatBotClient chatId={id} />;
+  return <ChatRouteResolver chatId={id} />;
 }
 
 export default function ChatPage({ params }: PageProps) {

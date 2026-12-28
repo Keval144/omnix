@@ -35,6 +35,7 @@ from utils.chat_cache import (
     get_cached_dataset_rows,
     get_cached_dataset_summary,
     invalidate_dataset_cache,
+    run_singleflight,
     set_cached_dataset_eda,
     set_cached_dataset_rows,
     set_cached_dataset_summary,
@@ -596,44 +597,51 @@ class DatasetService:
         if cached is not None:
             return cached
 
-        if is_s3_path(dataset.file_path):
-            if not is_s3_configured():
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Dataset storage is not configured",
-                )
-            storage_ref = dataset.file_path
-        else:
-            resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
-            if not Path(resolved_path).exists():
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Dataset file not found",
-                )
-            storage_ref = resolved_path
+        async def _compute_and_cache() -> dict:
+            rechecked = await get_cached_dataset_eda(project_id, variant)
+            if rechecked is not None:
+                return rechecked
 
-        try:
-            eda = await compute_dataset_eda_async(
-                storage_ref=storage_ref,
-                file_name=dataset.file_name,
-                requested_target=target_column,
-                include_ai=include_ai,
-            )
-        except Exception as exc:
-            logger.error(f"Failed to compute EDA for project {project_id}: {exc}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to compute EDA report: {exc}",
-            ) from exc
+            if is_s3_path(dataset.file_path):
+                if not is_s3_configured():
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Dataset storage is not configured",
+                    )
+                storage_ref = dataset.file_path
+            else:
+                resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+                if not Path(resolved_path).exists():
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Dataset file not found",
+                    )
+                storage_ref = resolved_path
 
-        payload = {
-            "dataset_id": str(dataset.dataset_id),
-            "project_id": str(dataset.project_id),
-            "file_name": dataset.file_name,
-            **eda,
-        }
-        await set_cached_dataset_eda(project_id, payload, variant=variant)
-        return payload
+            try:
+                eda = await compute_dataset_eda_async(
+                    storage_ref=storage_ref,
+                    file_name=dataset.file_name,
+                    requested_target=target_column,
+                    include_ai=include_ai,
+                )
+            except Exception as exc:
+                logger.error(f"Failed to compute EDA for project {project_id}: {exc}", exc_info=True)
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to compute EDA report: {exc}",
+                ) from exc
+
+            payload = {
+                "dataset_id": str(dataset.dataset_id),
+                "project_id": str(dataset.project_id),
+                "file_name": dataset.file_name,
+                **eda,
+            }
+            await set_cached_dataset_eda(project_id, payload, variant=variant)
+            return payload
+
+        return await run_singleflight(f"eda:{project_id}:{variant}", _compute_and_cache)
 
     async def get_shared_dataset_eda(
         self,

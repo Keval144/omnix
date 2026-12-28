@@ -81,6 +81,65 @@ class _RetryableLLMError(RuntimeError):
     pass
 
 
+class LLMCircuitOpenError(RuntimeError):
+    """Raised when the upstream LLM circuit breaker is open to fail fast."""
+
+
+class _LLMCircuitBreaker:
+    """Lightweight sliding-failure circuit breaker with half-open single-probe recovery."""
+
+    def __init__(self) -> None:
+        self._consecutive_failures = 0
+        self._opened_at: float | None = None
+
+    def check(self) -> None:
+        if self._opened_at is None:
+            return
+        cooldown = max(1.0, float(get_settings().llm_cb_cooldown_seconds))
+        elapsed = time.monotonic() - self._opened_at
+        if elapsed < cooldown:
+            retry_after = max(1, int(cooldown - elapsed))
+            raise LLMCircuitOpenError(
+                f"LLM provider temporarily unavailable (circuit open; retry in {retry_after}s)"
+            )
+        # Half-open: let the next request probe upstream health.
+        self._opened_at = None
+
+    def record_success(self) -> None:
+        self._consecutive_failures = 0
+        self._opened_at = None
+
+    def record_failure(self) -> None:
+        threshold = max(1, int(get_settings().llm_cb_failure_threshold))
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= threshold:
+            self._opened_at = time.monotonic()
+            logger.warning(
+                f"LLM circuit breaker OPEN after {self._consecutive_failures} consecutive failures"
+            )
+
+    def reset(self) -> None:
+        self._consecutive_failures = 0
+        self._opened_at = None
+
+
+_circuit_breaker = _LLMCircuitBreaker()
+_llm_semaphores: dict[int, asyncio.Semaphore] = {}
+
+
+def _get_llm_semaphore() -> asyncio.Semaphore:
+    loop_id = id(asyncio.get_running_loop())
+    sem = _llm_semaphores.get(loop_id)
+    if sem is None:
+        sem = asyncio.Semaphore(max(1, int(get_settings().llm_max_concurrency)))
+        _llm_semaphores[loop_id] = sem
+    return sem
+
+
+def reset_llm_circuit_breaker() -> None:
+    _circuit_breaker.reset()
+
+
 async def get_async_http_client() -> httpx.AsyncClient:
     """Return a shared, keep-alive httpx.AsyncClient bound to the current loop."""
     global _async_client, _async_client_loop
@@ -378,73 +437,77 @@ class IFlowClient:
     ):
         headers = _build_headers()
         models = _candidate_models(model)
+        _circuit_breaker.check()
         client = await get_async_http_client()
         retries = MAX_RETRIES if max_retries is None else max(1, max_retries)
         req_timeout = httpx.Timeout(timeout=timeout, connect=8.0) if timeout is not None else _LLM_STREAM_TIMEOUT
 
         last_error: Exception | None = None
-        for model_name in models:
-            payload = _build_payload(
-                prompt,
-                system_prompt,
-                stream=True,
-                temperature=temperature,
-                messages=messages,
-                model=model_name,
-            )
-            for attempt in range(retries):
-                yielded_any = False
-                try:
-                    async with client.stream(
-                        "POST",
-                        get_settings().iflow_api_url,
-                        headers=headers,
-                        json=payload,
-                        timeout=req_timeout,
-                    ) as response:
-                        if response.status_code != 200:
-                            error_body = (await response.aread()).decode("utf-8", errors="replace")
-                            if response.status_code in RETRYABLE_STATUS_CODES or response.status_code == 404:
-                                raise _RetryableLLMError(
-                                    f"LLM stream status {response.status_code} on {model_name}: {error_body[:300]}"
-                                )
-                            raise RuntimeError(f"LLM stream failed ({response.status_code}): {error_body[:400]}")
+        async with _get_llm_semaphore():
+            for model_name in models:
+                payload = _build_payload(
+                    prompt,
+                    system_prompt,
+                    stream=True,
+                    temperature=temperature,
+                    messages=messages,
+                    model=model_name,
+                )
+                for attempt in range(retries):
+                    yielded_any = False
+                    try:
+                        async with client.stream(
+                            "POST",
+                            get_settings().iflow_api_url,
+                            headers=headers,
+                            json=payload,
+                            timeout=req_timeout,
+                        ) as response:
+                            if response.status_code != 200:
+                                error_body = (await response.aread()).decode("utf-8", errors="replace")
+                                if response.status_code in RETRYABLE_STATUS_CODES or response.status_code == 404:
+                                    raise _RetryableLLMError(
+                                        f"LLM stream status {response.status_code} on {model_name}: {error_body[:300]}"
+                                    )
+                                raise RuntimeError(f"LLM stream failed ({response.status_code}): {error_body[:400]}")
 
-                        async for line in response.aiter_lines():
-                            if not line.startswith("data: "):
-                                continue
-                            data = line[6:]
-                            if data == "[DONE]":
-                                return
-                            try:
-                                chunk = json.loads(data)
-                            except json.JSONDecodeError:
-                                continue
-                            if usage_out is not None and isinstance(chunk.get("usage"), dict):
-                                usage_out.update(chunk["usage"])
-                            if "choices" in chunk and chunk["choices"]:
-                                delta = chunk["choices"][0].get("delta", {})
-                                content = delta.get("content")
-                                if content:
-                                    yielded_any = True
-                                    yield content
-                        return
+                            _circuit_breaker.record_success()
+                            async for line in response.aiter_lines():
+                                if not line.startswith("data: "):
+                                    continue
+                                data = line[6:]
+                                if data == "[DONE]":
+                                    return
+                                try:
+                                    chunk = json.loads(data)
+                                except json.JSONDecodeError:
+                                    continue
+                                if usage_out is not None and isinstance(chunk.get("usage"), dict):
+                                    usage_out.update(chunk["usage"])
+                                if "choices" in chunk and chunk["choices"]:
+                                    delta = chunk["choices"][0].get("delta", {})
+                                    content = delta.get("content")
+                                    if content:
+                                        yielded_any = True
+                                        yield content
+                            return
 
-                except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
-                    last_error = exc
-                    if yielded_any:
-                        raise RuntimeError(
-                            f"LLM stream interrupted on {model_name}: {type(exc).__name__}: {exc}"
-                        ) from exc
-                    logger.warning(
-                        f"LLM stream failed before first chunk on {model_name} (attempt {attempt + 1}/{retries}): {type(exc).__name__}: {exc}"
-                    )
-                    if attempt < retries - 1 and not isinstance(exc, httpx.TimeoutException):
-                        await asyncio.sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)])
-                        continue
-                    # Switch to next fallback model without making the user wait 3+ minutes.
-                    break
+                    except (_RetryableLLMError, httpx.TransportError, httpx.TimeoutException) as exc:
+                        last_error = exc
+                        if yielded_any:
+                            raise RuntimeError(
+                                f"LLM stream interrupted on {model_name}: {type(exc).__name__}: {exc}"
+                            ) from exc
+                        logger.warning(
+                            f"LLM stream failed before first chunk on {model_name} (attempt {attempt + 1}/{retries}): {type(exc).__name__}: {exc}"
+                        )
+                        if attempt < retries - 1 and not isinstance(exc, httpx.TimeoutException):
+                            await asyncio.sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)])
+                            continue
+                        # Switch to next fallback model without making the user wait 3+ minutes.
+                        break
 
+        _circuit_breaker.record_failure()
         raise RuntimeError(
             f"LLM stream failed across models {models}: {type(last_error).__name__}: {last_error}"
         )

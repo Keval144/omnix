@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, PlusCircle, UploadCloud } from "lucide-react";
+import { Loader2, PlusCircle, Sparkles, UploadCloud } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -19,7 +19,18 @@ import { Label } from "@/components/shadcn-ui/label";
 import { Textarea } from "@/components/shadcn-ui/textarea";
 import { MAX_CHATS } from "@/features/dashboard/constants";
 import { trackEvent } from "@/lib/analytics";
-import { createProject, useProjects } from "@/lib/hooks";
+import { loadSampleDataset } from "@/lib/api";
+import { handleApiError } from "@/lib/errors";
+import { createProject, useProjects, useSampleDatasets } from "@/lib/hooks";
+
+function deriveProjectName(name: string, file: File | null): string {
+  const trimmed = name.trim();
+  if (trimmed) return trimmed;
+  if (file) {
+    return file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+  }
+  return "New Workspace";
+}
 
 export function NewChatModal({
   onChatCreated,
@@ -31,10 +42,13 @@ export function NewChatModal({
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const router = useRouter();
 
   const { projects } = useProjects();
+  const { samples } = useSampleDatasets(open);
   const isLimitReached = projects.length >= MAX_CHATS;
+  const isBusy = isLoading || loadingSampleId !== null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,16 +56,16 @@ export function NewChatModal({
       toast.error(`You can only create up to ${MAX_CHATS} chats`);
       return;
     }
-    if (!name.trim()) {
-      toast.error("Please enter a chat name");
+    if (!name.trim() && !file) {
+      toast.error("Enter a name, attach a dataset, or pick a sample below");
       return;
     }
 
     setIsLoading(true);
-
     try {
+      const resolvedName = deriveProjectName(name, file);
       const project = await createProject(
-        name.trim(),
+        resolvedName,
         description,
         file ?? undefined,
       );
@@ -60,7 +74,7 @@ export function NewChatModal({
         has_initial_file: Boolean(file),
       });
 
-      toast.success("Chat created successfully!");
+      toast.success("Workspace created!");
       setOpen(false);
       setName("");
       setDescription("");
@@ -71,6 +85,40 @@ export function NewChatModal({
       toast.error("Failed to create chat");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleStartWithSample = async (
+    sampleId: string,
+    sampleName: string,
+  ) => {
+    if (isLimitReached) {
+      toast.error(`You can only create up to ${MAX_CHATS} chats`);
+      return;
+    }
+    setLoadingSampleId(sampleId);
+    try {
+      const project = await createProject(
+        name.trim() || sampleName,
+        description,
+      );
+      await loadSampleDataset(project.project_id, sampleId);
+      trackEvent("project_created", {
+        source: "modal",
+        has_initial_file: true,
+      });
+      trackEvent("sample_dataset_loaded", { sample_id: sampleId });
+      toast.success(`Loaded ${sampleName}!`);
+      setOpen(false);
+      setName("");
+      setDescription("");
+      setFile(null);
+      onChatCreated?.();
+      router.push(`/dashboard/chat?project_id=${project.project_id}`);
+    } catch (error) {
+      handleApiError(error, "Failed to start sample workspace");
+    } finally {
+      setLoadingSampleId(null);
     }
   };
 
@@ -93,25 +141,28 @@ export function NewChatModal({
         <PlusCircle className="h-4 w-4" />
         {isLimitReached ? `Max ${MAX_CHATS} chats reached` : "New Chat"}
       </DialogTrigger>
-      <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-[425px]">
+      <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-[440px]">
         <DialogHeader>
-          <DialogTitle>Create New Chat</DialogTitle>
+          <DialogTitle>Create New Workspace</DialogTitle>
           <DialogDescription>
-            Start a new conversation thread. You can optionally describe the
-            topic.
+            Drop a CSV/Excel file, name a chat, or launch a 1-click sample
+            dataset.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
+        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label htmlFor="name">
-              Chat Name <span className="text-red-500">*</span>
+              Workspace Name{" "}
+              <span className="font-normal text-muted-foreground">
+                (Optional with file)
+              </span>
             </Label>
             <Input
               id="name"
-              placeholder="e.g. Sales Analysis DB Queries"
+              placeholder="e.g. Sales Analysis"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              disabled={isLoading}
+              disabled={isBusy}
               autoFocus
             />
           </div>
@@ -119,11 +170,11 @@ export function NewChatModal({
             <Label htmlFor="description">Description (Optional)</Label>
             <Textarea
               id="description"
-              placeholder="What is this chat about?"
+              placeholder="What do you want to explore?"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              disabled={isLoading}
-              rows={3}
+              disabled={isBusy}
+              rows={2}
             />
           </div>
           <div className="space-y-2">
@@ -134,28 +185,57 @@ export function NewChatModal({
             <Input
               id="dataset"
               type="file"
+              accept=".csv,.xls,.xlsx"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              disabled={isLoading}
+              disabled={isBusy}
               className="cursor-pointer"
             />
             {file && (
-              <p className="text-xs text-muted-foreground truncate">
+              <p className="truncate text-xs text-muted-foreground">
                 Selected: {file.name}
               </p>
             )}
           </div>
-          <DialogFooter className="pt-4">
+
+          {samples.length > 0 && (
+            <div className="space-y-2 border-t pt-3">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                <Sparkles className="h-3 w-3 text-primary" />
+                Or launch a sample in 1 click
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {samples.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      void handleStartWithSample(sample.id, sample.name)
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {loadingSampleId === sample.id && (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    <span>{sample.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2">
             <Button
               type="button"
               variant="ghost"
               onClick={() => setOpen(false)}
-              disabled={isLoading}
+              disabled={isBusy}
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isLoading || !name.trim()}>
+            <Button type="submit" disabled={isBusy || (!name.trim() && !file)}>
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Create Chat
+              Create Workspace
             </Button>
           </DialogFooter>
         </form>

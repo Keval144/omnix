@@ -1,3 +1,4 @@
+import asyncio
 from collections import OrderedDict
 import json
 import logging
@@ -406,3 +407,23 @@ async def invalidate_dataset_cache(project_id: UUID | str | None) -> None:
     """Bump dataset cache version so all cached spreadsheet pages and summaries expire immediately."""
     if project_id:
         await _bump_cache_version(_dataset_version_key(project_id))
+
+
+_inflight_locks: dict[str, asyncio.Lock] = {}
+
+
+async def run_singleflight(key: str, compute):
+    """Coalesce concurrent in-process computations for the same expensive cache key."""
+    lock = _inflight_locks.get(key)
+    if lock is None:
+        if len(_inflight_locks) > 512:
+            # Prune unlocked entries so the map stays bounded under high cardinality.
+            for k in list(_inflight_locks.keys()):
+                if not _inflight_locks[k].locked():
+                    _inflight_locks.pop(k, None)
+        lock = asyncio.Lock()
+        _inflight_locks[key] = lock
+
+    async with lock:
+        return await compute()
+

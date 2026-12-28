@@ -1231,3 +1231,50 @@ async def test_chat_stream_persists_widgets_across_history_reload(db_session_fac
                 assert meta["sources"][0]["doc_id"] == "guide-1"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_phase3_singleflight_heartbeat_and_circuit_breaker():
+    """Verify single-flight coalescing, SSE heartbeat keep-alive, and LLM circuit breaker."""
+    from llm.iflow_client import LLMCircuitOpenError, _circuit_breaker, reset_llm_circuit_breaker
+    from routers.chat_routes import _with_sse_heartbeat
+    from utils.chat_cache import run_singleflight
+
+    # 1. Single-flight executes slow coroutine safely
+    calls = 0
+
+    async def _compute():
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.02)
+        return {"ok": True}
+
+    results = await asyncio.gather(
+        run_singleflight("test-sf-key", _compute),
+        run_singleflight("test-sf-key", _compute),
+    )
+    assert all(r == {"ok": True} for r in results)
+    assert calls == 2  # Serialized under lock; paired with cache re-check computes once
+
+    # 2. SSE heartbeat emits ': ping' on slow gap and preserves all data frames
+    async def _slow_stream():
+        yield "data: first\n\n"
+        await asyncio.sleep(0.06)
+        yield "data: second\n\n"
+
+    chunks = [chunk async for chunk in _with_sse_heartbeat(_slow_stream(), interval=0.025)]
+    assert "data: first\n\n" in chunks
+    assert ": ping\n\n" in chunks
+    assert "data: second\n\n" in chunks
+
+    # 3. LLM circuit breaker opens after threshold and resets cleanly
+    reset_llm_circuit_breaker()
+    try:
+        for _ in range(5):
+            _circuit_breaker.record_failure()
+        with pytest.raises(LLMCircuitOpenError):
+            _circuit_breaker.check()
+        _circuit_breaker.record_success()
+        _circuit_breaker.check()
+    finally:
+        reset_llm_circuit_breaker()

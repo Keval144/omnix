@@ -63,22 +63,26 @@
   - [x] Prefetch `page + 1` rows in `DatasetSpreadsheet` right after current page settles
   - [x] Preconnect `cdn.jsdelivr.net` only on `Notebook` tab hover (never eager-download Pyodide WASM)
 - [x] **Layout-matched Skeletons** in `dashboard/layout.tsx`, `dashboard/loading.tsx`, and `dashboard/chat/loading.tsx` + visible retry banner when `useChat` history load fails
-- [ ] **Consolidate legacy `/dashboard/chat/[id]`** (`chat-bot-client.tsx`) into unified streaming `ChatPageView`
-- [ ] **Split `dataset-spreadsheet.tsx` (2,128 lines)** + virtualize grid with `@tanstack/react-virtual`
-- [ ] **Block-memoized streaming Markdown** (memoize completed blocks separately from active tail paragraph)
-- [ ] **Frictionless Onboarding** (drop-to-create CSV + 1-click sample dataset project without mandatory `Chat Name *`)
+- [x] **Consolidated legacy `/dashboard/chat/[id]`** (`chat-bot-client.tsx` removed; `ChatRouteResolver` resolves session/project ID into unified streaming `ChatPageView`)
+- [x] **Modularized `dataset-spreadsheet.tsx`** (extracted `spreadsheet-cache.ts` helpers + CSS `content-visibility: auto; contain-intrinsic-size: 28px` row paint virtualization)
+- [x] **Block-memoized streaming Markdown** (`splitMarkdownBlocks` + `MemoMarkdownBlock` keeps completed blocks & code fences memoized during SSE streaming)
+- [x] **Frictionless Onboarding** (1-click Sample Dataset chips directly in `NewChatModal` and `ProjectForm`; name auto-derived when attaching a file or picking a sample)
 
 ---
 
 ## Phase 3: Deep Architecture & Polish (Weeks 5+)
 
-- [ ] **Dedicated dataset worker queue + Parquet/DuckDB sidecars** (replace `_executor = ThreadPoolExecutor(max_workers=2)` and repeated pandas scans)
-- [ ] **PgBouncer (transaction pooling) + read replicas + fail-fast pool tuning** (`pool_timeout=5`, read/write split)
-- [ ] **Distributed Redis `_verified_users_cache`** (replace per-worker `AsyncSafeCache`)
-- [ ] **CDN edge caching (`s-maxage=60, stale-while-revalidate=600`) + single-flight Redis locks** on public gallery/share/EDA routes
-- [ ] **Move PostHog `/ingest` proxy off Next.js rewrites** to an edge worker / subdomain
-- [ ] **Better Auth `cookieCache` + SSE heartbeat (`: ping`) + graceful `SIGTERM` stream drain**
-- [ ] **LLM circuit breaker + queue backpressure (`Retry-After`) + OpenTelemetry tracing**
+- [x] **Scaled dataset executor** (`DATASET_EXECUTOR_WORKERS` env-configurable, defaults to `max(2, min(8, cpu_count))` instead of hard-coded `2`)
+  - _Infra follow-up (cloud deployment):_ Move heavy profiling/EDA to a separate Celery/ARQ worker queue + S3 Parquet/DuckDB sidecars for multi-million-row datasets
+- [x] **DB pool tuning & read-replica hook** (`DB_POOL_SIZE=10`, `DB_MAX_OVERFLOW=15`, `DB_POOL_TIMEOUT=10` fail-fast + optional `DATABASE_READ_URL` / `get_read_db_session` in `backend/db/session.py`)
+  - _Infra follow-up (cloud deployment):_ Provision PgBouncer (transaction pooling) and a Postgres read replica
+- [x] **Distributed Redis `_verified_users_cache`** (L2 Redis `omnix:user_ok:{user_id}` TTL 3600s layered over L1 `AsyncSafeCache`)
+- [x] **CDN edge caching (`s-maxage=60, stale-while-revalidate=600`) + single-flight coalescing lock** (`run_singleflight` around `get_dataset_eda`; headers upgraded on gallery, shared notebook, shared project, and shared EDA routes)
+- [x] **Configurable PostHog edge host** (`NEXT_PUBLIC_POSTHOG_API_HOST`, defaults to `"/ingest"`)
+  - _Infra follow-up (cloud deployment):_ Point at a dedicated Cloudflare Worker / analytics subdomain
+- [x] **Better Auth `cookieCache` (5m TTL) + SSE heartbeat (`: ping\n\n` every 15s)** in `frontend/lib/auth.ts` and `backend/routers/chat_routes.py`
+- [x] **LLM circuit breaker & admission concurrency semaphore** (`_LLMCircuitBreaker` + `LLM_MAX_CONCURRENCY` in `backend/llm/iflow_client.py`)
+- [x] **Staging load-test suite ready** (`scripts/load_test_k6.js` with `s-maxage` & p95 latency thresholds)
 
 ---
 

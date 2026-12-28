@@ -39,6 +39,7 @@ async def get_shared_project(
     session: AsyncSession = Depends(get_db_session),
 ) -> SharedProjectResponse:
     response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60, stale-while-revalidate=600"
     service = ProjectService(session)
     data = await service.get_shared_workspace(share_token)
     if not data:

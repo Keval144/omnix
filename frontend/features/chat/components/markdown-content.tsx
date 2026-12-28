@@ -12,8 +12,10 @@ import {
 import {
   type ComponentProps,
   isValidElement,
+  memo,
   type ReactNode,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 import ReactMarkdown from "react-markdown";
@@ -314,6 +316,182 @@ function normalizeMathBlocks(content: string): string {
   );
 }
 
+/**
+ * Split normalized markdown into top-level blocks while keeping fenced code blocks intact
+ * so completed blocks stay memoized during SSE streaming.
+ */
+function splitMarkdownBlocks(markdown: string): string[] {
+  const lines = markdown.split("\n");
+  const blocks: string[] = [];
+  let buffer: string[] = [];
+  let inFence = false;
+  let fenceChar = "";
+
+  const flush = () => {
+    const chunk = buffer.join("\n").trim();
+    if (chunk) blocks.push(chunk);
+    buffer = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker;
+      } else if (marker === fenceChar && trimmed.length >= 3) {
+        inFence = false;
+        fenceChar = "";
+      }
+      buffer.push(line);
+      continue;
+    }
+
+    if (!inFence && trimmed === "") {
+      flush();
+    } else {
+      buffer.push(line);
+    }
+  }
+  flush();
+  return blocks;
+}
+
+const MARKDOWN_COMPONENTS: NonNullable<
+  ComponentProps<typeof ReactMarkdown>["components"]
+> = {
+  pre({ children }) {
+    return <>{children}</>;
+  },
+  h1({ children }) {
+    return (
+      <h1 className="mt-5 mb-2 text-lg font-semibold tracking-tight text-foreground">
+        {children}
+      </h1>
+    );
+  },
+  h2({ children }) {
+    return (
+      <h2 className="mt-5 mb-2 text-[16px] font-semibold tracking-tight text-foreground">
+        {children}
+      </h2>
+    );
+  },
+  h3({ children }) {
+    return (
+      <h3 className="mt-4 mb-1.5 text-[15px] font-semibold text-foreground">
+        {children}
+      </h3>
+    );
+  },
+  p({ children }) {
+    return <p className="leading-7 text-foreground/95">{children}</p>;
+  },
+  ul({ children }) {
+    return (
+      <ul className="my-2 ml-5 list-disc space-y-1.5 marker:text-primary/70">
+        {children}
+      </ul>
+    );
+  },
+  ol({ children }) {
+    return (
+      <ol className="my-2 ml-5 list-decimal space-y-1.5 marker:font-medium marker:text-muted-foreground">
+        {children}
+      </ol>
+    );
+  },
+  li({ children }) {
+    return <li className="pl-1 leading-7">{children}</li>;
+  },
+  blockquote({ children }) {
+    return (
+      <blockquote className="my-3 border-l-2 border-primary/50 bg-primary/5 py-1.5 pr-3 pl-4 text-muted-foreground italic">
+        {children}
+      </blockquote>
+    );
+  },
+  a({ href, children }) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
+      >
+        {children}
+      </a>
+    );
+  },
+  hr() {
+    return <hr className="my-4 border-border/70" />;
+  },
+  table({ children }) {
+    return (
+      <div className="my-3.5 w-full overflow-x-auto rounded-xl border border-border/80 bg-card">
+        <table className="w-full border-collapse text-left text-xs">
+          {children}
+        </table>
+      </div>
+    );
+  },
+  thead({ children }) {
+    return (
+      <thead className="border-b border-border/80 bg-muted/60 text-[11px] font-semibold text-muted-foreground uppercase">
+        {children}
+      </thead>
+    );
+  },
+  tbody({ children }) {
+    return <tbody className="divide-y divide-border/60">{children}</tbody>;
+  },
+  th({ children }) {
+    return <th className="px-3 py-2 whitespace-nowrap">{children}</th>;
+  },
+  td({ children }) {
+    return <td className="px-3 py-2 align-top">{children}</td>;
+  },
+  code({ className, children, ...props }) {
+    const isBlock = Boolean(
+      className && /\b(language-|hljs)\b/.test(className),
+    );
+    if (!isBlock) {
+      return (
+        <code
+          className="rounded-md border border-border/60 bg-muted/75 px-1.5 py-0.5 font-mono text-[0.84em] font-medium text-foreground"
+          {...props}
+        >
+          {children}
+        </code>
+      );
+    }
+
+    return <CodeBlock className={className}>{children}</CodeBlock>;
+  },
+};
+
+const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
+  content,
+  rehypePlugins,
+}: {
+  content: string;
+  rehypePlugins: RehypePlugins;
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={rehypePlugins}
+      components={MARKDOWN_COMPONENTS}
+    >
+      {content}
+    </ReactMarkdown>
+  );
+});
+
+const EMPTY_PLUGINS: RehypePlugins = [];
+
 export function MarkdownContent({
   content,
   isStreaming = false,
@@ -321,15 +499,18 @@ export function MarkdownContent({
   content: string;
   isStreaming?: boolean;
 }) {
-  const normalized = normalizeMathBlocks(content);
+  const normalized = useMemo(() => normalizeMathBlocks(content), [content]);
+  const blocks = useMemo(() => splitMarkdownBlocks(normalized), [normalized]);
   const needsHighlight = !isStreaming && FENCED_CODE_RE.test(normalized);
   const [rehypePlugins, setRehypePlugins] = useState<RehypePlugins>(() =>
-    needsHighlight && cachedHighlightPlugin ? cachedHighlightPlugin : [],
+    needsHighlight && cachedHighlightPlugin
+      ? cachedHighlightPlugin
+      : EMPTY_PLUGINS,
   );
 
   useEffect(() => {
     if (!needsHighlight) {
-      setRehypePlugins([]);
+      setRehypePlugins(EMPTY_PLUGINS);
       return;
     }
     if (cachedHighlightPlugin) {
@@ -345,126 +526,26 @@ export function MarkdownContent({
     };
   }, [needsHighlight]);
 
+  const activePlugins = isStreaming ? EMPTY_PLUGINS : rehypePlugins;
+
   return (
     <div className="space-y-3 text-[14.5px] leading-7 text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={isStreaming ? [] : rehypePlugins}
-        components={{
-          pre({ children }) {
-            return <>{children}</>;
-          },
-          h1({ children }) {
-            return (
-              <h1 className="mt-5 mb-2 text-lg font-semibold tracking-tight text-foreground">
-                {children}
-              </h1>
-            );
-          },
-          h2({ children }) {
-            return (
-              <h2 className="mt-5 mb-2 text-[16px] font-semibold tracking-tight text-foreground">
-                {children}
-              </h2>
-            );
-          },
-          h3({ children }) {
-            return (
-              <h3 className="mt-4 mb-1.5 text-[15px] font-semibold text-foreground">
-                {children}
-              </h3>
-            );
-          },
-          p({ children }) {
-            return <p className="leading-7 text-foreground/95">{children}</p>;
-          },
-          ul({ children }) {
-            return (
-              <ul className="my-2 ml-5 list-disc space-y-1.5 marker:text-primary/70">
-                {children}
-              </ul>
-            );
-          },
-          ol({ children }) {
-            return (
-              <ol className="my-2 ml-5 list-decimal space-y-1.5 marker:font-medium marker:text-muted-foreground">
-                {children}
-              </ol>
-            );
-          },
-          li({ children }) {
-            return <li className="pl-1 leading-7">{children}</li>;
-          },
-          blockquote({ children }) {
-            return (
-              <blockquote className="my-3 border-l-2 border-primary/50 bg-primary/5 py-1.5 pr-3 pl-4 text-muted-foreground italic">
-                {children}
-              </blockquote>
-            );
-          },
-          a({ href, children }) {
-            return (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
-              >
-                {children}
-              </a>
-            );
-          },
-          hr() {
-            return <hr className="my-4 border-border/70" />;
-          },
-          table({ children }) {
-            return (
-              <div className="my-3.5 w-full overflow-x-auto rounded-xl border border-border/80 bg-card">
-                <table className="w-full border-collapse text-left text-xs">
-                  {children}
-                </table>
-              </div>
-            );
-          },
-          thead({ children }) {
-            return (
-              <thead className="border-b border-border/80 bg-muted/60 text-[11px] font-semibold text-muted-foreground uppercase">
-                {children}
-              </thead>
-            );
-          },
-          tbody({ children }) {
-            return (
-              <tbody className="divide-y divide-border/60">{children}</tbody>
-            );
-          },
-          th({ children }) {
-            return <th className="px-3 py-2 whitespace-nowrap">{children}</th>;
-          },
-          td({ children }) {
-            return <td className="px-3 py-2 align-top">{children}</td>;
-          },
-          code({ className, children, ...props }) {
-            const isBlock = Boolean(
-              className && /\b(language-|hljs)\b/.test(className),
-            );
-            if (!isBlock) {
-              return (
-                <code
-                  className="rounded-md border border-border/60 bg-muted/75 px-1.5 py-0.5 font-mono text-[0.84em] font-medium text-foreground"
-                  {...props}
-                >
-                  {children}
-                </code>
-              );
+      {blocks.length > 1 ? (
+        blocks.map((block, idx) => (
+          <MemoMarkdownBlock
+            // Completed leading blocks keep stable text keys so streaming only re-parses the tail.
+            key={
+              idx < blocks.length - 1
+                ? `b-${idx}-${block.slice(0, 32)}`
+                : `tail-${idx}`
             }
-
-            return <CodeBlock className={className}>{children}</CodeBlock>;
-          },
-        }}
-      >
-        {normalized}
-      </ReactMarkdown>
+            content={block}
+            rehypePlugins={activePlugins}
+          />
+        ))
+      ) : (
+        <MemoMarkdownBlock content={normalized} rehypePlugins={activePlugins} />
+      )}
     </div>
   );
 }

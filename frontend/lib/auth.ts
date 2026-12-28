@@ -31,6 +31,12 @@ export const createAuth = () => {
       provider: "pg",
       schema,
     }),
+    session: {
+      cookieCache: {
+        enabled: true,
+        maxAge: 5 * 60,
+      },
+    },
     emailAndPassword: {
       enabled: true,
       autoSignIn: true,

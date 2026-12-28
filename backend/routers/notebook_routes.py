@@ -139,7 +139,7 @@ async def list_gallery_notebooks(
     limit: int = 24,
     session: AsyncSession = Depends(get_db_session),
 ) -> list[PublicGalleryItemResponse]:
-    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=300"
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60, stale-while-revalidate=600"
     items = await NotebookService(session).list_public_notebooks(limit=limit)
     return [PublicGalleryItemResponse(**item) for item in items]
 
@@ -151,7 +151,7 @@ async def get_shared_notebook(
     session: AsyncSession = Depends(get_db_session),
 ) -> SharedNotebookResponse:
     response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=300"
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60, stale-while-revalidate=600"
     data = await NotebookService(session).get_shared_notebook(share_token)
     return SharedNotebookResponse(**data)
 

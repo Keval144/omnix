@@ -40,25 +40,47 @@ def _build_async_database_url(database_url: str) -> tuple[str, bool | None]:
 
 
 settings = get_settings()
-database_url, ssl_setting = _build_async_database_url(settings.database_url)
-if database_url.startswith("postgresql+asyncpg"):
-    connect_args: dict = {"statement_cache_size": 0}
-    if ssl_setting is not None:
-        connect_args["ssl"] = ssl_setting
-    engine = create_async_engine(
-        database_url,
-        pool_pre_ping=True,
-        pool_size=DB_POOL_SIZE,
-        max_overflow=DB_MAX_OVERFLOW,
-        pool_timeout=DB_POOL_TIMEOUT,
-        pool_recycle=DB_POOL_RECYCLE,
-        connect_args=connect_args,
-    )
-else:
-    engine = create_async_engine(database_url, pool_pre_ping=True)
+
+
+def _create_configured_engine(raw_url: str):
+    clean_url, ssl_setting = _build_async_database_url(raw_url)
+    if clean_url.startswith("postgresql+asyncpg"):
+        connect_args: dict = {"statement_cache_size": 0}
+        if ssl_setting is not None:
+            connect_args["ssl"] = ssl_setting
+        return create_async_engine(
+            clean_url,
+            pool_pre_ping=True,
+            pool_size=max(1, settings.db_pool_size or DB_POOL_SIZE),
+            max_overflow=max(0, settings.db_max_overflow if settings.db_max_overflow is not None else DB_MAX_OVERFLOW),
+            pool_timeout=max(1, settings.db_pool_timeout or DB_POOL_TIMEOUT),
+            pool_recycle=DB_POOL_RECYCLE,
+            connect_args=connect_args,
+        )
+    return create_async_engine(clean_url, pool_pre_ping=True)
+
+
+engine = _create_configured_engine(settings.database_url)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+# Optional read-replica engine (falls back cleanly to primary when DATABASE_READ_URL is unset).
+read_engine = (
+    _create_configured_engine(settings.database_read_url.strip())
+    if settings.database_read_url and settings.database_read_url.strip()
+    else engine
+)
+ReadSessionLocal = (
+    async_sessionmaker(read_engine, expire_on_commit=False, class_=AsyncSession)
+    if read_engine is not engine
+    else SessionLocal
+)
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     async with SessionLocal() as session:
+        yield session
+
+
+async def get_read_db_session() -> AsyncGenerator[AsyncSession, None]:
+    async with ReadSessionLocal() as session:
         yield session

@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -147,10 +147,13 @@ async def get_dataset_summary(
 @router.get("/shared/{share_token}/eda")
 async def get_shared_dataset_eda(
     share_token: str,
+    response: Response,
     target_column: str | None = Query(None, max_length=255),
     include_ai: bool = Query(True),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict:
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60, stale-while-revalidate=600"
     return await DatasetService(session).get_shared_dataset_eda(
         share_token=share_token,
         target_column=target_column,

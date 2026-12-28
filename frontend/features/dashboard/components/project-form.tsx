@@ -1,4 +1,4 @@
-import { Loader2, UploadCloud } from "lucide-react";
+import { Loader2, Sparkles, UploadCloud } from "lucide-react";
 import { Button } from "@/components/shadcn-ui/button";
 import {
   Card,
@@ -10,6 +10,7 @@ import {
 import { Input } from "@/components/shadcn-ui/input";
 import { Label } from "@/components/shadcn-ui/label";
 import { Textarea } from "@/components/shadcn-ui/textarea";
+import type { SampleDatasetInfo } from "@/lib/api";
 
 export function ProjectForm({
   name,
@@ -17,9 +18,12 @@ export function ProjectForm({
   isSubmitting,
   usedSlots,
   maxChats,
+  samples = [],
+  loadingSampleId = null,
   onNameChange,
   onDescriptionChange,
   onFileChange,
+  onUseSample,
   onSubmit,
 }: {
   name: string;
@@ -27,12 +31,16 @@ export function ProjectForm({
   isSubmitting: boolean;
   usedSlots: number;
   maxChats: number;
+  samples?: SampleDatasetInfo[];
+  loadingSampleId?: string | null;
   onNameChange: (v: string) => void;
   onDescriptionChange: (v: string) => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onUseSample?: (sampleId: string, sampleName: string) => void;
   onSubmit: (e: React.FormEvent) => void;
 }) {
-  const isDisabled = isSubmitting || usedSlots >= maxChats;
+  const isDisabled =
+    isSubmitting || loadingSampleId !== null || usedSlots >= maxChats;
 
   return (
     <Card className="lg:col-span-2">
@@ -88,6 +96,30 @@ export function ProjectForm({
               </>
             )}
           </Button>
+          {samples.length > 0 && onUseSample && usedSlots < maxChats && (
+            <div className="space-y-2 border-t pt-3">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                <Sparkles className="h-3 w-3 text-primary" />
+                Or try a sample dataset
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {samples.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => onUseSample(sample.id, sample.name)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {loadingSampleId === sample.id && (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    <span>{sample.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {usedSlots >= maxChats && (
             <p className="text-center text-xs text-destructive">
               You have reached the limit of {maxChats} chats.

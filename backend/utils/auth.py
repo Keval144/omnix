@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import get_settings
 from db.session import get_db_session
 from llm.iflow_client import get_async_http_client
+from utils.chat_cache import get_redis_client
 from utils.session_cache import AsyncSafeCache
 
 settings = get_settings()
@@ -141,12 +142,27 @@ async def _ensure_user(session: AsyncSession, user_id: str, email: str | None = 
     if await _verified_users_cache.get(user_id):
         return user_id
 
+    redis_client = get_redis_client()
+    redis_key = f"omnix:user_ok:{user_id}"
+    if redis_client is not None:
+        try:
+            if await redis_client.get(redis_key):
+                await _verified_users_cache.set(user_id, True)
+                return user_id
+        except Exception:
+            pass
+
     existing_user_id = await session.scalar(
         text('SELECT id FROM "user" WHERE id = :user_id'),
         {"user_id": user_id},
     )
     if existing_user_id:
         await _verified_users_cache.set(user_id, True)
+        if redis_client is not None:
+            try:
+                await redis_client.set(redis_key, "1", ex=3600)
+            except Exception:
+                pass
         return str(existing_user_id)
 
     await session.execute(
@@ -165,6 +181,11 @@ async def _ensure_user(session: AsyncSession, user_id: str, email: str | None = 
     )
     await session.commit()
     await _verified_users_cache.set(user_id, True)
+    if redis_client is not None:
+        try:
+            await redis_client.set(redis_key, "1", ex=3600)
+        except Exception:
+            pass
     return user_id
 
 

@@ -46,6 +46,20 @@ import {
   getSuggestionsForColumn,
 } from "@/features/chat/components/missing-data-suggestions";
 import {
+  type ActiveCell,
+  cloneSnapshot,
+  type DraftSnapshot,
+  editKey,
+  formatCellDisplay,
+  getCachedRows,
+  invalidateRowsCacheForProject,
+  isMissingValue,
+  MAX_UNDO_HISTORY,
+  type PendingNewRow,
+  type SaveBannerState,
+  setCachedRows,
+} from "@/features/chat/components/spreadsheet-cache";
+import {
   type DatasetCellEdit,
   type DatasetCellValue,
   type DatasetColumnFilter,
@@ -63,97 +77,6 @@ import {
   registerCommandActions,
 } from "@/lib/command-actions";
 import { handleApiError } from "@/lib/errors";
-
-type ActiveCell = {
-  kind: "existing" | "new";
-  rowKey: number; // orig row_index for existing, temp index for new
-  displayRowIndex: number; // index inside rendered combined rows array
-  colIndex: number;
-  column: string;
-};
-
-type PendingNewRow = {
-  id: string;
-  values: Record<string, DatasetCellValue>;
-};
-
-type SaveBannerState = {
-  message: string;
-  prompt: string;
-};
-
-type DraftSnapshot = {
-  pendingEdits: Record<string, DatasetCellEdit>;
-  deletedRows: number[];
-  newRows: PendingNewRow[];
-};
-
-const MAX_UNDO_HISTORY = 50;
-
-function cloneSnapshot(snap: DraftSnapshot): DraftSnapshot {
-  return {
-    pendingEdits: Object.fromEntries(
-      Object.entries(snap.pendingEdits).map(([k, v]) => [k, { ...v }]),
-    ),
-    deletedRows: [...snap.deletedRows],
-    newRows: snap.newRows.map((row) => ({
-      id: row.id,
-      values: { ...row.values },
-    })),
-  };
-}
-
-const ROWS_CACHE_TTL_MS = 5 * 60 * 1000;
-const ROWS_CACHE_MAX_ENTRIES = 40;
-const rowsMemoryCache = new Map<
-  string,
-  { expiresAt: number; data: DatasetRowsResponse }
->();
-
-function invalidateRowsCacheForProject(projectId: string) {
-  const prefix = `${projectId}::`;
-  for (const key of rowsMemoryCache.keys()) {
-    if (key.startsWith(prefix)) {
-      rowsMemoryCache.delete(key);
-    }
-  }
-}
-
-function getCachedRows(key: string): DatasetRowsResponse | null {
-  const entry = rowsMemoryCache.get(key);
-  if (!entry) return null;
-  if (Date.now() >= entry.expiresAt) {
-    rowsMemoryCache.delete(key);
-    return null;
-  }
-  return entry.data;
-}
-
-function setCachedRows(key: string, data: DatasetRowsResponse) {
-  if (rowsMemoryCache.size >= ROWS_CACHE_MAX_ENTRIES) {
-    const firstKey = rowsMemoryCache.keys().next().value;
-    if (firstKey) rowsMemoryCache.delete(firstKey);
-  }
-  rowsMemoryCache.set(key, {
-    expiresAt: Date.now() + ROWS_CACHE_TTL_MS,
-    data,
-  });
-}
-
-function formatCellDisplay(value: DatasetCellValue): string {
-  if (value === null || value === undefined || value === "") return "";
-  return String(value);
-}
-
-function isMissingValue(value: DatasetCellValue): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === "string" && value.trim() === "") return true;
-  return false;
-}
-
-function editKey(rowIndex: number, column: string): string {
-  return `${rowIndex}::${column}`;
-}
 
 export function DatasetSpreadsheet({
   projectId,
@@ -1643,7 +1566,7 @@ export function DatasetSpreadsheet({
           aria-label="Editable dataset spreadsheet"
           onKeyDown={handleGridKeyDown}
           onScroll={updateScrollEdges}
-          className="min-h-0 min-w-0 w-full flex-1 overflow-x-auto overflow-y-auto overscroll-x-contain bg-background outline-none"
+          className="min-h-0 min-w-0 w-full flex-1 overflow-x-auto overflow-y-auto overscroll-x-contain bg-background outline-none [&_tbody_tr]:[content-visibility:auto] [&_tbody_tr]:[contain-intrinsic-size:28px]"
         >
           <table className="w-max min-w-full border-collapse text-left text-xs">
             <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-xs">

@@ -11,9 +11,12 @@ import tempfile
 import openpyxl
 import pandas as pd
 
+from config import get_settings
 from utils.storage import download_s3_to_tempfile, is_s3_path
 
-_executor = ThreadPoolExecutor(max_workers=2)
+_configured_workers = get_settings().dataset_executor_workers
+_default_workers = max(2, min(8, os.cpu_count() or 2))
+_executor = ThreadPoolExecutor(max_workers=_configured_workers if _configured_workers > 0 else _default_workers)
 MAX_SAMPLE_ROWS = 5000
 MAX_ANALYSIS_ROWS = 50000
 MAX_EDITABLE_ROWS = 50000

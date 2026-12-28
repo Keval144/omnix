@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { setPostHogClient } from "@/lib/analytics";
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
+const POSTHOG_API_HOST = process.env.NEXT_PUBLIC_POSTHOG_API_HOST || "/ingest";
 const POSTHOG_RAW_HOST =
   process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com";
 const POSTHOG_UI_HOST = POSTHOG_RAW_HOST.includes("eu.i.posthog.com")
@@ -26,8 +27,8 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
         .then(({ default: posthog }) => {
           if (cancelled || clientRef.current) return;
           posthog.init(POSTHOG_KEY, {
-            // Same-origin Next.js rewrite proxy (/ingest) reduces ad-blocker drops (Brave, uBlock, etc.).
-            api_host: "/ingest",
+            // Configurable edge worker host; defaults to same-origin /ingest proxy.
+            api_host: POSTHOG_API_HOST,
             ui_host: POSTHOG_UI_HOST,
             person_profiles: "identified_only",
             capture_pageview: true,

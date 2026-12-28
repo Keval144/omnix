@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     app_name: str = "Omnix Backend"
     api_v1_prefix: str = ""
     database_url: str = Field(..., alias="DATABASE_URL")
+    database_read_url: str | None = Field(default=None, alias="DATABASE_READ_URL")
+    db_pool_size: int = Field(default=10, alias="DB_POOL_SIZE")
+    db_max_overflow: int = Field(default=15, alias="DB_MAX_OVERFLOW")
+    db_pool_timeout: int = Field(default=10, alias="DB_POOL_TIMEOUT")
+    dataset_executor_workers: int = Field(default=0, alias="DATASET_EXECUTOR_WORKERS")
+    llm_max_concurrency: int = Field(default=64, alias="LLM_MAX_CONCURRENCY")
+    llm_cb_failure_threshold: int = Field(default=5, alias="LLM_CB_FAILURE_THRESHOLD")
+    llm_cb_cooldown_seconds: float = Field(default=30.0, alias="LLM_CB_COOLDOWN_SECONDS")
     better_auth_url: str = Field(..., alias="BETTER_AUTH_URL")
     better_auth_jwks_url: str | None = Field(default=None, alias="BETTER_AUTH_JWKS_URL")
     cors_origin: str = Field(default="http://localhost:3000", alias="CORS_ORIGIN")

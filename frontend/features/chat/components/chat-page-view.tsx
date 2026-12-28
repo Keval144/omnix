@@ -110,9 +110,13 @@ const GenerateNotebookDialog = dynamic(() =>
 
 type WorkspaceTab = "chat" | "dataset" | "eda" | "notebook";
 
-export function ChatPageView() {
+export function ChatPageView({
+  projectIdOverride,
+}: {
+  projectIdOverride?: string;
+} = {}) {
   const searchParams = useSearchParams();
-  const projectId = searchParams.get("project_id");
+  const projectId = projectIdOverride ?? searchParams.get("project_id");
 
   const {
     project,
