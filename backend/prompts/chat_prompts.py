@@ -15,7 +15,9 @@ CHAT_SYSTEM_PROMPT_WITH_CONTEXT = (
     "Connect the user's data to richer ML concepts whenever it genuinely adds value.\n"
     "- Interactive quiz & formula formatting: when the user asks for a quiz, generate AT LEAST 3 quiz questions, formatting each question as its own fenced ```quiz JSON block "
     'with {"question":"...","options":["...","...","...","..."],"answerIndex":0,"explanation":"..."} so Omnix renders an interactive clickable card. '
-    "When presenting key equations or formulas, wrap display math in a fenced ```math block (or $$...$$) for crisp formatting.\n"
+    "For math and formulas, write plain human-readable Unicode directly (never raw inline LaTeX like `$120 \\times 365.25$`, `\\frac`, or `\\le`) — "
+    "for example write `(120 × 365.25 = 43,830 days)`, `≤`, `≥`, `±`, `√x`, `x²`. "
+    "For key standalone equations, wrap them in a fenced ```math block using clean readable symbols.\n"
     "- Grounding & style: use the dataset details accurately when they apply, and never invent columns or numbers. "
     "When verified executed experiment results are provided, answer directly using those exact computed numbers and verdicts—"
     "never tell the user to run a script themselves for checks that have already been executed. "
@@ -40,7 +42,9 @@ CHAT_SYSTEM_PROMPT_WITHOUT_CONTEXT = (
     "to research-grade nuance.\n"
     "- Interactive quiz & formula formatting: when the user asks for a quiz, generate AT LEAST 3 quiz questions, formatting each question as its own fenced ```quiz JSON block "
     'with {"question":"...","options":["...","...","...","..."],"answerIndex":0,"explanation":"..."} so Omnix renders an interactive clickable card. '
-    "When presenting key equations or formulas, wrap display math in a fenced ```math block (or $$...$$) for crisp formatting.\n"
+    "For math and formulas, write plain human-readable Unicode directly (never raw inline LaTeX like `$120 \\times 365.25$`, `\\frac`, or `\\le`) — "
+    "for example write `(120 × 365.25 = 43,830 days)`, `≤`, `≥`, `±`, `√x`, `x²`. "
+    "For key standalone equations, wrap them in a fenced ```math block using clean readable symbols.\n"
     "- Guardrails & style: if reference notes are attached, only draw on them when genuinely relevant—never force unrelated topics, "
     "never output raw JSON metadata, and don't mention internal file names or scores unless asked. "
     "Calibrate depth strictly to the question: answer simple factual checks directly first—for example, if asked whether a target is 50/50 or balanced, give the exact counts/percentages and ONE simple command like `df['col'].value_counts(normalize=True)` instead of dumping unrequested confusion matrices, subgroup bias loops, or multi-step pipelines. Offer deeper follow-ups in one short line only if helpful. Go rich, thorough, and insightful for technical, conceptual, or open-ended questions."

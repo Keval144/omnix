@@ -171,10 +171,14 @@ function QuizBlock({ quiz }: { quiz: QuizPayload }) {
 
 function FormulaBlock({ formula }: { formula: string }) {
   const [copied, setCopied] = useState(false);
+  const readableFormula = useMemo(
+    () => formatLatexExpression(formula),
+    [formula],
+  );
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(formula);
+      await navigator.clipboard.writeText(readableFormula);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -209,7 +213,7 @@ function FormulaBlock({ formula }: { formula: string }) {
         </button>
       </div>
       <div className="overflow-x-auto px-4 py-3 text-center font-mono text-[14px] font-medium tracking-wide text-foreground">
-        {formula}
+        {readableFormula}
       </div>
     </div>
   );
@@ -306,14 +310,141 @@ function CodeBlock({
   );
 }
 
-/** Promote standalone $$...$$ blocks into fenced ```math blocks for clean display cards. */
+const LATEX_SYMBOL_MAP: Array<[RegExp, string]> = [
+  [/\\left\b|\\right\b/g, ""],
+  [/\\(?:,|;|!)/g, " "],
+  [/\\q?quad\b/g, "  "],
+  [/\\%/g, "%"],
+  [/\\times\b/g, "×"],
+  [/\\cdot\b/g, "·"],
+  [/\\div\b/g, "÷"],
+  [/\\pm\b/g, "±"],
+  [/\\mp\b/g, "∓"],
+  [/\\leq?\b/g, "≤"],
+  [/\\geq?\b/g, "≥"],
+  [/\\neq?\b/g, "≠"],
+  [/\\approx\b/g, "≈"],
+  [/\\equiv\b/g, "≡"],
+  [/\\sim\b/g, "∼"],
+  [/\\infty\b/g, "∞"],
+  [/\\sum\b/g, "∑"],
+  [/\\prod\b/g, "∏"],
+  [/\\int\b/g, "∫"],
+  [/\\partial\b/g, "∂"],
+  [/\\nabla\b/g, "∇"],
+  [/\\in\b/g, "∈"],
+  [/\\notin\b/g, "∉"],
+  [/\\subset\b/g, "⊂"],
+  [/\\cup\b/g, "∪"],
+  [/\\cap\b/g, "∩"],
+  [/\\Rightarrow\b/g, "⇒"],
+  [/\\leftrightarrow\b/g, "↔"],
+  [/\\(?:to|rightarrow)\b/g, "→"],
+  [/\\leftarrow\b/g, "←"],
+  [/\\alpha\b/g, "α"],
+  [/\\beta\b/g, "β"],
+  [/\\gamma\b/g, "γ"],
+  [/\\delta\b/g, "δ"],
+  [/\\(?:var)?epsilon\b/g, "ε"],
+  [/\\theta\b/g, "θ"],
+  [/\\lambda\b/g, "λ"],
+  [/\\mu\b/g, "μ"],
+  [/\\sigma\b/g, "σ"],
+  [/\\Sigma\b/g, "Σ"],
+  [/\\pi\b/g, "π"],
+  [/\\(?:var)?phi\b/g, "φ"],
+  [/\\omega\b/g, "ω"],
+  [/\\bar\{([^{}]+)\}/g, "$1̄"],
+  [/\\hat\{([^{}]+)\}/g, "$1̂"],
+  [/\\log\b/g, "log"],
+  [/\\ln\b/g, "ln"],
+  [/\\exp\b/g, "exp"],
+  [/\\max\b/g, "max"],
+  [/\\min\b/g, "min"],
+];
+
+const INLINE_MATH_SIGNAL_RE = /\\[a-zA-Z]+|[=^_×÷±≤≥≠≈<>]/;
+
+/** Convert raw LaTeX expressions into clean, human-readable Unicode math. */
+function formatLatexExpression(raw: string): string {
+  let out = raw.trim();
+
+  // Unwrap \text{...}, \mathrm{...}, \mathbf{...}, etc.
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(
+      /\\(?:text|mathrm|mathbf|mathit|operatorname|mathcal|mathbb)\{([^{}]*)\}/g,
+      "$1",
+    );
+    if (next === out) break;
+    out = next;
+  }
+
+  // Convert \frac{a}{b} -> (a) / (b) (supports simple nesting).
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(
+      /\\d?frac\{([^{}]+)\}\{([^{}]+)\}/g,
+      "($1) / ($2)",
+    );
+    if (next === out) break;
+    out = next;
+  }
+
+  // Convert \sqrt{x} -> √(x).
+  out = out.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+
+  for (const [pattern, replacement] of LATEX_SYMBOL_MAP) {
+    out = out.replace(pattern, replacement);
+  }
+
+  // Clean common superscripts & braced exponents/subscripts.
+  out = out
+    .replace(/\^\{2\}|\^2\b/g, "²")
+    .replace(/\^\{3\}|\^3\b/g, "³")
+    .replace(/\^\{n\}|\^n\b/g, "ⁿ")
+    .replace(/\^\{([^{}]+)\}/g, "^($1)")
+    .replace(/_\{([^{}]+)\}/g, "_$1")
+    .replace(/\{([^{}]+)\}/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return out;
+}
+
+/**
+ * Promote standalone $$...$$ blocks into ```math cards and convert inline $...$
+ * LaTeX into readable Unicode math without touching code blocks or currency values.
+ */
 function normalizeMathBlocks(content: string): string {
-  return content.replace(
-    /\$\$\s*\n?([\s\S]*?)\n?\s*\$\$/g,
-    (_, expr: string) => {
-      return `\n\`\`\`math\n${expr.trim()}\n\`\`\`\n`;
-    },
-  );
+  // Split around fenced code blocks and inline code spans so code is never altered.
+  const segments = content.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((segment) => {
+      if (segment.startsWith("```") || segment.startsWith("`")) {
+        return segment;
+      }
+      const withDisplayMath = segment.replace(
+        /\$\$\s*\n?([\s\S]*?)\n?\s*\$\$/g,
+        (_, expr: string) => `\n\`\`\`math\n${expr.trim()}\n\`\`\`\n`,
+      );
+      const withParenDisplay = withDisplayMath.replace(
+        /\\\[\s*\n?([\s\S]*?)\n?\s*\\\]/g,
+        (_, expr: string) => `\n\`\`\`math\n${expr.trim()}\n\`\`\`\n`,
+      );
+      const withParenInline = withParenDisplay.replace(
+        /\\\(([^\n]+?)\\\)/g,
+        (_, expr: string) => formatLatexExpression(expr),
+      );
+      return withParenInline.replace(
+        /(^|[^$\\])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g,
+        (full, prefix: string, expr: string) => {
+          if (!INLINE_MATH_SIGNAL_RE.test(expr)) {
+            return full;
+          }
+          return `${prefix}${formatLatexExpression(expr)}`;
+        },
+      );
+    })
+    .join("");
 }
 
 /**
