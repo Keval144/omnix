@@ -20,7 +20,11 @@ export function BreadcrumbNav() {
     const segments = pathname.split("/").filter(Boolean);
     const breadcrumbs: { label: string; href?: string }[] = [];
 
-    for (let i = 0; i < segments.length; i++) {
+    // Keep Admin and User breadcrumbs completely separate (start at Admin Console).
+    const startIdx =
+      segments[0] === "dashboard" && segments[1] === "admin" ? 1 : 0;
+
+    for (let i = startIdx; i < segments.length; i++) {
       const segment = segments[i];
       const href = `/${segments.slice(0, i + 1).join("/")}`;
       const isLast = i === segments.length - 1;
@@ -31,10 +35,24 @@ export function BreadcrumbNav() {
         label = "Dashboard";
       } else if (segment === "chat") {
         label = "Chats";
+      } else if (segment === "admin") {
+        label = "Admin Console";
+      } else if (segment === "users") {
+        label = "Users & Moderation";
+      } else if (segment === "tokens") {
+        label = "Token & Abuse";
+      } else if (segment === "analytics") {
+        label = "Analytics & Geo";
+      } else if (segment === "replays") {
+        label = "Session Replays";
+      } else if (segment === "errors") {
+        label = "Errors";
       } else if (segment === "sign-in") {
         label = "Sign In";
       } else if (segment === "sign-up") {
         label = "Sign Up";
+      } else if (segment.length > 24) {
+        label = `${segment.slice(0, 8)}…`;
       }
 
       breadcrumbs.push({

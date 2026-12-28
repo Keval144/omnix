@@ -124,17 +124,31 @@ async def lifespan(app: FastAPI):
 
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app = FastAPI(
+    title=settings.app_name,
+    lifespan=lifespan,
+    docs_url="/docs" if settings.enable_api_docs else None,
+    redoc_url="/redoc" if settings.enable_api_docs else None,
+    openapi_url="/openapi.json" if settings.enable_api_docs else None,
+)
 
 cors_origins = [o.strip().rstrip("/") for o in settings.cors_origin.split(",") if o.strip()] or [
     "http://localhost:3000"
 ]
-cors_origin_regex = r"https://omnix(?:-[a-z0-9-]+)?\.vercel\.app"
+# Keep the exact production Vercel origin allowed without opening a wildcard regex
+# that would match attacker-registered domains like https://omnix-evil.vercel.app.
+if "https://omnix-ruby.vercel.app" not in cors_origins:
+    cors_origins.append("https://omnix-ruby.vercel.app")
+cors_origin_regex = (settings.cors_origin_regex or "").strip() or None
 
 
 @app.middleware("http")
 async def attach_request_id(request: Request, call_next) -> Response:
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    raw_req_id = request.headers.get("X-Request-ID")
+    if raw_req_id and len(raw_req_id) <= 128 and all(33 <= ord(c) <= 126 for c in raw_req_id):
+        request_id = raw_req_id
+    else:
+        request_id = str(uuid.uuid4())
     request.state.request_id = request_id
     try:
         response = await call_next(request)
@@ -151,6 +165,9 @@ async def attach_request_id(request: Request, call_next) -> Response:
             content={"detail": "Internal server error", "request_id": request_id},
         )
     response.headers["X-Request-ID"] = request_id
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response
 
 
@@ -192,7 +209,8 @@ async def readiness() -> JSONResponse:
                 await session.execute(text("SELECT 1"))
             return "ok", True
         except Exception as exc:
-            return f"error: {type(exc).__name__}", False
+            logging.getLogger(__name__).warning("Readiness DB check failed: %s", type(exc).__name__)
+            return "error", False
 
     async def _check_redis() -> str:
         redis_client = get_redis_client()
@@ -202,7 +220,8 @@ async def readiness() -> JSONResponse:
             await redis_client.ping()
             return "ok"
         except Exception as exc:
-            return f"degraded: {type(exc).__name__}"
+            logging.getLogger(__name__).warning("Readiness Redis check failed: %s", type(exc).__name__)
+            return "degraded"
 
     (db_status, healthy), redis_status = await asyncio.gather(_check_db(), _check_redis())
     checks["database"] = db_status

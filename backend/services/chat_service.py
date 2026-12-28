@@ -487,6 +487,7 @@ class ChatService:
                     filters=dataset_query_args.get("filters"),
                     logic=str(dataset_query_args.get("logic") or "and"),
                     top_n=int(dataset_query_args.get("top_n") or 10),
+                    allowed_user_id=user_id,
                 )
                 query_text = format_dataset_query_for_prompt(query_payload)
                 if query_text:
@@ -509,6 +510,7 @@ class ChatService:
                     experiments=experiments_to_run,
                     summary=dataset_summary,
                     prompt=content,
+                    allowed_user_id=user_id,
                 )
                 experiment_context = format_experiments_for_prompt(exp_payload) or None
                 if experiment_context:
@@ -803,6 +805,7 @@ class ChatService:
                         experiments=requested_experiments,
                         summary=dataset.summary,
                         prompt=prompt,
+                        allowed_user_id=user_id,
                     )
                     experiment_context = format_experiments_for_prompt(exp_payload) or None
                 except Exception as exc:

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
 
     app_name: str = "Omnix Backend"
     api_v1_prefix: str = ""
+    enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
     database_url: str = Field(..., alias="DATABASE_URL")
     database_read_url: str | None = Field(default=None, alias="DATABASE_READ_URL")
     db_pool_size: int = Field(default=10, alias="DB_POOL_SIZE")
@@ -35,6 +36,7 @@ class Settings(BaseSettings):
     better_auth_url: str = Field(..., alias="BETTER_AUTH_URL")
     better_auth_jwks_url: str | None = Field(default=None, alias="BETTER_AUTH_JWKS_URL")
     cors_origin: str = Field(default="http://localhost:3000", alias="CORS_ORIGIN")
+    cors_origin_regex: str | None = Field(default=None, alias="CORS_ORIGIN_REGEX")
 
     iflow_api_key: str | None = Field(default=None, alias="IFLOW_API_KEY")
     iflow_model: str = Field(default="gemini-3.8-flash", alias="IFLOW_MODEL")

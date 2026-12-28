@@ -895,13 +895,14 @@ def _run_experiments_from_path(
     experiments: list[str],
     summary: dict[str, Any] | None,
     prompt: str | None,
+    allowed_user_id: str | None = None,
 ) -> dict[str, Any]:
     if is_s3_path(file_path):
         suffix = f".{(file_type or 'csv').lstrip('.')}"
         with download_s3_to_tempfile(file_path, suffix=suffix) as temp_path:
             df = _load_dataframe(temp_path, file_type=file_type)
     else:
-        resolved = resolve_storage_path(file_path)
+        resolved = resolve_storage_path(file_path, allowed_user_id=allowed_user_id)
         if not os.path.exists(resolved):
             return {"error": "Dataset file is not available on disk.", "results": []}
         fast_path = get_fast_readable_path(resolved)
@@ -916,6 +917,7 @@ async def run_experiments_async(
     summary: dict[str, Any] | None = None,
     prompt: str | None = None,
     use_cache: bool = True,
+    allowed_user_id: str | None = None,
 ) -> dict[str, Any]:
     """Run dataset experiments safely off the FastAPI async event loop with TTL caching."""
     cache_key = _make_experiment_cache_key(file_path, experiments, summary, prompt) if use_cache else None
@@ -931,6 +933,7 @@ async def run_experiments_async(
         experiments,
         summary,
         prompt,
+        allowed_user_id,
     )
     if cache_key and not payload.get("error"):
         _cache_set(cache_key, payload)

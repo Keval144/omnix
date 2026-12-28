@@ -19,6 +19,7 @@ from constants import (
 )
 from models.dataset import Dataset, DatasetStatus
 from models.project import Project
+from models.token import TokenRequestType
 from schemas.dataset_schema import DatasetPresignResponse
 from services.dataset_analyzer import (
     analyze_dataset_async,
@@ -30,6 +31,7 @@ from services.dataset_analyzer import (
 from services.eda_service import compute_dataset_eda_async
 from services.project_service import ProjectService
 from services.sample_datasets import get_sample_dataset
+from services.token_service import TokenService
 from utils.chat_cache import (
     get_cached_dataset_eda,
     get_cached_dataset_rows,
@@ -319,11 +321,12 @@ class DatasetService:
             await self.session.commit()
             await self.session.refresh(dataset)
         except Exception as exc:
+            logger.error(f"Failed to register uploaded dataset for project {project_id}: {exc}", exc_info=True)
             await self.session.rollback()
             await delete_storage_object_async(s3_uri)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to register uploaded dataset: {exc}",
+                detail="Failed to register uploaded dataset. Please try again.",
             ) from exc
 
         if previous_dataset_path and previous_dataset_path != s3_uri:
@@ -442,7 +445,7 @@ class DatasetService:
                 await delete_storage_object_async(persisted_path, allowed_user_id=user_id)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to upload dataset: {str(e)}",
+                detail="Failed to upload dataset. Please try again.",
             )
         finally:
             if cleanup_temp_now and temp_path and os.path.exists(temp_path):
@@ -561,12 +564,13 @@ class DatasetService:
                 await delete_storage_object_async(persisted_path, allowed_user_id=user_id)
             raise
         except Exception as exc:
+            logger.error(f"Failed to load sample dataset for project {project_id}: {exc}", exc_info=True)
             await self.session.rollback()
             if persisted_path:
                 await delete_storage_object_async(persisted_path, allowed_user_id=user_id)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to load sample dataset: {exc}",
+                detail="Failed to load sample dataset. Please try again.",
             ) from exc
 
     async def get_dataset_summary(self, project_id: UUID, user_id: str) -> dict:
@@ -672,8 +676,21 @@ class DatasetService:
                 logger.error(f"Failed to compute EDA for project {project_id}: {exc}", exc_info=True)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Failed to compute EDA report: {exc}",
+                    detail="Failed to compute EDA report. Please try again.",
                 ) from exc
+
+            eda_tokens = int(((eda.get("technical_analysis") or {}).get("tokens_used")) or 0)
+            if eda_tokens > 0:
+                try:
+                    await TokenService(self.session).increment_tokens(
+                        user_id=user_id,
+                        project_id=project_id,
+                        tokens_used=eda_tokens,
+                        request_type=TokenRequestType.EDA,
+                    )
+                    await self.session.commit()
+                except Exception as exc:
+                    logger.warning(f"Failed to record EDA token usage for {user_id}: {exc}")
 
             payload = {
                 "dataset_id": str(dataset.dataset_id),
@@ -789,7 +806,7 @@ class DatasetService:
                 logger.error(f"Failed to read dataset rows for project {project_id}: {exc}", exc_info=True)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Failed to read dataset rows: {exc}",
+                    detail="Failed to read dataset rows. Please try again.",
                 ) from exc
 
             payload = {
@@ -863,7 +880,7 @@ class DatasetService:
                 logger.error(f"Failed to edit S3 dataset for project {project_id}: {exc}", exc_info=True)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Failed to save dataset edits: {exc}",
+                    detail="Failed to save dataset edits. Please try again.",
                 ) from exc
         else:
             resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
@@ -883,7 +900,7 @@ class DatasetService:
                 logger.error(f"Failed to edit dataset for project {project_id}: {exc}", exc_info=True)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Failed to save dataset edits: {exc}",
+                    detail="Failed to save dataset edits. Please try again.",
                 ) from exc
 
         updated_summary = dict(result["summary"]) if isinstance(result.get("summary"), dict) else {}
@@ -939,7 +956,7 @@ class DatasetService:
                 logger.error(f"Failed to revert S3 dataset for project {project_id}: {exc}", exc_info=True)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Failed to revert dataset: {exc}",
+                    detail="Failed to revert dataset. Please try again.",
                 ) from exc
         else:
             resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
@@ -960,7 +977,7 @@ class DatasetService:
                 logger.error(f"Failed to revert dataset for project {project_id}: {exc}", exc_info=True)
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Failed to revert dataset: {exc}",
+                    detail="Failed to revert dataset. Please try again.",
                 ) from exc
 
         clean_summary = dict(restored_summary) if isinstance(restored_summary, dict) else {}

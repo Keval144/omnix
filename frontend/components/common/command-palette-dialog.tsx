@@ -1,15 +1,22 @@
 "use client";
 
 import {
+  Activity,
+  AlertTriangle,
+  ArrowLeftRight,
   BookOpen,
+  Coins,
   Command,
+  Globe,
   Home,
   LayoutDashboard,
   Moon,
   Search,
   Sun,
+  Users,
+  Video,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -26,6 +33,7 @@ import {
 } from "@/lib/command-actions";
 
 const GROUP_ORDER: CommandPaletteGroup[] = [
+  "Admin",
   "Workspace",
   "Dataset",
   "Notebook",
@@ -36,11 +44,15 @@ const GROUP_ORDER: CommandPaletteGroup[] = [
 export function CommandPaletteDialog({
   open,
   onOpenChange,
+  isAdmin = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  isAdmin?: boolean;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const isAdminMode = isAdmin && pathname.startsWith("/dashboard/admin");
   const { resolvedTheme, setTheme } = useTheme();
   const dynamicActions = useCommandActions();
   const [query, setQuery] = useState("");
@@ -55,7 +67,81 @@ export function CommandPaletteDialog({
   }, [open]);
 
   const items = useMemo<CommandPaletteAction[]>(() => {
-    const baseItems: CommandPaletteAction[] = [
+    const themeItem: CommandPaletteAction = {
+      id: "theme",
+      label:
+        resolvedTheme === "dark"
+          ? "Switch to Light Mode"
+          : "Switch to Dark Mode",
+      description: "Toggle color theme",
+      group: "Preferences",
+      icon: resolvedTheme === "dark" ? Sun : Moon,
+      action: () => setTheme(resolvedTheme === "dark" ? "light" : "dark"),
+    };
+
+    if (isAdminMode) {
+      return [
+        {
+          id: "admin-overview",
+          label: "Admin Overview",
+          description: "Live KPIs, signups, and abuse watchlist",
+          group: "Admin",
+          icon: Activity,
+          action: () => router.push("/dashboard/admin"),
+        },
+        {
+          id: "admin-users",
+          label: "Users & Moderation",
+          description: "Inspect users, sessions, and ban controls",
+          group: "Admin",
+          icon: Users,
+          action: () => router.push("/dashboard/admin/users"),
+        },
+        {
+          id: "admin-tokens",
+          label: "Token & Abuse",
+          description: "Token consumption, cost estimates, and spike alerts",
+          group: "Admin",
+          icon: Coins,
+          action: () => router.push("/dashboard/admin/tokens"),
+        },
+        {
+          id: "admin-analytics",
+          label: "Analytics & Geo",
+          description: "PostHog countries, cities, devices, and funnels",
+          group: "Admin",
+          icon: Globe,
+          action: () => router.push("/dashboard/admin/analytics"),
+        },
+        {
+          id: "admin-replays",
+          label: "Session Replays",
+          description: "Watch recorded user sessions in-app",
+          group: "Admin",
+          icon: Video,
+          action: () => router.push("/dashboard/admin/replays"),
+        },
+        {
+          id: "admin-errors",
+          label: "Errors & Exceptions",
+          description: "Grouped PostHog exceptions with replay links",
+          group: "Admin",
+          icon: AlertTriangle,
+          action: () => router.push("/dashboard/admin/errors"),
+        },
+        {
+          id: "switch-to-user",
+          label: "Switch to User Mode",
+          description: "Return to your personal Omnix workspace",
+          group: "Navigation",
+          icon: ArrowLeftRight,
+          action: () => router.push("/dashboard"),
+        },
+        themeItem,
+      ];
+    }
+
+    const userBaseItems: CommandPaletteAction[] = [
       {
         id: "dashboard",
         label: "Go to Dashboard",
@@ -80,26 +166,18 @@ export function CommandPaletteDialog({
         icon: Home,
         action: () => router.push("/"),
       },
-      {
-        id: "theme",
-        label:
-          resolvedTheme === "dark"
-            ? "Switch to Light Mode"
-            : "Switch to Dark Mode",
-        description: "Toggle color theme",
-        group: "Preferences",
-        icon: resolvedTheme === "dark" ? Sun : Moon,
-        action: () => setTheme(resolvedTheme === "dark" ? "light" : "dark"),
-      },
+      themeItem,
     ];
 
-    const combined = [...dynamicActions, ...baseItems];
+    // Keep user command palette strictly free of any admin actions.
+    const userDynamic = dynamicActions.filter((a) => a.group !== "Admin");
+    const combined = [...userDynamic, ...userBaseItems];
     return combined.sort((a, b) => {
       const ga = GROUP_ORDER.indexOf(a.group ?? "Navigation");
       const gb = GROUP_ORDER.indexOf(b.group ?? "Navigation");
       return ga - gb;
     });
-  }, [dynamicActions, resolvedTheme, router, setTheme]);
+  }, [dynamicActions, isAdminMode, resolvedTheme, router, setTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -134,10 +212,13 @@ export function CommandPaletteDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
         <DialogHeader className="sr-only">
-          <DialogTitle>Command Palette</DialogTitle>
+          <DialogTitle>
+            {isAdminMode ? "Admin Command Palette" : "Command Palette"}
+          </DialogTitle>
           <DialogDescription>
-            Quickly switch workspace tabs, filter data, run notebook cells,
-            download exports, or toggle theme.
+            {isAdminMode
+              ? "Jump between admin pages, moderation tools, PostHog analytics, and session replays."
+              : "Quickly switch workspace tabs, filter data, run notebook cells, download exports, or toggle theme."}
           </DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2 border-b px-3 py-2.5">
@@ -164,8 +245,14 @@ export function CommandPaletteDialog({
                 runItem(filtered[safeActiveIndex]);
               }
             }}
-            placeholder="Type a command, tab, or action..."
-            aria-label="Search commands"
+            placeholder={
+              isAdminMode
+                ? "Type an admin command or page..."
+                : "Type a command, tab, or action..."
+            }
+            aria-label={
+              isAdminMode ? "Search admin commands" : "Search commands"
+            }
             className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
           <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">

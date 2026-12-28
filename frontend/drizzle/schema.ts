@@ -332,6 +332,9 @@ export const jwks = pgTable("jwks", {
 export const tokenRequestType = pgEnum("token_request_type", [
   "CHAT",
   "SUMMARY",
+  "NOTEBOOK",
+  "HEAL",
+  "EDA",
 ]);
 
 export const userProjectTokens = pgTable(
