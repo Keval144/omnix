@@ -53,7 +53,12 @@ import { NewChatModal } from "@/features/chat/components/new-chat-modal";
 import { clearAuthTokenCache, type Project } from "@/lib/api";
 import { authClient } from "@/lib/auth/client";
 import { handleApiError } from "@/lib/errors";
-import { deleteProject, renameProject, useProjects } from "@/lib/hooks";
+import {
+  deleteProject,
+  prefetchProjectWorkspace,
+  renameProject,
+  useProjects,
+} from "@/lib/hooks";
 
 const navItems = [
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
@@ -302,6 +307,24 @@ export function AppSidebar({
                         >
                           <Link
                             href={`/dashboard/chat?project_id=${project.project_id}`}
+                            onPointerEnter={() =>
+                              prefetchProjectWorkspace(
+                                project.project_id,
+                                Boolean(project.dataset_path),
+                              )
+                            }
+                            onFocus={() =>
+                              prefetchProjectWorkspace(
+                                project.project_id,
+                                Boolean(project.dataset_path),
+                              )
+                            }
+                            onTouchStart={() =>
+                              prefetchProjectWorkspace(
+                                project.project_id,
+                                Boolean(project.dataset_path),
+                              )
+                            }
                             className="flex min-w-0 w-full items-center gap-2"
                           >
                             <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -318,7 +341,7 @@ export function AppSidebar({
                             }}
                             aria-label={`Rename ${itemName}`}
                             title="Rename project"
-                            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground xl:h-6 xl:w-6"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -331,7 +354,7 @@ export function AppSidebar({
                             }}
                             aria-label={`Delete ${itemName}`}
                             title="Delete project"
-                            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive xl:h-6 xl:w-6"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>

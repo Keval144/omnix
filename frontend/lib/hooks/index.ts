@@ -9,6 +9,7 @@ export {
   createProject,
   deleteProject,
   generateNotebookAction,
+  prefetchProjectWorkspace,
   renameProject,
   useDatasetSummary,
   useProject,

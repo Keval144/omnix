@@ -9,10 +9,40 @@ import {
   WrapText,
   XCircle,
 } from "lucide-react";
-import { isValidElement, type ReactNode, useState } from "react";
+import {
+  type ComponentProps,
+  isValidElement,
+  type ReactNode,
+  useEffect,
+  useState,
+} from "react";
 import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
+
+type RehypePlugins = NonNullable<
+  ComponentProps<typeof ReactMarkdown>["rehypePlugins"]
+>;
+
+let cachedHighlightPlugin: RehypePlugins | null = null;
+let highlightPluginPromise: Promise<RehypePlugins> | null = null;
+
+function loadHighlightPlugin(): Promise<RehypePlugins> {
+  if (cachedHighlightPlugin) return Promise.resolve(cachedHighlightPlugin);
+  if (!highlightPluginPromise) {
+    highlightPluginPromise = import("rehype-highlight")
+      .then((mod) => {
+        cachedHighlightPlugin = [mod.default] as RehypePlugins;
+        return cachedHighlightPlugin;
+      })
+      .catch(() => {
+        highlightPluginPromise = null;
+        return [] as RehypePlugins;
+      });
+  }
+  return highlightPluginPromise;
+}
+
+const FENCED_CODE_RE = /```[\w-]+/;
 
 /** Recursively extract plain text from ReactNode (handles rehype-highlight spans). */
 function extractTextFromNode(node: ReactNode): string {
@@ -292,12 +322,34 @@ export function MarkdownContent({
   isStreaming?: boolean;
 }) {
   const normalized = normalizeMathBlocks(content);
+  const needsHighlight = !isStreaming && FENCED_CODE_RE.test(normalized);
+  const [rehypePlugins, setRehypePlugins] = useState<RehypePlugins>(() =>
+    needsHighlight && cachedHighlightPlugin ? cachedHighlightPlugin : [],
+  );
+
+  useEffect(() => {
+    if (!needsHighlight) {
+      setRehypePlugins([]);
+      return;
+    }
+    if (cachedHighlightPlugin) {
+      setRehypePlugins(cachedHighlightPlugin);
+      return;
+    }
+    let cancelled = false;
+    void loadHighlightPlugin().then((plugins) => {
+      if (!cancelled) setRehypePlugins(plugins);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsHighlight]);
 
   return (
     <div className="space-y-3 text-[14.5px] leading-7 text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={isStreaming ? [] : [rehypeHighlight]}
+        rehypePlugins={isStreaming ? [] : rehypePlugins}
         components={{
           pre({ children }) {
             return <>{children}</>;

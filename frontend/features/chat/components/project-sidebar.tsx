@@ -11,12 +11,6 @@ import {
   Upload,
 } from "lucide-react";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/shadcn-ui/accordion";
 import { Button } from "@/components/shadcn-ui/button";
 import {
   Card,
@@ -31,6 +25,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/shadcn-ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/shadcn-ui/sheet";
 import type {
   ChatSessionInfo,
   DatasetSummaryResponse,
@@ -59,6 +60,8 @@ type ProjectSidebarProps = {
     problem_type?: string | null;
   }) => void;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
+  mobileOpen?: boolean;
+  onMobileOpenChange?: (open: boolean) => void;
 };
 
 const AUTO_SELECT_VALUE = "__auto__";
@@ -92,10 +95,12 @@ export function ProjectSidebar({
   onOpenNotebookTab,
   onUpdateProjectTask,
   fileInputRef,
+  mobileOpen = false,
+  onMobileOpenChange,
 }: ProjectSidebarProps) {
   if (isLoading) {
     return (
-      <div className="w-full lg:w-72 lg:shrink-0 lg:px-2 lg:pr-3">
+      <div className="hidden xl:block xl:w-72 xl:shrink-0 xl:pr-3">
         <Card className="h-full border p-4">
           <LoadingSpinner size="sm" />
         </Card>
@@ -105,7 +110,7 @@ export function ProjectSidebar({
 
   if (!project) {
     return (
-      <div className="w-full lg:w-72 lg:shrink-0 lg:px-2 lg:pr-3">
+      <div className="hidden xl:block xl:w-72 xl:shrink-0 xl:pr-3">
         <Card className="h-full border p-4">
           <p className="text-xs text-muted-foreground">No project found</p>
         </Card>
@@ -126,46 +131,52 @@ export function ProjectSidebar({
     onDownload,
     onUploadDataset,
     onUseSampleDataset,
-    onOpenDatasetTab,
-    onOpenNotebookTab,
+    onOpenDatasetTab: () => {
+      onOpenDatasetTab();
+      onMobileOpenChange?.(false);
+    },
+    onOpenNotebookTab: () => {
+      onOpenNotebookTab();
+      onMobileOpenChange?.(false);
+    },
     onUpdateProjectTask,
     fileInputRef,
   };
 
   return (
-    <div className="w-full lg:w-72 lg:shrink-0 lg:px-2 lg:pr-3">
-      <Card className="gap-0 rounded-lg border py-0 shadow-xs lg:hidden">
-        <Accordion className="w-full">
-          <AccordionItem value="project" className="border-b-0">
-            <AccordionTrigger className="px-3 py-2 text-xs font-semibold hover:no-underline">
-              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 pr-2">
-                <span className="truncate">Project Details</span>
-                <span className="shrink-0 truncate font-mono text-[11px] font-normal tabular-nums text-muted-foreground">
-                  {project.dataset_path && datasetSummary?.summary
-                    ? `${datasetSummary.summary.rows.toLocaleString()}×${datasetSummary.summary.columns}`
-                    : "No dataset"}
-                  {notebookCount > 0 ? ` · ${notebookCount} nb` : ""}
-                </span>
-              </div>
-            </AccordionTrigger>
-            <AccordionContent className="max-h-[40vh] space-y-4 overflow-y-auto border-t px-3 pt-3 pb-3.5">
-              <ProjectDetails {...detailsProps} />
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
-      </Card>
+    <>
+      <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
+        <SheetContent
+          side="right"
+          className="flex w-[min(22rem,92vw)] flex-col gap-0 p-0 xl:hidden"
+        >
+          <SheetHeader className="border-b px-4 py-3.5 text-left">
+            <SheetTitle className="text-sm font-semibold">
+              Project Info
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              View task settings, dataset summary, and notebook actions.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 space-y-4 overflow-y-auto overscroll-y-contain p-4">
+            <ProjectDetails {...detailsProps} />
+          </div>
+        </SheetContent>
+      </Sheet>
 
-      <Card className="hidden h-full overflow-y-auto border lg:block">
-        <CardHeader className="border-b pb-3">
-          <CardTitle className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-            Project Info
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 pt-4">
-          <ProjectDetails {...detailsProps} />
-        </CardContent>
-      </Card>
-    </div>
+      <div className="hidden xl:block xl:w-72 xl:shrink-0 xl:pr-3">
+        <Card className="h-full overflow-y-auto border">
+          <CardHeader className="border-b pb-3">
+            <CardTitle className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Project Info
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 pt-4">
+            <ProjectDetails {...detailsProps} />
+          </CardContent>
+        </Card>
+      </div>
+    </>
   );
 }
 

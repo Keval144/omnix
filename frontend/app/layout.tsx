@@ -4,12 +4,12 @@ import { AppProviders } from "@/components/providers/app-providers";
 import "./globals.css";
 
 const manrope = Manrope({
-  variable: "--font-sans",
+  variable: "--font-manrope",
   subsets: ["latin"],
 });
 
 const syne = Syne({
-  variable: "--font-display",
+  variable: "--font-syne",
   subsets: ["latin"],
   weight: ["500", "600", "700", "800"],
 });

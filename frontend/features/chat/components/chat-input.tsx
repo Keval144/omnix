@@ -435,7 +435,7 @@ export function ChatInput({
   const canSendOrQueue = Boolean(value.trim()) && (!disabled || isStreaming);
 
   return (
-    <div className="bg-linear-to-t from-background via-background/95 to-transparent px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4">
+    <div className="bg-linear-to-t from-background via-background/95 to-transparent px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 md:pb-3.5">
       <form onSubmit={onSubmit} className="relative mx-auto w-full max-w-3xl">
         {/* Queued follow-up prompts */}
         {queuedPrompts.length > 0 && (
@@ -700,7 +700,7 @@ export function ChatInput({
                   }}
                   aria-label="Stop generating"
                   title="Stop generating"
-                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-background text-foreground shadow-2xs transition-all hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive active:scale-95"
+                  className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-background text-foreground shadow-2xs transition-all hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive active:scale-95 sm:h-8 sm:w-8"
                 >
                   <Square className="h-3 w-3 fill-current" />
                 </button>
@@ -710,7 +710,7 @@ export function ChatInput({
                   disabled={!canSendOrQueue}
                   aria-label="Send message"
                   title="Send message (Enter)"
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all active:scale-95 ${
+                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all active:scale-95 sm:h-8 sm:w-8 ${
                     canSendOrQueue
                       ? "cursor-pointer bg-primary text-primary-foreground shadow-xs hover:opacity-90"
                       : "cursor-not-allowed bg-muted text-muted-foreground/60"

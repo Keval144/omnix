@@ -32,6 +32,7 @@ import { Input } from "@/components/shadcn-ui/input";
 import { Label } from "@/components/shadcn-ui/label";
 import { Skeleton } from "@/components/shadcn-ui/skeleton";
 import type { Project } from "@/lib/api";
+import { prefetchProjectWorkspace } from "@/lib/hooks";
 
 interface ProjectCardProps {
   project: Project;
@@ -146,6 +147,24 @@ export function ProjectCard({
         <div className="flex items-center gap-1">
           <Link
             href={`/dashboard/chat?project_id=${project.project_id}`}
+            onPointerEnter={() =>
+              prefetchProjectWorkspace(
+                project.project_id,
+                Boolean(project.dataset_path),
+              )
+            }
+            onFocus={() =>
+              prefetchProjectWorkspace(
+                project.project_id,
+                Boolean(project.dataset_path),
+              )
+            }
+            onTouchStart={() =>
+              prefetchProjectWorkspace(
+                project.project_id,
+                Boolean(project.dataset_path),
+              )
+            }
             className="flex-1 sm:flex-none"
           >
             <Button

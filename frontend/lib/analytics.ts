@@ -33,6 +33,10 @@ export function setPostHogClient(client: PostHog | null) {
   activePostHog = client;
 }
 
+export function getPostHogClient(): PostHog | null {
+  return activePostHog;
+}
+
 export function trackEvent(name: AnalyticsEventName, props?: AnalyticsProps) {
   if (typeof window === "undefined") return;
 

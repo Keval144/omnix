@@ -282,6 +282,31 @@ export type DatasetPresignResponse = {
   expires_in: number;
 };
 
+export type ChatMessageMetadata = {
+  notebook_action?: {
+    next_version: number;
+    title: string;
+    summary: string;
+    instructions?: string | null;
+    preferences?: string[];
+    target_column?: string | null;
+    problem_type?: string | null;
+  };
+  preference_update?: {
+    added: string[];
+    removed: string[];
+  };
+  sources?: {
+    doc_id: string;
+    title: string;
+    score?: number;
+  }[];
+  project_task_updated?: {
+    target_column?: string | null;
+    problem_type?: string | null;
+  };
+};
+
 export type ChatMessageResponse = {
   message_id: string;
   session_id: string;
@@ -290,6 +315,7 @@ export type ChatMessageResponse = {
   role: "user" | "assistant";
   status?: "STREAMING" | "COMPLETED" | "FAILED" | "CANCELLED";
   content: string;
+  metadata?: ChatMessageMetadata | null;
   created_at: string;
 };
 

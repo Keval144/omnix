@@ -44,7 +44,7 @@ export function Hero() {
         </div>
 
         <p className="mt-6 text-xs leading-6 text-muted-foreground sm:text-sm">
-          15 curated ML guides | Target column picker | Version history (up to
+          18 curated ML guides | Target column picker | Version history (up to
           10)
         </p>
       </div>

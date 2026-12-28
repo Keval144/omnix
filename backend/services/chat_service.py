@@ -327,6 +327,7 @@ class ChatService:
         experiments_to_run: list[str] = []
         dataset_query_args: dict | None = None
         notebook_action_args: dict | None = None
+        assistant_metadata: dict = {}
 
         # Phase 1.5: Run RAG citation search in parallel with optional LLM tool routing.
         # Trivial greetings skip the tool-router LLM call entirely (saves 1 API round-trip).
@@ -431,6 +432,10 @@ class ChatService:
             task_note = format_project_task_for_prompt(active_target, active_problem_type)
             if task_note:
                 context = f"{context}\n\n{task_note}" if context else task_note
+            assistant_metadata["project_task_updated"] = {
+                "target_column": active_target,
+                "problem_type": active_problem_type,
+            }
             yield f"data: {json.dumps({'type': 'project_task_updated', 'target_column': active_target, 'problem_type': active_problem_type})}\n\n"
 
         # Execute save/remove project preference tools if requested.
@@ -439,6 +444,10 @@ class ChatService:
                 project_id_val, new_preferences, removed_preferences
             )
             saved_preferences = updated_prefs
+            assistant_metadata["preference_update"] = {
+                "added": new_preferences,
+                "removed": removed_preferences,
+            }
             yield f"data: {json.dumps({'type': 'preference_saved', 'preferences': new_preferences, 'removed': removed_preferences, 'all_preferences': saved_preferences})}\n\n"
 
         # Execute query_dataset tool if requested and dataset exists.
@@ -492,6 +501,7 @@ class ChatService:
                 target_column=notebook_action_args.get("target_column"),
                 problem_type=notebook_action_args.get("problem_type"),
             )
+            assistant_metadata["notebook_action"] = action_payload
             yield f"data: {json.dumps({'type': 'notebook_action', 'action': action_payload})}\n\n"
 
         preferences_context = format_preferences_for_prompt(saved_preferences) or None
@@ -510,6 +520,7 @@ class ChatService:
                 for c in citations
                 if c.get("doc_id")
             ]
+            assistant_metadata["sources"] = public_sources
             yield f"data: {json.dumps({'type': 'sources', 'sources': public_sources})}\n\n"
 
         # Phase 2: stream from LLM with zero DB connections held open.
@@ -583,6 +594,8 @@ class ChatService:
                     if persisted_msg:
                         persisted_msg.content = accumulated_content
                         persisted_msg.status = final_status
+                        if assistant_metadata:
+                            persisted_msg.metadata_json = dict(assistant_metadata)
                     else:
                         # Defensive fallback if placeholder was somehow removed
                         write_session.add(
@@ -594,6 +607,7 @@ class ChatService:
                                 role=ChatRole.ASSISTANT,
                                 status=final_status,
                                 content=accumulated_content,
+                                metadata_json=dict(assistant_metadata) if assistant_metadata else None,
                             )
                         )
 

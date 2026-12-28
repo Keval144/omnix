@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { ThemeSwitch } from "@/components/common/theme-switch";
 import { BreadcrumbNav } from "@/components/layout/breadcrumb-nav";
+import { CurrentUserProvider } from "@/components/providers/current-user-provider";
+import { Skeleton } from "@/components/shadcn-ui/skeleton";
 import { AppSidebar } from "@/features/dashboard/components/app-sidebar";
 import { auth } from "@/lib/auth";
 
@@ -15,8 +16,26 @@ export const metadata: Metadata = {
 
 function DashboardShellFallback() {
   return (
-    <div className="flex h-dvh w-full items-center justify-center bg-background">
-      <LoadingSpinner size="lg" />
+    <div className="flex h-dvh w-full bg-background">
+      <div className="hidden w-64 shrink-0 border-r bg-sidebar p-4 xl:flex xl:flex-col xl:gap-4">
+        <Skeleton className="h-8 w-28" />
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-full" />
+        <div className="mt-2 space-y-2">
+          <Skeleton className="h-7 w-full" />
+          <Skeleton className="h-7 w-4/5" />
+          <Skeleton className="h-7 w-3/4" />
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-14 shrink-0 items-center justify-between border-b px-4">
+          <Skeleton className="h-5 w-36" />
+          <Skeleton className="h-8 w-8 rounded-md" />
+        </div>
+        <div className="flex-1 p-4">
+          <Skeleton className="h-full w-full rounded-lg" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -36,34 +55,37 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
   const user = session.user;
 
   const safeUser = {
+    id: user.id,
     name: user.name ?? "",
     email: user.email ?? "",
     avatar: user.image ?? "",
   };
 
   return (
-    <AppSidebar defaultOpen={defaultOpen} user={safeUser}>
-      <div className="flex h-dvh w-full min-w-0 flex-col overflow-x-hidden bg-background">
-        <header className="flex h-16 shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)] transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-            <BreadcrumbNav />
-          </div>
+    <CurrentUserProvider user={safeUser}>
+      <AppSidebar defaultOpen={defaultOpen} user={safeUser}>
+        <div className="flex h-dvh w-full min-w-0 flex-col overflow-x-hidden bg-background">
+          <header className="flex h-14 shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)] transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+              <BreadcrumbNav />
+            </div>
 
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            <ThemeSwitch
-              variant="ghost"
-              tooltipSide="bottom"
-              tooltipAlign="end"
-            />
-          </div>
-        </header>
-        <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-3 pt-0 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-4 sm:pt-0 sm:pb-4">
-          <div className="flex flex-1 min-h-0 min-w-0 flex-col rounded-lg overflow-hidden">
-            {children}
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <ThemeSwitch
+                variant="ghost"
+                tooltipSide="bottom"
+                tooltipAlign="end"
+              />
+            </div>
+          </header>
+          <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-2 pt-0 sm:p-3 sm:pt-0 xl:p-4 xl:pt-0">
+            <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden rounded-lg">
+              {children}
+            </div>
           </div>
         </div>
-      </div>
-    </AppSidebar>
+      </AppSidebar>
+    </CurrentUserProvider>
   );
 }
 

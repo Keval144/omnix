@@ -31,6 +31,7 @@ class Project(Base):
     __table_args__ = (
         Index("ix_projects_user_id", "user_id"),
         Index("ix_projects_created_at", "created_at"),
+        Index("ix_projects_user_created", "user_id", "created_at"),
         Index("ix_projects_share_token", "share_token", unique=True),
     )
 

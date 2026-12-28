@@ -49,9 +49,39 @@ export type { ChatSessionInfo };
 function normalizeMessage(msg: ChatMessageResponse): Message {
   const role =
     typeof msg.role === "string" ? msg.role.toLowerCase() : "assistant";
+  const meta = msg.metadata ?? null;
+  const notebookAction =
+    meta?.notebook_action &&
+    typeof meta.notebook_action.next_version === "number"
+      ? meta.notebook_action
+      : undefined;
+  const preferenceUpdate =
+    meta?.preference_update &&
+    (Array.isArray(meta.preference_update.added) ||
+      Array.isArray(meta.preference_update.removed))
+      ? {
+          added: Array.isArray(meta.preference_update.added)
+            ? meta.preference_update.added
+            : [],
+          removed: Array.isArray(meta.preference_update.removed)
+            ? meta.preference_update.removed
+            : [],
+        }
+      : undefined;
+  const sources =
+    Array.isArray(meta?.sources) && meta.sources.length > 0
+      ? meta.sources.filter(
+          (s): s is MessageSource =>
+            typeof s?.doc_id === "string" && typeof s?.title === "string",
+        )
+      : undefined;
+
   return {
     ...msg,
     role: role === "user" ? "user" : "assistant",
+    ...(notebookAction ? { notebookAction } : {}),
+    ...(preferenceUpdate ? { preferenceUpdate } : {}),
+    ...(sources && sources.length > 0 ? { sources } : {}),
   };
 }
 
@@ -120,10 +150,17 @@ export function useChat(
   const [sessionInfo, setSessionInfo] = useState<ChatSessionInfo | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const isInitialLoad = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const fetchHistoryFnRef = useRef<(() => Promise<void>) | null>(null);
+
+  const retryHistory = useCallback(() => {
+    setHistoryError(null);
+    void fetchHistoryFnRef.current?.();
+  }, []);
 
   const stopGeneration = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -154,6 +191,7 @@ export function useChat(
       setSessionInfo(null);
       setCursor(null);
       setHasMore(false);
+      setHistoryError(null);
       return;
     }
 
@@ -162,6 +200,7 @@ export function useChat(
     setSessionInfo(null);
     setCursor(null);
     setHasMore(false);
+    setHistoryError(null);
 
     const historyAbortController = new AbortController();
 
@@ -193,6 +232,11 @@ export function useChat(
           return;
         }
         console.error("Failed to load chat history:", error);
+        setHistoryError(
+          error instanceof Error
+            ? error.message
+            : "Could not load chat history.",
+        );
       } finally {
         if (!historyAbortController.signal.aborted) {
           setIsLoadingHistory(false);
@@ -201,6 +245,7 @@ export function useChat(
       }
     };
 
+    fetchHistoryFnRef.current = fetchHistory;
     fetchHistory();
 
     return () => {
@@ -618,6 +663,8 @@ export function useChat(
     sessionInfo,
     isLoading,
     isLoadingHistory,
+    historyError,
+    retryHistory,
     hasMore,
     loadMore,
     sendMessage,

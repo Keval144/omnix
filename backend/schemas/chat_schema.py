@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from models.chat import ChatMessageStatus, ChatRole
 
@@ -14,7 +14,7 @@ class ChatMessageCreate(BaseModel):
 
 
 class ChatMessageResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     message_id: UUID
     session_id: UUID
@@ -23,6 +23,10 @@ class ChatMessageResponse(BaseModel):
     role: ChatRole
     status: ChatMessageStatus = ChatMessageStatus.COMPLETED
     content: str
+    metadata: dict | None = Field(
+        default=None,
+        validation_alias=AliasChoices("metadata_json", "metadata"),
+    )
     created_at: datetime
 
 

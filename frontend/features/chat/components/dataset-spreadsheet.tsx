@@ -392,6 +392,38 @@ export function DatasetSpreadsheet({
         if (requestId === refreshCounterRef.current) {
           setGrid(data);
           hasLoadedOnceRef.current = true;
+          // Prefetch next page into memory cache so pagination feels instant.
+          if (data.page < data.total_pages) {
+            const nextPage = data.page + 1;
+            const nextCacheKey = `${projectId}::${JSON.stringify({
+              page: nextPage,
+              pageSize,
+              missingOnly: missingOnly || Boolean(missingColumn),
+              missingColumn: missingColumn ?? "",
+              searchQuery,
+              searchMode,
+              columnFilters,
+              sortBy: sortBy ?? "",
+              sortDir,
+            })}`;
+            if (!getCachedRows(nextCacheKey)) {
+              void getDatasetRows(projectId, {
+                page: nextPage,
+                pageSize,
+                missingOnly: missingOnly || Boolean(missingColumn),
+                missingColumn,
+                search: searchQuery,
+                searchMode,
+                filters: columnFilters,
+                sortBy,
+                sortDir,
+              })
+                .then((nextData) => setCachedRows(nextCacheKey, nextData))
+                .catch(() => {
+                  // Best-effort prefetch
+                });
+            }
+          }
         }
       } catch (error) {
         if (requestId === refreshCounterRef.current) {
@@ -2060,7 +2092,7 @@ export function DatasetSpreadsheet({
               disabled={!grid || grid.page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               aria-label="Previous page"
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border bg-background hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border bg-background hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -2074,7 +2106,7 @@ export function DatasetSpreadsheet({
                 setPage((p) => Math.min(grid?.total_pages ?? 1, p + 1))
               }
               aria-label="Next page"
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border bg-background hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded border bg-background hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>

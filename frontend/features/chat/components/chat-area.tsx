@@ -1,18 +1,21 @@
 "use client";
 
 import {
+  AlertCircle,
   ArrowDown,
   Bot,
   ChevronDown,
   ChevronUp,
   Download,
   FlaskConical,
+  RefreshCw,
   Search,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
+import { useCurrentUser } from "@/components/providers/current-user-provider";
 import { Avatar, AvatarFallback } from "@/components/shadcn-ui/avatar";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
 import { ChatInput } from "@/features/chat/components/chat-input";
@@ -20,7 +23,6 @@ import {
   ChatMessage,
   EmptyStateWithSuggestions,
 } from "@/features/chat/components/chat-message";
-import { authClient } from "@/lib/auth/client";
 import type { Message, NotebookAction } from "@/lib/hooks";
 
 function formatConversationMarkdown(
@@ -59,6 +61,8 @@ export function ChatArea({
   onSubmit,
   isLoading,
   isLoadingHistory,
+  historyError,
+  onRetryHistory,
   hasMore,
   messages,
   hasDataset,
@@ -83,6 +87,8 @@ export function ChatArea({
   onSubmit: (e: React.FormEvent) => void;
   isLoading: boolean;
   isLoadingHistory: boolean;
+  historyError?: string | null;
+  onRetryHistory?: () => void;
   hasMore: boolean;
   messages: Message[];
   hasDataset: boolean;
@@ -102,9 +108,9 @@ export function ChatArea({
   onEditQueued?: (index: number) => void;
   projectName?: string;
 }) {
-  const { data: session } = authClient.useSession();
-  const userImage = session?.user?.image ?? undefined;
-  const userLabel = session?.user?.name || session?.user?.email || "";
+  const currentUser = useCurrentUser();
+  const userImage = currentUser?.avatar || undefined;
+  const userLabel = currentUser?.name || currentUser?.email || "";
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -315,7 +321,7 @@ export function ChatArea({
       )}
 
       <ScrollArea
-        className="min-h-0 flex-1 px-4 pt-5 pb-2 sm:px-6"
+        className="min-h-0 flex-1 overscroll-y-contain px-4 pt-5 pb-2 sm:px-6"
         viewportRef={scrollContainerRef}
       >
         <div
@@ -325,7 +331,27 @@ export function ChatArea({
           aria-label="AI conversation messages"
           className="mx-auto flex w-full max-w-3xl flex-col gap-7 pb-4"
         >
-          {isLoadingHistory && messages.length === 0 ? (
+          {historyError && messages.length === 0 ? (
+            <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-xl border border-destructive/35 bg-destructive/10 p-6 text-center">
+              <AlertCircle className="h-6 w-6 text-destructive" />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-foreground">
+                  Couldn&apos;t load conversation history
+                </p>
+                <p className="text-xs text-muted-foreground">{historyError}</p>
+              </div>
+              {onRetryHistory && (
+                <button
+                  type="button"
+                  onClick={onRetryHistory}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : isLoadingHistory && messages.length === 0 ? (
             <LoadingSpinner />
           ) : messages.length === 0 ? (
             <EmptyStateWithSuggestions

@@ -132,7 +132,7 @@ export const ChatMessage = memo(function ChatMessage({
                 onClick={() => onEditMessage(message.content)}
                 aria-label="Edit and resend message"
                 title="Load into composer to edit"
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 opacity-100 transition-opacity hover:bg-muted hover:text-foreground lg:px-1 lg:py-0.5 lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
               >
                 <Pencil className="h-3 w-3" />
                 Edit
@@ -143,7 +143,7 @@ export const ChatMessage = memo(function ChatMessage({
                 type="button"
                 onClick={handleCopyMessage}
                 aria-label="Copy message"
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 opacity-100 transition-opacity hover:bg-muted hover:text-foreground lg:px-1 lg:py-0.5 lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
               >
                 {copied ? (
                   <>
@@ -321,7 +321,7 @@ export const ChatMessage = memo(function ChatMessage({
           className={`flex items-center gap-2 pt-0.5 text-[10.5px] text-muted-foreground/75 transition-opacity ${
             isFailed || isCancelled
               ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+              : "opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100"
           }`}
         >
           {message.content && (

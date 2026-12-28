@@ -13,6 +13,7 @@ import {
   FileCode2,
   Filter,
   Globe,
+  Info,
   Loader2,
   Lock,
   MessageSquare,
@@ -70,25 +71,34 @@ const TabLoadingFallback = () => (
   </div>
 );
 
+const preloadDatasetInspector = () =>
+  import("@/features/chat/components/dataset-inspector");
+const preloadEdaView = () => import("@/features/chat/components/eda-view");
+const preloadNotebookViewer = () =>
+  import("@/features/chat/components/notebook-viewer");
+
+let pyodidePreconnected = false;
+function preconnectPyodideCdn() {
+  if (pyodidePreconnected || typeof document === "undefined") return;
+  pyodidePreconnected = true;
+  const link = document.createElement("link");
+  link.rel = "preconnect";
+  link.href = "https://cdn.jsdelivr.net";
+  link.crossOrigin = "anonymous";
+  document.head.appendChild(link);
+}
+
 const DatasetInspector = dynamic(
-  () =>
-    import("@/features/chat/components/dataset-inspector").then(
-      (mod) => mod.DatasetInspector,
-    ),
+  () => preloadDatasetInspector().then((mod) => mod.DatasetInspector),
   { loading: TabLoadingFallback },
 );
 
-const EdaView = dynamic(
-  () =>
-    import("@/features/chat/components/eda-view").then((mod) => mod.EdaView),
-  { loading: TabLoadingFallback },
-);
+const EdaView = dynamic(() => preloadEdaView().then((mod) => mod.EdaView), {
+  loading: TabLoadingFallback,
+});
 
 const NotebookViewer = dynamic(
-  () =>
-    import("@/features/chat/components/notebook-viewer").then(
-      (mod) => mod.NotebookViewer,
-    ),
+  () => preloadNotebookViewer().then((mod) => mod.NotebookViewer),
   { loading: TabLoadingFallback },
 );
 
@@ -113,6 +123,8 @@ export function ChatPageView() {
     messages,
     isLoading,
     isLoadingHistory,
+    historyError,
+    retryHistory,
     hasMore,
     loadMore,
     sendMessage,
@@ -146,6 +158,7 @@ export function ChatPageView() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
   const [splitView, setSplitView] = useState(false);
   const [splitRatio, setSplitRatio] = useState(44);
+  const [isProjectInfoOpen, setIsProjectInfoOpen] = useState(false);
   const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
   const [isUpdatingShare, setIsUpdatingShare] = useState(false);
   const [copiedShareUrl, setCopiedShareUrl] = useState(false);
@@ -602,6 +615,32 @@ export function ChatPageView() {
     ]);
   }, [projectId, splitView, hasDataset, notebooks.length]);
 
+  useEffect(() => {
+    if (!hasDataset || typeof window === "undefined") return;
+    const conn = (
+      navigator as Navigator & { connection?: { saveData?: boolean } }
+    ).connection;
+    if (conn?.saveData) return;
+
+    let idleId: number | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const warm = () => {
+      void preloadDatasetInspector();
+      void preloadNotebookViewer();
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      idleId = window.requestIdleCallback(warm, { timeout: 3000 });
+    } else {
+      timeoutId = setTimeout(warm, 1800);
+    }
+    return () => {
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
+  }, [hasDataset]);
+
   if (!projectId) {
     return (
       <EmptyState
@@ -654,8 +693,17 @@ export function ChatPageView() {
     setIsGenerateDialogOpen(true);
   };
 
+  const handlePrefetchTab = (tab: WorkspaceTab) => {
+    if (tab === "dataset") void preloadDatasetInspector();
+    if (tab === "eda") void preloadEdaView();
+    if (tab === "notebook") {
+      void preloadNotebookViewer();
+      preconnectPyodideCdn();
+    }
+  };
+
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-4 overflow-hidden py-2 pt-4 pb-[env(safe-area-inset-bottom)] lg:flex-row lg:gap-0">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden pt-2 xl:flex-row xl:pt-3">
       <ProjectSidebar
         project={project}
         sessionInfo={sessionInfo}
@@ -672,6 +720,8 @@ export function ChatPageView() {
         onUseSampleDataset={handleUseSampleDataset}
         onOpenDatasetTab={() => setActiveTab("dataset")}
         onOpenNotebookTab={() => setActiveTab("notebook")}
+        mobileOpen={isProjectInfoOpen}
+        onMobileOpenChange={setIsProjectInfoOpen}
         onUpdateProjectTask={async (updates) => {
           if (!projectId) return;
           try {
@@ -686,16 +736,16 @@ export function ChatPageView() {
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-background shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="rounded-full bg-primary/10 p-1.5 text-primary">
+        <div className="flex h-13 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-3 sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="hidden shrink-0 rounded-full bg-primary/10 p-1.5 text-primary sm:flex">
               <Bot className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <h2 className="truncate text-sm font-semibold tracking-tight">
                 {project?.metadata?.name || "Project Workspace"}
               </h2>
-              <p className="truncate text-[11px] text-muted-foreground">
+              <p className="hidden truncate text-[11px] text-muted-foreground sm:block">
                 {hasDataset
                   ? project?.dataset_file_name || "Dataset ready"
                   : "Upload or pick a sample dataset to begin"}
@@ -703,7 +753,7 @@ export function ChatPageView() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <div
               role="tablist"
               aria-label="Workspace views"
@@ -718,19 +768,22 @@ export function ChatPageView() {
               <WorkspaceTabButton
                 active={activeTab === "dataset"}
                 onClick={() => setActiveTab("dataset")}
+                onPrefetch={() => handlePrefetchTab("dataset")}
                 icon={Database}
-                label="Dataset"
+                label="Data"
                 badge={colCount ? `${colCount}` : undefined}
               />
               <WorkspaceTabButton
                 active={activeTab === "eda"}
                 onClick={() => setActiveTab("eda")}
+                onPrefetch={() => handlePrefetchTab("eda")}
                 icon={BarChart3}
                 label="EDA"
               />
               <WorkspaceTabButton
                 active={activeTab === "notebook"}
                 onClick={() => setActiveTab("notebook")}
+                onPrefetch={() => handlePrefetchTab("notebook")}
                 icon={FileCode2}
                 label="Notebook"
                 badge={notebooks.length > 0 ? `${notebooks.length}` : undefined}
@@ -750,7 +803,7 @@ export function ChatPageView() {
                 }}
                 aria-pressed={splitView}
                 title="Toggle resizable split-pane view"
-                className={`hidden shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition-colors lg:inline-flex ${
+                className={`hidden shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition-colors xl:inline-flex ${
                   splitView
                     ? "bg-primary/15 text-primary"
                     : "text-muted-foreground hover:text-foreground"
@@ -762,9 +815,21 @@ export function ChatPageView() {
             </div>
 
             <Button
+              variant="outline"
+              size="sm"
+              className="h-9 shrink-0 cursor-pointer gap-1.5 px-2.5 text-xs sm:h-8 xl:hidden"
+              onClick={() => setIsProjectInfoOpen(true)}
+              aria-label="Open project info"
+              title="Project info, dataset & notebook actions"
+            >
+              <Info className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Info</span>
+            </Button>
+
+            <Button
               variant={project?.is_public ? "default" : "outline"}
               size="sm"
-              className="h-8 shrink-0 cursor-pointer gap-1.5 text-xs"
+              className="h-9 shrink-0 cursor-pointer gap-1.5 px-2.5 text-xs sm:h-8"
               onClick={() => setIsShareDialogOpen(true)}
               title={
                 project?.is_public
@@ -777,14 +842,16 @@ export function ChatPageView() {
               ) : (
                 <Share2 className="h-3.5 w-3.5" />
               )}
-              <span>{project?.is_public ? "Shared" : "Share"}</span>
+              <span className="hidden sm:inline">
+                {project?.is_public ? "Shared" : "Share"}
+              </span>
             </Button>
           </div>
         </div>
 
         <div
           ref={workspaceBodyRef}
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden xl:flex-row"
         >
           {(activeTab === "chat" || splitView) && (
             <div
@@ -797,6 +864,8 @@ export function ChatPageView() {
                 onSubmit={handleSend}
                 isLoading={isLoading}
                 isLoadingHistory={isLoadingHistory}
+                historyError={historyError}
+                onRetryHistory={retryHistory}
                 hasMore={hasMore}
                 messages={messages}
                 hasDataset={hasDataset}
@@ -862,7 +931,7 @@ export function ChatPageView() {
                   setSplitRatio((r) => Math.min(75, r + 3));
                 }
               }}
-              className="group relative hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center border-x bg-border/30 transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none lg:flex"
+              className="group relative hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center border-x bg-border/30 transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none xl:flex"
             >
               <span className="h-10 w-0.5 rounded-full bg-muted-foreground/40 transition-colors group-hover:bg-primary" />
             </button>
@@ -1083,9 +1152,10 @@ export function ChatPageView() {
         </DialogContent>
       </Dialog>
       {/* Mobile sticky thumb-zone tab bar */}
-      <nav
+      <div
+        role="tablist"
         aria-label="Mobile workspace views"
-        className="grid shrink-0 grid-cols-4 gap-1 border-t bg-background/95 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-xs md:hidden"
+        className="mt-2 grid shrink-0 grid-cols-4 gap-1 rounded-lg border bg-background/95 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-xs md:hidden"
       >
         <MobileWorkspaceTabButton
           active={activeTab === "chat"}
@@ -1096,6 +1166,7 @@ export function ChatPageView() {
         <MobileWorkspaceTabButton
           active={activeTab === "dataset"}
           onClick={() => setActiveTab("dataset")}
+          onPrefetch={() => handlePrefetchTab("dataset")}
           icon={Database}
           label="Data"
           badge={colCount ? `${colCount}` : undefined}
@@ -1103,17 +1174,19 @@ export function ChatPageView() {
         <MobileWorkspaceTabButton
           active={activeTab === "eda"}
           onClick={() => setActiveTab("eda")}
+          onPrefetch={() => handlePrefetchTab("eda")}
           icon={BarChart3}
           label="EDA"
         />
         <MobileWorkspaceTabButton
           active={activeTab === "notebook"}
           onClick={() => setActiveTab("notebook")}
+          onPrefetch={() => handlePrefetchTab("notebook")}
           icon={FileCode2}
           label="Notebook"
           badge={notebooks.length > 0 ? `${notebooks.length}` : undefined}
         />
-      </nav>
+      </div>
     </div>
   );
 }
@@ -1121,12 +1194,14 @@ export function ChatPageView() {
 function WorkspaceTabButton({
   active,
   onClick,
+  onPrefetch,
   icon: Icon,
   label,
   badge,
 }: {
   active: boolean;
   onClick: () => void;
+  onPrefetch?: () => void;
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   badge?: string;
@@ -1137,6 +1212,8 @@ function WorkspaceTabButton({
       role="tab"
       aria-selected={active}
       onClick={onClick}
+      onPointerEnter={onPrefetch}
+      onFocus={onPrefetch}
       className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 font-medium transition-colors ${
         active
           ? "bg-background text-foreground shadow-xs"
@@ -1146,7 +1223,7 @@ function WorkspaceTabButton({
       <Icon className="h-3.5 w-3.5" />
       <span>{label}</span>
       {badge && (
-        <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+        <span className="hidden rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary xl:inline-block">
           {badge}
         </span>
       )}
@@ -1157,12 +1234,14 @@ function WorkspaceTabButton({
 function MobileWorkspaceTabButton({
   active,
   onClick,
+  onPrefetch,
   icon: Icon,
   label,
   badge,
 }: {
   active: boolean;
   onClick: () => void;
+  onPrefetch?: () => void;
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   badge?: string;
@@ -1170,8 +1249,11 @@ function MobileWorkspaceTabButton({
   return (
     <button
       type="button"
+      role="tab"
+      aria-selected={active}
       onClick={onClick}
-      aria-current={active ? "page" : undefined}
+      onPointerEnter={onPrefetch}
+      onTouchStart={onPrefetch}
       className={`relative flex min-h-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10.5px] font-medium transition-colors ${
         active
           ? "bg-primary/12 text-primary"

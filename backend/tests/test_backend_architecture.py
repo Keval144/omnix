@@ -1157,3 +1157,77 @@ async def test_p2_p3_share_export_heal_rag_and_ready(db_session_factory, seeded_
             assert heal_res.json()["patched_source"] == "x = 2\nprint(x)"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_persists_widgets_across_history_reload(db_session_factory, seeded_project):
+    """Ensure notebook_action, preference_update, and sources survive refresh via GET /chat/history."""
+    from schemas.chat_schema import ChatMessagePage
+
+    async def _fake_tools(**kwargs):
+        return {
+            "tool_calls": [
+                {
+                    "name": "save_notebook_preference",
+                    "arguments": {"preference": "Use XGBoost with 5-fold CV"},
+                },
+                {
+                    "name": "propose_notebook_generation",
+                    "arguments": {"summary": "Includes XGBoost + 5-fold CV"},
+                },
+            ]
+        }
+
+    async def _fake_stream(**kwargs):
+        yield "I saved your preference and prepared Notebook v1."
+
+    async def _override_db():
+        async with db_session_factory() as s:
+            yield s
+
+    async def _override_user():
+        return AuthenticatedUser(user_id=seeded_project.user_id, email="u1@example.com", claims={})
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
+    try:
+        with (
+            patch("services.chat_service.SessionLocal", db_session_factory),
+            patch("services.chat_service.IFlowClient.generate_with_tools_async", new=AsyncMock(side_effect=_fake_tools)),
+            patch("services.chat_service.IFlowClient.generate_stream_async", new=_fake_stream),
+            patch(
+                "services.chat_service.search_guide_citations",
+                return_value=[{"doc_id": "guide-1", "title": "Model Training", "score": 0.91}],
+            ),
+            patch("services.chat_service.invalidate_chat_cache", new=AsyncMock()),
+            patch("utils.chat_cache.get_cached_project_messages", new=AsyncMock(return_value=None)),
+            patch("utils.chat_cache.set_cached_project_messages", new=AsyncMock()),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                stream_res = await client.post(
+                    "/chat/message/stream",
+                    json={
+                        "project_id": str(seeded_project.project_id),
+                        "content": "Add XGBoost with 5-fold CV and generate a notebook",
+                    },
+                )
+                assert stream_res.status_code == 200
+                assert "notebook_action" in stream_res.text
+                assert "preference_saved" in stream_res.text
+
+                history_res = await client.get(
+                    f"/chat/history?project_id={seeded_project.project_id}&limit=20"
+                )
+                assert history_res.status_code == 200
+                payload = history_res.json()
+                # Confirm Redis JSON round-trip preserves metadata via AliasChoices
+                rehydrated = ChatMessagePage(**payload)
+                assistant_items = [m for m in rehydrated.items if m.role == ChatRole.ASSISTANT]
+                assert len(assistant_items) == 1
+                meta = assistant_items[0].metadata
+                assert meta is not None
+                assert meta["notebook_action"]["next_version"] == 1
+                assert "Use XGBoost with 5-fold CV" in meta["preference_update"]["added"]
+                assert meta["sources"][0]["doc_id"] == "guide-1"
+    finally:
+        app.dependency_overrides.clear()

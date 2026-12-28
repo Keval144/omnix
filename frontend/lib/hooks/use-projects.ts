@@ -1,4 +1,4 @@
-import useSWR, { mutate } from "swr";
+import useSWR, { mutate, preload } from "swr";
 import {
   authenticatedFetch,
   authenticatedJsonFetch,
@@ -202,6 +202,31 @@ export function useProjectNotebooks(projectId: string | null) {
     error,
     refresh: () => projectId && mutate(`project-notebooks-${projectId}`),
   };
+}
+
+const prefetchedProjectIds = new Set<string>();
+
+/** Warm SWR cache for a project workspace on link hover/focus/touch. */
+export function prefetchProjectWorkspace(
+  projectId: string,
+  hasDataset = false,
+) {
+  if (!projectId || prefetchedProjectIds.has(projectId)) return;
+  prefetchedProjectIds.add(projectId);
+  void preload(`project-${projectId}`, () =>
+    authenticatedJsonFetch<Project>(`/projects/${projectId}`),
+  );
+  void preload(`project-notebooks-${projectId}`, () =>
+    getProjectNotebooks(projectId),
+  );
+  if (hasDataset) {
+    void preload(`dataset-summary-${projectId}`, () =>
+      getDatasetSummary(projectId),
+    );
+  }
+  window.setTimeout(() => {
+    prefetchedProjectIds.delete(projectId);
+  }, 30_000);
 }
 
 export async function generateNotebookAction(
