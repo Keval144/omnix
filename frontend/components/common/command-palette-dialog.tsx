@@ -2,6 +2,7 @@
 
 import {
   BookOpen,
+  Command,
   Globe2,
   Home,
   LayoutDashboard,
@@ -11,7 +12,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -19,14 +20,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/shadcn-ui/dialog";
+import {
+  type CommandPaletteAction,
+  type CommandPaletteGroup,
+  useCommandActions,
+} from "@/lib/command-actions";
 
-interface CommandItem {
-  id: string;
-  label: string;
-  description?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  action: () => void;
-}
+const GROUP_ORDER: CommandPaletteGroup[] = [
+  "Workspace",
+  "Dataset",
+  "Notebook",
+  "Navigation",
+  "Preferences",
+];
 
 export function CommandPaletteDialog({
   open,
@@ -37,14 +43,25 @@ export function CommandPaletteDialog({
 }) {
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
+  const dynamicActions = useCommandActions();
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
-  const items = useMemo<CommandItem[]>(
-    () => [
+  useEffect(() => {
+    if (!open) return;
+    setActiveIndex(0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [open]);
+
+  const items = useMemo<CommandPaletteAction[]>(() => {
+    const baseItems: CommandPaletteAction[] = [
       {
         id: "dashboard",
         label: "Go to Dashboard",
         description: "Manage projects and upload datasets",
+        group: "Navigation",
         icon: LayoutDashboard,
         action: () => router.push("/dashboard"),
       },
@@ -52,6 +69,7 @@ export function CommandPaletteDialog({
         id: "gallery",
         label: "Open Notebook Gallery",
         description: "Browse public notebooks & starter pipelines",
+        group: "Navigation",
         icon: Globe2,
         action: () => router.push("/gallery"),
       },
@@ -59,6 +77,7 @@ export function CommandPaletteDialog({
         id: "how-it-works",
         label: "How It Works",
         description: "See the Omnix workflow and architecture",
+        group: "Navigation",
         icon: BookOpen,
         action: () => router.push("/how-it-works"),
       },
@@ -66,6 +85,7 @@ export function CommandPaletteDialog({
         id: "home",
         label: "Go to Home",
         description: "Return to landing page",
+        group: "Navigation",
         icon: Home,
         action: () => router.push("/"),
       },
@@ -76,12 +96,19 @@ export function CommandPaletteDialog({
             ? "Switch to Light Mode"
             : "Switch to Dark Mode",
         description: "Toggle color theme",
+        group: "Preferences",
         icon: resolvedTheme === "dark" ? Sun : Moon,
         action: () => setTheme(resolvedTheme === "dark" ? "light" : "dark"),
       },
-    ],
-    [resolvedTheme, router, setTheme],
-  );
+    ];
+
+    const combined = [...dynamicActions, ...baseItems];
+    return combined.sort((a, b) => {
+      const ga = GROUP_ORDER.indexOf(a.group ?? "Navigation");
+      const gb = GROUP_ORDER.indexOf(b.group ?? "Navigation");
+      return ga - gb;
+    });
+  }, [dynamicActions, resolvedTheme, router, setTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -89,9 +116,28 @@ export function CommandPaletteDialog({
     return items.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
-        item.description?.toLowerCase().includes(q),
+        item.description?.toLowerCase().includes(q) ||
+        item.group?.toLowerCase().includes(q),
     );
   }, [items, query]);
+
+  const safeActiveIndex =
+    filtered.length > 0 && activeIndex < filtered.length ? activeIndex : 0;
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(
+      `[data-cmd-idx="${safeActiveIndex}"]`,
+    );
+    el?.scrollIntoView({ block: "nearest" });
+  }, [open, safeActiveIndex]);
+
+  const runItem = (item: CommandPaletteAction | undefined) => {
+    if (!item || item.disabled) return;
+    onOpenChange(false);
+    setQuery("");
+    item.action();
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -99,16 +145,35 @@ export function CommandPaletteDialog({
         <DialogHeader className="sr-only">
           <DialogTitle>Command Palette</DialogTitle>
           <DialogDescription>
-            Quickly navigate Omnix pages or toggle theme.
+            Quickly switch workspace tabs, filter data, run notebook cells,
+            download exports, or toggle theme.
           </DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2 border-b px-3 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <input
-            autoFocus
+            ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type a command or page..."
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={(e) => {
+              if (filtered.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev + 1) % filtered.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIndex(
+                  (prev) => (prev - 1 + filtered.length) % filtered.length,
+                );
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                runItem(filtered[safeActiveIndex]);
+              }
+            }}
+            placeholder="Type a command, tab, or action..."
             aria-label="Search commands"
             className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
@@ -116,38 +181,64 @@ export function CommandPaletteDialog({
             ESC
           </kbd>
         </div>
-        <div className="max-h-72 overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <p className="px-3 py-6 text-center text-xs text-muted-foreground">
               No matching commands found.
             </p>
           ) : (
-            filtered.map((item) => {
-              const Icon = item.icon;
+            filtered.map((item, idx) => {
+              const Icon = item.icon ?? Command;
+              const prevGroup = idx > 0 ? filtered[idx - 1]?.group : undefined;
+              const showHeader = item.group && item.group !== prevGroup;
+              const isSelected = idx === safeActiveIndex;
+
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    item.action();
-                    onOpenChange(false);
-                    setQuery("");
-                  }}
-                  className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none"
-                >
-                  <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <div className="font-medium">{item.label}</div>
-                    {item.description && (
-                      <div className="truncate text-xs text-muted-foreground">
-                        {item.description}
+                <div key={item.id}>
+                  {showHeader && (
+                    <div className="mt-1.5 px-2.5 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground/75 uppercase first:mt-0">
+                      {item.group}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-cmd-idx={idx}
+                    disabled={item.disabled}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => runItem(item)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none ${
+                      item.disabled
+                        ? "cursor-not-allowed opacity-45"
+                        : isSelected
+                          ? "cursor-pointer bg-accent text-accent-foreground"
+                          : "cursor-pointer hover:bg-accent hover:text-accent-foreground"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{item.label}</div>
+                        {item.description && (
+                          <div className="truncate text-xs text-muted-foreground">
+                            {item.description}
+                          </div>
+                        )}
                       </div>
+                    </div>
+                    {item.shortcut && (
+                      <kbd className="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {item.shortcut}
+                      </kbd>
                     )}
-                  </div>
-                </button>
+                  </button>
+                </div>
               );
             })
           )}
+        </div>
+        <div className="flex items-center justify-between border-t bg-muted/25 px-3 py-1.5 text-[10px] text-muted-foreground">
+          <span>↑↓ navigate · ↵ run · esc close</span>
+          <span>⌘/Ctrl + K</span>
         </div>
       </DialogContent>
     </Dialog>

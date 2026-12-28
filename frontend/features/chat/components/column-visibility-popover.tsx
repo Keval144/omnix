@@ -14,6 +14,7 @@ export function ColumnVisibilityPopover({
   onToggleColumn,
   onShowAll,
   onHideOthers,
+  externalOpenSignal,
 }: {
   columns: string[];
   columnTypes: Record<string, string>;
@@ -23,6 +24,7 @@ export function ColumnVisibilityPopover({
   onToggleColumn: (column: string) => void;
   onShowAll: () => void;
   onHideOthers: (keepColumn: string) => void;
+  externalOpenSignal?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(
@@ -46,11 +48,7 @@ export function ColumnVisibilityPopover({
       .filter(({ col }) => !q || col.toLowerCase().includes(q));
   }, [columns, search]);
 
-  const toggleOpen = () => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
+  const openAtTrigger = () => {
     setSearch("");
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
@@ -72,6 +70,45 @@ export function ColumnVisibilityPopover({
     }
     setOpen(true);
   };
+
+  const toggleOpen = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    openAtTrigger();
+  };
+
+  const lastOpenSignalRef = useRef(externalOpenSignal ?? 0);
+  useEffect(() => {
+    if (
+      externalOpenSignal &&
+      externalOpenSignal !== lastOpenSignalRef.current &&
+      columns.length > 0
+    ) {
+      lastOpenSignalRef.current = externalOpenSignal;
+      setSearch("");
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (rect) {
+        const popoverWidth = 280;
+        const left = Math.max(
+          8,
+          Math.min(
+            rect.right - popoverWidth,
+            window.innerWidth - popoverWidth - 8,
+          ),
+        );
+        const estimatedHeight = 360;
+        const top =
+          rect.bottom + 6 + estimatedHeight > window.innerHeight &&
+          rect.top > estimatedHeight
+            ? Math.max(8, rect.top - estimatedHeight - 6)
+            : Math.min(window.innerHeight - 16, rect.bottom + 6);
+        setCoords({ top, left });
+      }
+      setOpen(true);
+    }
+  }, [externalOpenSignal, columns.length]);
 
   useEffect(() => {
     if (!open) return;

@@ -255,6 +255,7 @@ export function ChatInput({
 }) {
   const [shortcutLabel, setShortcutLabel] = useState("Ctrl+K");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [cursorPos, setCursorPos] = useState<number>(value.length);
   const menuListRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -306,19 +307,27 @@ export function ChatInput({
     );
   }, [slashQuery]);
 
-  // Detect active @column mention token at end of input
-  const mentionMatch = useMemo(() => {
+  // Detect active @column mention token immediately before the cursor (works mid-sentence too).
+  const mentionContext = useMemo(() => {
     if (slashQuery !== null || columns.length === 0) return null;
-    const m = /(?:^|\s)@([A-Za-z0-9_.-]*)$/.exec(value);
-    return m ? m[1].toLowerCase() : null;
-  }, [value, slashQuery, columns.length]);
+    const safePos = Math.min(cursorPos, value.length);
+    const beforeCursor = value.slice(0, safePos);
+    const m = /(?:^|[\s(,[{])@([A-Za-z0-9_.-]*)$/.exec(beforeCursor);
+    if (!m) return null;
+    const query = m[1];
+    return {
+      query: query.toLowerCase(),
+      start: safePos - query.length - 1,
+      end: safePos,
+    };
+  }, [value, cursorPos, slashQuery, columns.length]);
 
   const matchedColumns = useMemo(() => {
-    if (mentionMatch === null) return [];
+    if (!mentionContext) return [];
     return columns
-      .filter((col) => col.toLowerCase().includes(mentionMatch))
+      .filter((col) => col.toLowerCase().includes(mentionContext.query))
       .slice(0, 8);
-  }, [columns, mentionMatch]);
+  }, [columns, mentionContext]);
 
   const menuOpen = matchedSlashCommands.length > 0 || matchedColumns.length > 0;
   const menuMode = matchedSlashCommands.length > 0 ? "slash" : "mention";
@@ -343,10 +352,22 @@ export function ChatInput({
   };
 
   const applyColumnMention = (col: string) => {
-    const next = value.replace(/@([A-Za-z0-9_.-]*)$/, `@${col} `);
+    if (!mentionContext) return;
+    const insert = `@${col} `;
+    const next =
+      value.slice(0, mentionContext.start) +
+      insert +
+      value.slice(mentionContext.end);
+    const nextPos = mentionContext.start + insert.length;
     onChange(next);
-    inputRef.current?.focus();
-    window.setTimeout(() => resizeTextarea(inputRef.current), 0);
+    setCursorPos(nextPos);
+    window.setTimeout(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextPos, nextPos);
+      resizeTextarea(el);
+    }, 0);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -376,8 +397,12 @@ export function ChatInput({
         e.preventDefault();
         if (menuMode === "slash") {
           onChange("");
-        } else {
-          onChange(value.replace(/@([A-Za-z0-9_.-]*)$/, ""));
+        } else if (mentionContext) {
+          const next =
+            value.slice(0, mentionContext.start) +
+            value.slice(mentionContext.end);
+          onChange(next);
+          setCursorPos(mentionContext.start);
         }
         return;
       }
@@ -559,14 +584,21 @@ export function ChatInput({
             value={value}
             onChange={(e) => {
               onChange(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
               resizeTextarea(e.target);
             }}
+            onClick={(e) =>
+              setCursorPos(e.currentTarget.selectionStart ?? value.length)
+            }
+            onKeyUp={(e) =>
+              setCursorPos(e.currentTarget.selectionStart ?? value.length)
+            }
             onKeyDown={handleKeyDown}
             rows={1}
             placeholder={
               isStreaming
                 ? "Type to queue your next prompt..."
-                : "Ask anything... try /quiz, /formula, or @column"
+                : "Ask anything... try /eda, /leakage, /features, /notebook, or @column"
             }
             aria-label="Message Omnix"
             disabled={disabled && !isStreaming}

@@ -54,6 +54,10 @@ import {
   type NotebookDetailResponse,
   type NotebookResponse,
 } from "@/lib/api";
+import {
+  consumePendingNotebookCommand,
+  type NotebookCommandName,
+} from "@/lib/command-actions";
 import { handleApiError } from "@/lib/errors";
 import { downloadNotebookVersion } from "@/lib/hooks";
 import {
@@ -1090,6 +1094,67 @@ export function NotebookViewer({
   };
 
   const hasAnyResults = Object.keys(cellResults).length > 0;
+
+  // Keep latest handlers in refs for Command Palette cross-tab triggers.
+  const commandHandlersRef = useRef({
+    runAll: handleRunAll,
+    download: handleDownloadActive,
+    exportPy: handleExportPy,
+    hasDetail: Boolean(detail),
+    isRunningAll,
+  });
+  commandHandlersRef.current = {
+    runAll: handleRunAll,
+    download: handleDownloadActive,
+    exportPy: handleExportPy,
+    hasDetail: Boolean(detail),
+    isRunningAll,
+  };
+
+  useEffect(() => {
+    const execute = (command: NotebookCommandName) => {
+      const h = commandHandlersRef.current;
+      if (!h.hasDetail) return;
+      if (command === "run-all") {
+        if (!h.isRunningAll) void h.runAll();
+      } else if (command === "download-ipynb") {
+        void h.download();
+      } else if (command === "export-py") {
+        void h.exportPy();
+      }
+    };
+
+    const onCommand = (e: Event) => {
+      const detailObj = (e as CustomEvent<{ command?: NotebookCommandName }>)
+        .detail;
+      if (detailObj?.command) {
+        execute(detailObj.command);
+      }
+    };
+
+    window.addEventListener("omnix:notebook-command", onCommand);
+    if (commandHandlersRef.current.hasDetail) {
+      const pending = consumePendingNotebookCommand();
+      if (pending) execute(pending);
+    }
+    return () => {
+      window.removeEventListener("omnix:notebook-command", onCommand);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!detail) return;
+    const pending = consumePendingNotebookCommand();
+    if (!pending) return;
+    const h = commandHandlersRef.current;
+    if (pending === "run-all") {
+      if (!h.isRunningAll) void h.runAll();
+    } else if (pending === "download-ipynb") {
+      void h.download();
+    } else if (pending === "export-py") {
+      void h.exportPy();
+    }
+  }, [detail]);
 
   if (isLoadingList) {
     return (

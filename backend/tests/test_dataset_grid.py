@@ -233,3 +233,80 @@ def test_column_filters_text_numeric_and_search_modes(tmp_path):
 
     with pytest.raises(ValueError, match="Unsupported filter operator"):
         read_dataset_rows(csv_path, column_filters=[{"column": "age", "op": "eval_hack", "value": "1"}])
+
+
+@pytest.mark.asyncio
+async def test_dataset_edit_backup_revert_and_cleanup(tmp_path):
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from uuid import uuid4
+
+    from models.dataset import Dataset, DatasetStatus
+    from services.dataset_service import DatasetService
+    from utils.storage import ORIGINAL_BACKUP_SUFFIX, delete_storage_object
+
+    storage_root = tmp_path / "storage"
+    user_dir = storage_root / "datasets" / "u1" / "proj"
+    user_dir.mkdir(parents=True)
+    csv_file = user_dir / "data.csv"
+    original_csv = "id,name,age\n1,Alice,30\n2,Bob,25\n"
+    csv_file.write_text(original_csv, encoding="utf-8")
+
+    dataset = Dataset(
+        dataset_id=uuid4(),
+        project_id=uuid4(),
+        file_name="data.csv",
+        file_path="/datasets/u1/proj/data.csv",
+        file_size=len(original_csv),
+        file_type="csv",
+        summary={"rows": 2, "columns": 3, "column_names": ["id", "name", "age"]},
+        status=DatasetStatus.READY,
+        uploaded_at=datetime.now(timezone.utc),
+    )
+
+    mock_session = MagicMock()
+    mock_session.commit = AsyncMock()
+    mock_session.refresh = AsyncMock()
+
+    svc = DatasetService(mock_session)
+    with patch("utils.storage.get_settings") as mock_settings:
+        mock_settings.return_value.storage_root = storage_root
+        mock_settings.return_value.is_s3_configured = False
+
+        with (
+            patch.object(svc, "get_latest_dataset_for_download", new=AsyncMock(return_value=dataset)),
+            patch("services.dataset_service.invalidate_dataset_cache", new=AsyncMock()),
+        ):
+            assert svc._can_revert_dataset(dataset, "u1") is False
+
+            edit_res = await svc.edit_dataset(
+                project_id=dataset.project_id,
+                user_id="u1",
+                edits=[{"row_index": 0, "column": "name", "value": "Alicia"}],
+                delete_rows=[],
+                add_rows=[],
+            )
+            assert edit_res["can_revert"] is True
+            assert (user_dir / f"data.csv{ORIGINAL_BACKUP_SUFFIX}").exists()
+            assert "Alicia" in csv_file.read_text(encoding="utf-8")
+            assert svc._can_revert_dataset(dataset, "u1") is True
+
+            # Second edit must NOT overwrite the original backup.
+            await svc.edit_dataset(
+                project_id=dataset.project_id,
+                user_id="u1",
+                edits=[{"row_index": 0, "column": "name", "value": "Ally"}],
+                delete_rows=[],
+                add_rows=[],
+            )
+            assert (user_dir / f"data.csv{ORIGINAL_BACKUP_SUFFIX}").read_text(encoding="utf-8") == original_csv
+
+            revert_res = await svc.revert_dataset_to_original(dataset.project_id, "u1")
+            assert revert_res["can_revert"] is False
+            assert csv_file.read_text(encoding="utf-8") == original_csv
+            assert svc._can_revert_dataset(dataset, "u1") is False
+
+        # Storage cleanup removes main file and .omnix_orig backup.
+        delete_storage_object(dataset.file_path, allowed_user_id="u1")
+        assert not csv_file.exists()
+        assert not (user_dir / f"data.csv{ORIGINAL_BACKUP_SUFFIX}").exists()

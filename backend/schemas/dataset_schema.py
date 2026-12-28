@@ -57,6 +57,7 @@ class DatasetSummaryResponse(BaseModel):
     status: str
     uploaded_at: datetime
     summary: dict | None = None
+    can_revert: bool = False
 
 
 class SampleDatasetInfo(BaseModel):
@@ -97,6 +98,7 @@ class DatasetRowsResponse(BaseModel):
     total_pages: int
     rows: list[DatasetRowRecord]
     truncated: bool = False
+    can_revert: bool = False
 
 
 class DatasetCellEdit(BaseModel):
@@ -124,3 +126,4 @@ class DatasetEditResponse(BaseModel):
     deleted_rows: int
     added_rows: int
     summary: dict
+    can_revert: bool = False

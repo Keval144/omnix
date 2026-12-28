@@ -9,8 +9,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  History,
   Loader2,
   Plus,
+  Redo2,
   RotateCcw,
   Save,
   Search,
@@ -22,6 +24,15 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
+import { Button } from "@/components/shadcn-ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/shadcn-ui/dialog";
 import {
   ColumnFilterPopover,
   formatFilterChipLabel,
@@ -44,7 +55,13 @@ import {
   type DatasetSearchMode,
   editDatasetCells,
   getDatasetRows,
+  revertDatasetToOriginal,
 } from "@/lib/api";
+import {
+  consumePendingDatasetCommand,
+  type DatasetCommandName,
+  registerCommandActions,
+} from "@/lib/command-actions";
 import { handleApiError } from "@/lib/errors";
 
 type ActiveCell = {
@@ -64,6 +81,27 @@ type SaveBannerState = {
   message: string;
   prompt: string;
 };
+
+type DraftSnapshot = {
+  pendingEdits: Record<string, DatasetCellEdit>;
+  deletedRows: number[];
+  newRows: PendingNewRow[];
+};
+
+const MAX_UNDO_HISTORY = 50;
+
+function cloneSnapshot(snap: DraftSnapshot): DraftSnapshot {
+  return {
+    pendingEdits: Object.fromEntries(
+      Object.entries(snap.pendingEdits).map(([k, v]) => [k, { ...v }]),
+    ),
+    deletedRows: [...snap.deletedRows],
+    newRows: snap.newRows.map((row) => ({
+      id: row.id,
+      values: { ...row.values },
+    })),
+  };
+}
 
 const ROWS_CACHE_TTL_MS = 5 * 60 * 1000;
 const ROWS_CACHE_MAX_ENTRIES = 40;
@@ -184,14 +222,19 @@ export function DatasetSpreadsheet({
     [projectId],
   );
 
-  // Pending unsaved changes
+  // Pending unsaved changes + full undo/redo history
   const [pendingEdits, setPendingEdits] = useState<
     Record<string, DatasetCellEdit>
   >({});
   const [deletedRows, setDeletedRows] = useState<number[]>([]);
   const [newRows, setNewRows] = useState<PendingNewRow[]>([]);
+  const [undoStack, setUndoStack] = useState<DraftSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<DraftSnapshot[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [isReverting, setIsReverting] = useState(false);
+  const [isRevertDialogOpen, setIsRevertDialogOpen] = useState(false);
   const [saveBanner, setSaveBanner] = useState<SaveBannerState | null>(null);
+  const [columnsOpenSignal, setColumnsOpenSignal] = useState(0);
 
   // Active cell & inline editing
   const [activeCell, setActiveCell] = useState<ActiveCell | null>(null);
@@ -200,11 +243,73 @@ export function DatasetSpreadsheet({
   const [suggestionCol, setSuggestionCol] = useState<string | null>(null);
 
   const inlineInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const refreshCounterRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
   const newRowCounterRef = useRef(0);
+  const lastCoalesceKeyRef = useRef<string | null>(null);
+  const draftStateRef = useRef<DraftSnapshot>({
+    pendingEdits: {},
+    deletedRows: [],
+    newRows: [],
+  });
+  draftStateRef.current = { pendingEdits, deletedRows, newRows };
+
+  const pushUndoSnapshot = useCallback((coalesceKey?: string) => {
+    if (coalesceKey && lastCoalesceKeyRef.current === coalesceKey) {
+      return;
+    }
+    lastCoalesceKeyRef.current = coalesceKey ?? null;
+    const snap = cloneSnapshot(draftStateRef.current);
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), snap]);
+    setRedoStack([]);
+  }, []);
+
+  const clearHistory = useCallback(() => {
+    setUndoStack([]);
+    setRedoStack([]);
+    lastCoalesceKeyRef.current = null;
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    const current = cloneSnapshot(draftStateRef.current);
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), current]);
+    setPendingEdits(previous.pendingEdits);
+    setDeletedRows(previous.deletedRows);
+    setNewRows(previous.newRows);
+    setEditingCellKey(null);
+    lastCoalesceKeyRef.current = null;
+  }, [undoStack]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    const current = cloneSnapshot(draftStateRef.current);
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), current]);
+    setPendingEdits(next.pendingEdits);
+    setDeletedRows(next.deletedRows);
+    setNewRows(next.newRows);
+    setEditingCellKey(null);
+    lastCoalesceKeyRef.current = null;
+  }, [redoStack]);
+
+  // Reset draft & undo/redo history when switching projects.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reset draft when projectId changes
+  useEffect(() => {
+    setPendingEdits({});
+    setDeletedRows([]);
+    setNewRows([]);
+    setEditingCellKey(null);
+    setActiveCell(null);
+    setSaveBanner(null);
+    clearHistory();
+  }, [projectId, clearHistory]);
 
   const updateScrollEdges = useCallback(() => {
     const el = tableContainerRef.current;
@@ -465,11 +570,19 @@ export function DatasetSpreadsheet({
       column: string,
       rawValue: string,
       originalValue: DatasetCellValue,
+      coalesceKey?: string,
     ) => {
       const normalized: DatasetCellValue =
         rawValue.trim() === "" ? null : rawValue;
 
       if (kind === "new") {
+        const currentNewVal = newRows[rowKey]?.values[column] ?? null;
+        if (
+          formatCellDisplay(currentNewVal) === formatCellDisplay(normalized)
+        ) {
+          return;
+        }
+        pushUndoSnapshot(coalesceKey);
         setNewRows((prev) =>
           prev.map((row, idx) =>
             idx === rowKey
@@ -481,9 +594,14 @@ export function DatasetSpreadsheet({
       }
 
       const key = editKey(rowKey, column);
+      const currentVal =
+        key in pendingEdits ? pendingEdits[key].value : originalValue;
       const originalStr = formatCellDisplay(originalValue);
+      const currentStr = formatCellDisplay(currentVal);
       const newStr = formatCellDisplay(normalized);
+      if (newStr === currentStr) return;
 
+      pushUndoSnapshot(coalesceKey);
       setPendingEdits((prev) => {
         if (newStr === originalStr) {
           if (!(key in prev)) return prev;
@@ -497,7 +615,7 @@ export function DatasetSpreadsheet({
         };
       });
     },
-    [],
+    [newRows, pendingEdits, pushUndoSnapshot],
   );
 
   const getRowOriginalValue = useCallback(
@@ -601,6 +719,7 @@ export function DatasetSpreadsheet({
       setDeletedRows([]);
       setNewRows([]);
       setEditingCellKey(null);
+      clearHistory();
 
       const remainingMissing = Object.values(
         result.summary?.missing_values || {},
@@ -635,6 +754,7 @@ export function DatasetSpreadsheet({
       setIsSaving(false);
     }
   }, [
+    clearHistory,
     deletedRows,
     fetchRows,
     isSaving,
@@ -650,10 +770,35 @@ export function DatasetSpreadsheet({
     setDeletedRows([]);
     setNewRows([]);
     setEditingCellKey(null);
+    clearHistory();
     toast.message("Discarded unsaved changes");
   };
 
+  const handleRevertToOriginal = useCallback(async () => {
+    if (isReverting) return;
+    setIsReverting(true);
+    try {
+      const result = await revertDatasetToOriginal(projectId);
+      setPendingEdits({});
+      setDeletedRows([]);
+      setNewRows([]);
+      setEditingCellKey(null);
+      clearHistory();
+      setIsRevertDialogOpen(false);
+      setSaveBanner(null);
+      invalidateRowsCacheForProject(projectId);
+      onDatasetMutated(result);
+      await fetchRows({ silent: true, force: true });
+      toast.success("Reverted dataset to the original uploaded file");
+    } catch (error) {
+      handleApiError(error, "Failed to revert dataset to original file");
+    } finally {
+      setIsReverting(false);
+    }
+  }, [clearHistory, fetchRows, isReverting, onDatasetMutated, projectId]);
+
   const handleAddRow = () => {
+    pushUndoSnapshot();
     const blank: Record<string, DatasetCellValue> = {};
     for (const col of columns) {
       blank[col] = null;
@@ -682,6 +827,7 @@ export function DatasetSpreadsheet({
   };
 
   const toggleDeleteRow = (rowIndex: number) => {
+    pushUndoSnapshot();
     setDeletedRows((prev) =>
       prev.includes(rowIndex)
         ? prev.filter((r) => r !== rowIndex)
@@ -704,19 +850,140 @@ export function DatasetSpreadsheet({
     setPage(1);
   };
 
-  // Global Cmd/Ctrl+S shortcut when inside spreadsheet
+  // Global Cmd/Ctrl+S, Undo (Cmd/Ctrl+Z), Redo (Cmd/Ctrl+Shift+Z / Ctrl+Y)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key?.toLowerCase() === "s") {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key?.toLowerCase();
+      if (key === "s") {
         if (pendingChangeCount > 0) {
           e.preventDefault();
           handleSave();
+        }
+        return;
+      }
+      // Keep native undo/redo when actively typing in a text input or textarea.
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || target?.isContentEditable) {
+        return;
+      }
+      if (key === "z" && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if ((key === "z" && e.shiftKey) || key === "y") {
+        if (redoStack.length > 0) {
+          e.preventDefault();
+          handleRedo();
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleSave, pendingChangeCount]);
+  }, [
+    handleRedo,
+    handleSave,
+    handleUndo,
+    pendingChangeCount,
+    redoStack.length,
+    undoStack.length,
+  ]);
+
+  // Listen to Command Palette dataset commands.
+  useEffect(() => {
+    const execute = (command: DatasetCommandName) => {
+      if (command === "focus-search") {
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else if (command === "open-columns") {
+        setColumnsOpenSignal((n) => n + 1);
+      } else if (command === "toggle-missing") {
+        setMissingOnly((prev) => {
+          const next = !prev;
+          if (!next) setMissingColumn(null);
+          return next;
+        });
+        setPage(1);
+      } else if (command === "undo") {
+        handleUndo();
+      } else if (command === "redo") {
+        handleRedo();
+      } else if (command === "revert" && grid?.can_revert) {
+        setIsRevertDialogOpen(true);
+      }
+    };
+
+    const onCommand = (e: Event) => {
+      const cmd = (e as CustomEvent<{ command?: DatasetCommandName }>).detail
+        ?.command;
+      if (cmd) execute(cmd);
+    };
+    window.addEventListener("omnix:dataset-command", onCommand);
+    const pending = consumePendingDatasetCommand();
+    if (pending) execute(pending);
+    return () => window.removeEventListener("omnix:dataset-command", onCommand);
+  }, [grid?.can_revert, handleRedo, handleUndo]);
+
+  // Register live dataset undo/redo/revert actions into the Command Palette.
+  useEffect(() => {
+    return registerCommandActions("dataset-grid", [
+      {
+        id: "ds-toggle-missing",
+        label: missingOnly
+          ? "Show All Dataset Rows"
+          : "Filter Missing-Value Rows",
+        description: "Toggle rows containing missing/empty cells",
+        group: "Dataset",
+        icon: AlertCircle,
+        action: () => {
+          setMissingOnly((prev) => {
+            const next = !prev;
+            if (!next) setMissingColumn(null);
+            return next;
+          });
+          setPage(1);
+        },
+      },
+      {
+        id: "ds-undo",
+        label: "Undo Dataset Edit",
+        description: "Revert the last staged cell or row change",
+        group: "Dataset",
+        shortcut: "⌘/Ctrl+Z",
+        icon: Undo2,
+        disabled: undoStack.length === 0,
+        action: handleUndo,
+      },
+      {
+        id: "ds-redo",
+        label: "Redo Dataset Edit",
+        description: "Re-apply the last undone dataset change",
+        group: "Dataset",
+        shortcut: "⌘/Ctrl+⇧+Z",
+        icon: Redo2,
+        disabled: redoStack.length === 0,
+        action: handleRedo,
+      },
+      {
+        id: "ds-revert-original",
+        label: "Revert Dataset to Original Upload",
+        description: "Restore the original CSV/Excel file before saved edits",
+        group: "Dataset",
+        icon: History,
+        disabled: !grid?.can_revert,
+        action: () => setIsRevertDialogOpen(true),
+      },
+    ]);
+  }, [
+    grid?.can_revert,
+    handleRedo,
+    handleUndo,
+    missingOnly,
+    redoStack.length,
+    undoStack.length,
+  ]);
 
   const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!activeCell || editingCellKey) return;
@@ -1018,6 +1285,7 @@ export function DatasetSpreadsheet({
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
@@ -1080,6 +1348,39 @@ export function DatasetSpreadsheet({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {(undoStack.length > 0 || redoStack.length > 0) && (
+            <div className="inline-flex items-center rounded-md border bg-background p-0.5">
+              <button
+                type="button"
+                disabled={undoStack.length === 0 || isSaving}
+                onClick={handleUndo}
+                title={
+                  undoStack.length > 0
+                    ? `Undo (${undoStack.length}) — Ctrl/Cmd+Z`
+                    : "Nothing to undo"
+                }
+                aria-label="Undo dataset change"
+                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Undo2 className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                disabled={redoStack.length === 0 || isSaving}
+                onClick={handleRedo}
+                title={
+                  redoStack.length > 0
+                    ? `Redo (${redoStack.length}) — Ctrl/Cmd+Shift+Z`
+                    : "Nothing to redo"
+                }
+                aria-label="Redo dataset change"
+                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Redo2 className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
           <ColumnVisibilityPopover
             columns={columns}
             columnTypes={grid?.column_types ?? {}}
@@ -1089,6 +1390,7 @@ export function DatasetSpreadsheet({
             onToggleColumn={toggleColumnVisibility}
             onShowAll={showAllColumns}
             onHideOthers={hideOtherColumns}
+            externalOpenSignal={columnsOpenSignal}
           />
 
           <button
@@ -1100,6 +1402,23 @@ export function DatasetSpreadsheet({
             <Plus className="h-3 w-3" />
             Row
           </button>
+
+          {grid?.can_revert && (
+            <button
+              type="button"
+              disabled={isReverting || isSaving}
+              onClick={() => setIsRevertDialogOpen(true)}
+              title="Restore the original uploaded file (discards saved edits)"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-amber-300/80 bg-amber-50/70 px-2 text-[11px] font-medium text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50"
+            >
+              {isReverting ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <History className="h-3 w-3" />
+              )}
+              <span className="hidden sm:inline">Original</span>
+            </button>
+          )}
 
           {pendingChangeCount > 0 && (
             <>
@@ -1235,7 +1554,11 @@ export function DatasetSpreadsheet({
               activeCell.column,
               e.target.value,
               orig,
+              `fx:${activeCell.kind}:${activeCell.rowKey}:${activeCell.column}`,
             );
+          }}
+          onBlur={() => {
+            lastCoalesceKeyRef.current = null;
           }}
           className="h-6 min-w-0 flex-1 rounded border border-transparent bg-muted/30 px-2 font-mono text-xs outline-none focus:border-primary focus:bg-background disabled:opacity-60"
         />
@@ -1588,11 +1911,12 @@ export function DatasetSpreadsheet({
                       <span className="flex-1">+</span>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          pushUndoSnapshot();
                           setNewRows((prev) =>
                             prev.filter((r) => r.id !== newRow.id),
-                          )
-                        }
+                          );
+                        }}
                         title="Remove new row"
                         className="cursor-pointer rounded p-0.5 hover:bg-emerald-200 dark:hover:bg-emerald-900"
                       >
@@ -1712,7 +2036,7 @@ export function DatasetSpreadsheet({
           </span>
           <span className="hidden text-[10px] text-muted-foreground/70 lg:inline">
             Arrows navigate · Enter/Dbl-click edit · Tab next · Del clear ·
-            Cmd+S save
+            Cmd+Z undo · Cmd+S save
           </span>
         </div>
 
@@ -1757,6 +2081,48 @@ export function DatasetSpreadsheet({
           </div>
         </div>
       </div>
+      <Dialog open={isRevertDialogOpen} onOpenChange={setIsRevertDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <History className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              Revert to original file?
+            </DialogTitle>
+            <DialogDescription>
+              This restores <strong>{fileName}</strong> to the exact file you
+              originally uploaded. All saved inline cell edits, added rows, and
+              row deletions will be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="cursor-pointer"
+              disabled={isReverting}
+              onClick={() => setIsRevertDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="cursor-pointer gap-1.5"
+              disabled={isReverting}
+              onClick={handleRevertToOriginal}
+            >
+              {isReverting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <History className="h-3.5 w-3.5" />
+              )}
+              Revert to original
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -270,6 +270,17 @@ export async function editDatasetCells(
   );
 }
 
+export async function revertDatasetToOriginal(
+  projectId: string,
+): Promise<DatasetEditResponse> {
+  return authenticatedJsonFetch<DatasetEditResponse>(
+    `/datasets/${projectId}/revert`,
+    {
+      method: "POST",
+    },
+  );
+}
+
 export async function getSampleDatasets(): Promise<SampleDatasetInfo[]> {
   return authenticatedJsonFetch<SampleDatasetInfo[]>("/datasets/samples", {
     method: "GET",

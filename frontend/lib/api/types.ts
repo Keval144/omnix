@@ -168,6 +168,7 @@ export type DatasetSummaryResponse = {
   status: string;
   uploaded_at: string;
   summary: DatasetSummaryData | null;
+  can_revert?: boolean;
 };
 
 export type DatasetCellValue = string | number | boolean | null;
@@ -220,6 +221,7 @@ export type DatasetRowsResponse = {
   total_pages: number;
   rows: DatasetRowRecord[];
   truncated: boolean;
+  can_revert?: boolean;
 };
 
 export type DatasetCellEdit = {
@@ -247,6 +249,7 @@ export type DatasetEditResponse = {
   deleted_rows: number;
   added_rows: number;
   summary: DatasetSummaryData;
+  can_revert?: boolean;
 };
 
 export type SampleDatasetInfo = {

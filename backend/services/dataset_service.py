@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import shutil
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
@@ -22,6 +23,7 @@ from schemas.dataset_schema import DatasetPresignResponse
 from services.dataset_analyzer import (
     analyze_dataset_async,
     edit_dataset_file_async,
+    invalidate_excel_sidecar,
     read_dataset_rows_async,
     summary_looks_unsplit,
 )
@@ -38,10 +40,12 @@ from utils.chat_cache import (
     set_cached_dataset_summary,
 )
 from utils.storage import (
+    ORIGINAL_BACKUP_SUFFIX,
     build_dataset_directory,
     build_public_storage_path,
     build_s3_uri,
     build_storage_key,
+    copy_s3_object_async,
     create_presigned_download_url_async,
     create_presigned_upload_url_async,
     delete_storage_object_async,
@@ -571,6 +575,7 @@ class DatasetService:
             "status": dataset.status.value if hasattr(dataset.status, "value") else str(dataset.status),
             "uploaded_at": dataset.uploaded_at,
             "summary": summary,
+            "can_revert": self._can_revert_dataset(dataset, user_id),
         }
         if summary and not summary_looks_unsplit(summary):
             await set_cached_dataset_summary(project_id, payload)
@@ -737,9 +742,25 @@ class DatasetService:
             "file_name": dataset.file_name,
             "file_type": dataset.file_type,
             **grid,
+            "can_revert": self._can_revert_dataset(dataset, user_id),
         }
         await set_cached_dataset_rows(project_id, query_hash, payload)
         return payload
+
+    @staticmethod
+    def _can_revert_dataset(dataset: Dataset, user_id: str) -> bool:
+        summary = dataset.summary if isinstance(dataset.summary, dict) else {}
+        if summary.get("_is_modified") is False:
+            return False
+        if summary.get("_has_original_backup") and summary.get("_is_modified"):
+            return True
+        if is_s3_path(dataset.file_path):
+            return False
+        try:
+            resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+            return os.path.exists(f"{resolved}{ORIGINAL_BACKUP_SUFFIX}")
+        except HTTPException:
+            return False
 
     async def edit_dataset(
         self,
@@ -763,11 +784,14 @@ class DatasetService:
                     detail="Dataset storage is not configured",
                 )
             suffix = Path(dataset.file_name).suffix.lower() or ".csv"
+            storage_key = extract_s3_key(dataset.file_path)
+            backup_key = f"{storage_key}{ORIGINAL_BACKUP_SUFFIX}"
             try:
+                if not await s3_object_exists_async(backup_key):
+                    await copy_s3_object_async(storage_key, backup_key)
                 with download_s3_to_tempfile(dataset.file_path, suffix=suffix) as temp_path:
                     result = await edit_dataset_file_async(temp_path, edits, delete_rows, add_rows)
                     updated_bytes = await asyncio.to_thread(Path(temp_path).read_bytes)
-                    storage_key = extract_s3_key(dataset.file_path)
                     await put_bytes_to_s3_async(
                         storage_key,
                         updated_bytes,
@@ -790,7 +814,10 @@ class DatasetService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Dataset file not found",
                 )
+            backup_path = f"{resolved_path}{ORIGINAL_BACKUP_SUFFIX}"
             try:
+                if not os.path.exists(backup_path):
+                    await asyncio.to_thread(shutil.copy2, resolved_path, backup_path)
                 result = await edit_dataset_file_async(resolved_path, edits, delete_rows, add_rows)
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -801,8 +828,13 @@ class DatasetService:
                     detail=f"Failed to save dataset edits: {exc}",
                 ) from exc
 
+        updated_summary = dict(result["summary"]) if isinstance(result.get("summary"), dict) else {}
+        updated_summary["_has_original_backup"] = True
+        updated_summary["_is_modified"] = True
+        result["summary"] = updated_summary
+
         dataset.file_size = result["file_size"]
-        dataset.summary = result["summary"]
+        dataset.summary = updated_summary
         dataset.status = DatasetStatus.READY
         await self.session.commit()
         await self.session.refresh(dataset)
@@ -813,4 +845,85 @@ class DatasetService:
             "project_id": dataset.project_id,
             "file_name": dataset.file_name,
             **result,
+            "can_revert": True,
+        }
+
+    async def revert_dataset_to_original(
+        self,
+        project_id: UUID,
+        user_id: str,
+    ) -> dict:
+        """Restore the dataset file to its original uploaded bytes before inline edits."""
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+
+        if is_s3_path(dataset.file_path):
+            if not is_s3_configured():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Dataset storage is not configured",
+                )
+            storage_key = extract_s3_key(dataset.file_path)
+            backup_key = f"{storage_key}{ORIGINAL_BACKUP_SUFFIX}"
+            if not await s3_object_exists_async(backup_key):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Original uploaded file backup not found (dataset has not been edited).",
+                )
+            try:
+                await copy_s3_object_async(backup_key, storage_key)
+                suffix = Path(dataset.file_name).suffix.lower() or ".csv"
+                with download_s3_to_tempfile(dataset.file_path, suffix=suffix) as temp_path:
+                    restored_size = os.path.getsize(temp_path)
+                    restored_summary = await analyze_dataset_async(temp_path)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.error(f"Failed to revert S3 dataset for project {project_id}: {exc}", exc_info=True)
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to revert dataset: {exc}",
+                ) from exc
+        else:
+            resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+            backup_path = f"{resolved_path}{ORIGINAL_BACKUP_SUFFIX}"
+            if not os.path.exists(backup_path):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Original uploaded file backup not found (dataset has not been edited).",
+                )
+            try:
+                await asyncio.to_thread(shutil.copy2, backup_path, resolved_path)
+                invalidate_excel_sidecar(resolved_path)
+                restored_size = os.path.getsize(resolved_path)
+                restored_summary = await analyze_dataset_async(resolved_path)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.error(f"Failed to revert dataset for project {project_id}: {exc}", exc_info=True)
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to revert dataset: {exc}",
+                ) from exc
+
+        clean_summary = dict(restored_summary) if isinstance(restored_summary, dict) else {}
+        clean_summary["_has_original_backup"] = True
+        clean_summary["_is_modified"] = False
+
+        dataset.file_size = restored_size
+        dataset.summary = clean_summary
+        dataset.status = DatasetStatus.READY
+        await self.session.commit()
+        await self.session.refresh(dataset)
+        await invalidate_dataset_cache(project_id)
+
+        return {
+            "dataset_id": dataset.dataset_id,
+            "project_id": dataset.project_id,
+            "file_name": dataset.file_name,
+            "file_size": restored_size,
+            "applied_edits": 0,
+            "deleted_rows": 0,
+            "added_rows": 0,
+            "summary": clean_summary,
+            "can_revert": False,
         }

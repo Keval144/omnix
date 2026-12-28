@@ -240,6 +240,23 @@ async def edit_dataset_cells(
     return DatasetEditResponse(**result)
 
 
+@router.post(
+    "/{project_id}/revert",
+    response_model=DatasetEditResponse,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
+async def revert_dataset(
+    project_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetEditResponse:
+    result = await DatasetService(session).revert_dataset_to_original(
+        project_id=project_id,
+        user_id=current_user.user_id,
+    )
+    return DatasetEditResponse(**result)
+
+
 @router.get("/{project_id}/download-url", response_model=DatasetDownloadUrlResponse)
 async def get_dataset_download_url(
     project_id: UUID,

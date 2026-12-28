@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 S3_PATH_PREFIX = "s3://"
+ORIGINAL_BACKUP_SUFFIX = ".omnix_orig"
 
 _s3_client = None
 _s3_client_signature: tuple[str | None, str | None, str | None, str] | None = None
@@ -216,6 +217,19 @@ def download_s3_to_tempfile(path_or_key: str, suffix: str = "") -> Iterator[str]
                 logger.warning(f"Failed to remove temporary file {temp_path}: {exc}")
 
 
+def copy_s3_object(source_path_or_key: str, dest_path_or_key: str) -> str:
+    settings = get_settings()
+    client = get_s3_client()
+    src_key = extract_s3_key(source_path_or_key)
+    dst_key = extract_s3_key(dest_path_or_key)
+    client.copy_object(
+        Bucket=settings.s3_bucket_name,
+        CopySource={"Bucket": settings.s3_bucket_name, "Key": src_key},
+        Key=dst_key,
+    )
+    return build_s3_uri(dst_key)
+
+
 def delete_s3_object(path_or_key: str) -> None:
     if not is_s3_configured():
         return
@@ -236,6 +250,8 @@ def delete_storage_object(path_or_key: str | None, allowed_user_id: str | None =
         return
     if is_s3_path(path_or_key):
         delete_s3_object(path_or_key)
+        if not path_or_key.endswith(ORIGINAL_BACKUP_SUFFIX):
+            delete_s3_object(f"{path_or_key}{ORIGINAL_BACKUP_SUFFIX}")
         return
     try:
         resolved = resolve_storage_path(path_or_key, allowed_user_id=allowed_user_id)
@@ -246,12 +262,13 @@ def delete_storage_object(path_or_key: str | None, allowed_user_id: str | None =
             os.remove(resolved)
         except OSError as exc:
             logger.warning(f"Failed to remove local storage file {resolved}: {exc}")
-    sidecar = f"{resolved}.omnix_cache.csv"
-    if os.path.exists(sidecar):
-        try:
-            os.remove(sidecar)
-        except OSError as exc:
-            logger.warning(f"Failed to remove Excel sidecar {sidecar}: {exc}")
+    for suffix in (".omnix_cache.csv", ORIGINAL_BACKUP_SUFFIX):
+        extra = f"{resolved}{suffix}"
+        if os.path.exists(extra):
+            try:
+                os.remove(extra)
+            except OSError as exc:
+                logger.warning(f"Failed to remove storage sidecar {extra}: {exc}")
 
 
 async def create_presigned_upload_url_async(
@@ -291,6 +308,10 @@ async def stream_file_to_s3_async(
 
 async def s3_object_exists_async(path_or_key: str) -> bool:
     return await asyncio.to_thread(s3_object_exists, path_or_key)
+
+
+async def copy_s3_object_async(source_path_or_key: str, dest_path_or_key: str) -> str:
+    return await asyncio.to_thread(copy_s3_object, source_path_or_key, dest_path_or_key)
 
 
 async def delete_storage_object_async(

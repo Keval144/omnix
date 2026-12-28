@@ -5,15 +5,20 @@ import {
   Bot,
   Check,
   Columns2,
+  Columns3,
   Copy,
   Database,
+  Download,
   ExternalLink,
   FileCode2,
+  Filter,
   Globe,
   Loader2,
   Lock,
   MessageSquare,
+  Play,
   Share2,
+  Sparkles,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
@@ -41,6 +46,11 @@ import {
   type NotebookGenerateOptions,
   updateProjectMetadata,
 } from "@/lib/api";
+import {
+  dispatchDatasetCommand,
+  dispatchNotebookCommand,
+  registerCommandActions,
+} from "@/lib/command-actions";
 import { handleApiError } from "@/lib/errors";
 import {
   downloadFile,
@@ -465,6 +475,132 @@ export function ChatPageView() {
       handleApiError(error, "Failed to share EDA report");
     }
   };
+
+  const openGenerateRef = useRef<() => void>(() => {});
+  openGenerateRef.current = () => {
+    setIsGenerateDialogOpen(true);
+  };
+
+  useEffect(() => {
+    if (!projectId) return;
+    return registerCommandActions("workspace", [
+      {
+        id: "ws-tab-chat",
+        label: "Switch to Chat",
+        description: "Open the AI data science assistant",
+        group: "Workspace",
+        icon: MessageSquare,
+        action: () => setActiveTab("chat"),
+      },
+      {
+        id: "ws-tab-dataset",
+        label: "Switch to Dataset",
+        description: "Inspect, filter, and edit dataset rows",
+        group: "Workspace",
+        icon: Database,
+        action: () => setActiveTab("dataset"),
+      },
+      {
+        id: "ws-tab-eda",
+        label: "Switch to EDA",
+        description: "View distributions, correlations, and insights",
+        group: "Workspace",
+        icon: BarChart3,
+        action: () => setActiveTab("eda"),
+      },
+      {
+        id: "ws-tab-notebook",
+        label: "Switch to Notebook",
+        description: "Open generated Jupyter notebooks",
+        group: "Workspace",
+        icon: FileCode2,
+        action: () => setActiveTab("notebook"),
+      },
+      {
+        id: "ws-split-view",
+        label: splitView ? "Exit Split View" : "Toggle Split View",
+        description: "View Chat and Dataset side by side",
+        group: "Workspace",
+        icon: Columns2,
+        action: () => {
+          setSplitView((prev) => {
+            const next = !prev;
+            if (next) setActiveTab("chat");
+            return next;
+          });
+        },
+      },
+      {
+        id: "ws-data-filters",
+        label: "Open Dataset Filters / Search",
+        description: "Jump to spreadsheet search and row filters",
+        group: "Dataset",
+        icon: Filter,
+        disabled: !hasDataset,
+        action: () => {
+          if (!splitView) setActiveTab("dataset");
+          dispatchDatasetCommand("focus-search");
+        },
+      },
+      {
+        id: "ws-data-columns",
+        label: "Show / Hide Dataset Columns",
+        description: "Choose which spreadsheet columns are visible",
+        group: "Dataset",
+        icon: Columns3,
+        disabled: !hasDataset,
+        action: () => {
+          if (!splitView) setActiveTab("dataset");
+          dispatchDatasetCommand("open-columns");
+        },
+      },
+      {
+        id: "ws-nb-generate",
+        label: "Generate New Notebook",
+        description: "Create a new .ipynb version for this project",
+        group: "Notebook",
+        icon: Sparkles,
+        disabled: !hasDataset,
+        action: () => openGenerateRef.current(),
+      },
+      {
+        id: "ws-nb-run-all",
+        label: "Run All Notebook Cells",
+        description: "Execute every code cell in the browser Pyodide sandbox",
+        group: "Notebook",
+        icon: Play,
+        disabled: notebooks.length === 0,
+        action: () => {
+          setActiveTab("notebook");
+          dispatchNotebookCommand("run-all");
+        },
+      },
+      {
+        id: "ws-nb-download-ipynb",
+        label: "Download Notebook (.ipynb)",
+        description: "Save the active Jupyter notebook file",
+        group: "Notebook",
+        icon: Download,
+        disabled: notebooks.length === 0,
+        action: () => {
+          setActiveTab("notebook");
+          dispatchNotebookCommand("download-ipynb");
+        },
+      },
+      {
+        id: "ws-nb-export-py",
+        label: "Export Notebook as Python (.py)",
+        description: "Download the active notebook as a runnable script",
+        group: "Notebook",
+        icon: FileCode2,
+        disabled: notebooks.length === 0,
+        action: () => {
+          setActiveTab("notebook");
+          dispatchNotebookCommand("export-py");
+        },
+      },
+    ]);
+  }, [projectId, splitView, hasDataset, notebooks.length]);
 
   if (!projectId) {
     return (
