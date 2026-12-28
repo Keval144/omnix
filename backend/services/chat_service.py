@@ -148,7 +148,7 @@ class ChatService:
         chat_session.last_message_at = now
         await self.session.flush()
 
-        conversation_history, earlier_summary, summary_tokens, _, _ = await self._get_conversation_context(
+        conversation_history, earlier_summary, summary_tokens, _, _, _ = await self._get_conversation_context(
             chat_session
         )
 
@@ -256,8 +256,8 @@ class ChatService:
         chat_session.last_message_at = user_now
         await self.session.flush()
 
-        conversation_history, earlier_summary, summary_tokens, total_messages, cached_summary_count = (
-            await self._get_conversation_context(chat_session)
+        conversation_history, earlier_summary, summary_tokens, total_messages, cached_summary_count, pending_older_messages = (
+            await self._get_conversation_context(chat_session, defer_summarize=True)
         )
 
         # Write-ahead placeholder for assistant reply so partial content is never lost.
@@ -357,9 +357,24 @@ class ChatService:
                 logger.debug(f"Tool routing skipped for session {chat_session_id}: {exc}")
                 return []
 
-        tool_calls, citations = await asyncio.gather(
+        async def _maybe_summarize_older() -> tuple[str | None, int]:
+            if not pending_older_messages:
+                return earlier_summary, summary_tokens
+            try:
+                new_summary, extra_tokens = await summarize_messages(
+                    pending_older_messages,
+                    existing_summary=earlier_summary,
+                    session_id=chat_session_id,
+                )
+                return new_summary or earlier_summary, extra_tokens
+            except Exception as exc:
+                logger.debug(f"Deferred summarization failed for session {chat_session_id}: {exc}")
+                return earlier_summary, summary_tokens
+
+        tool_calls, citations, (earlier_summary, summary_tokens) = await asyncio.gather(
             _maybe_route_tools(),
             asyncio.to_thread(search_guide_citations, content, 3),
+            _maybe_summarize_older(),
         )
 
         for tc in tool_calls:
@@ -641,8 +656,8 @@ class ChatService:
         yield "data: [DONE]\n\n"
 
     async def _get_conversation_context(
-        self, chat_session: ChatSession
-    ) -> tuple[list[dict], str | None, int, int, int]:
+        self, chat_session: ChatSession, defer_summarize: bool = False
+    ) -> tuple[list[dict], str | None, int, int, int, list[ChatMessage]]:
         # Use the maintained message_count counter instead of running SELECT COUNT(*) every turn.
         total_messages = chat_session.message_count or 0
         if total_messages == 0:
@@ -671,6 +686,7 @@ class ChatService:
         summary_tokens = 0
         cached_count = chat_session.summary_message_count or 0
         unsummarized_older = max(0, total_messages - RECENT_MESSAGES_WINDOW - cached_count)
+        pending_older_messages: list[ChatMessage] = []
 
         # Only invoke summary LLM when enough new messages have aged out of the recent window.
         if total_messages > SUMMARY_THRESHOLD and (
@@ -690,17 +706,21 @@ class ChatService:
                     .limit(older_limit)
                 )
                 older_messages = list((await self.session.scalars(older_stmt)).all())
-                earlier_summary, summary_tokens = await summarize_messages(
-                    older_messages,
-                    existing_summary=earlier_summary,
-                    session_id=chat_session.session_id,
-                )
-                if earlier_summary:
-                    chat_session.summary = earlier_summary
-                    chat_session.summary_message_count = total_messages - RECENT_MESSAGES_WINDOW
+                if defer_summarize:
+                    # Release FOR UPDATE lock + DB connection before calling the external LLM.
+                    pending_older_messages = older_messages
+                else:
+                    earlier_summary, summary_tokens = await summarize_messages(
+                        older_messages,
+                        existing_summary=earlier_summary,
+                        session_id=chat_session.session_id,
+                    )
+                    if earlier_summary:
+                        chat_session.summary = earlier_summary
+                        chat_session.summary_message_count = total_messages - RECENT_MESSAGES_WINDOW
 
         conversation_history = build_conversation_history(recent_messages)
-        return conversation_history, earlier_summary, summary_tokens, total_messages, cached_count
+        return conversation_history, earlier_summary, summary_tokens, total_messages, cached_count, pending_older_messages
 
     async def _persist_project_preferences(
         self,

@@ -270,20 +270,25 @@ def _prepare_features(
 
     Returns (X_raw_df, y_encoded, dropped_cols, label_map, was_sampled).
     """
-    work = df.dropna(subset=[target_col]).copy()
+    from sklearn.model_selection import train_test_split
+
+    work = df.dropna(subset=[target_col]).reset_index(drop=True)
     was_sampled = False
 
     if len(work) > max_rows:
         was_sampled = True
         y_tmp = work[target_col]
         if _is_classification_target(y_tmp):
-            frac = max_rows / len(work)
-            work = (
-                work.groupby(target_col, group_keys=False)
-                .apply(lambda g: g.sample(n=max(1, int(round(len(g) * frac))), random_state=42))
-                .reset_index(drop=True)
-            )
-            if len(work) > max_rows:
+            class_counts = y_tmp.value_counts()
+            if (class_counts >= 2).all():
+                idx_sample, _ = train_test_split(
+                    np.arange(len(work)),
+                    train_size=max_rows,
+                    stratify=y_tmp.to_numpy(),
+                    random_state=42,
+                )
+                work = work.iloc[np.sort(idx_sample)].reset_index(drop=True)
+            else:
                 work = work.sample(n=max_rows, random_state=42).reset_index(drop=True)
         else:
             work = work.sample(n=max_rows, random_state=42).reset_index(drop=True)
@@ -479,18 +484,36 @@ def _run_class_balance(df: pd.DataFrame, target_col: str) -> dict[str, Any]:
     }
 
 
+def _get_rf_n_jobs() -> int:
+    raw = os.getenv("EXPERIMENT_RF_N_JOBS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val != 0:
+                return val
+        except ValueError:
+            pass
+    return max(1, min(4, os.cpu_count() or 1))
+
+
 def _run_smote_test(
     X_train: np.ndarray,
     X_test: np.ndarray,
     y_train: np.ndarray,
     y_test: np.ndarray,
     n_classes: int,
+    base_metrics: dict[str, float | None] | None = None,
+    base_engine_name: str | None = None,
 ) -> dict[str, Any]:
-    clf_base, engine_name = _get_gbdt_classifier(random_state=42)
-    clf_base.fit(X_train, y_train)
-    pred_base = clf_base.predict(X_test)
-    proba_base = clf_base.predict_proba(X_test) if hasattr(clf_base, "predict_proba") else None
-    metrics_without = _compute_metrics(y_test, pred_base, proba_base, n_classes)
+    if base_metrics is not None and base_engine_name is not None:
+        metrics_without = base_metrics
+        engine_name = base_engine_name
+    else:
+        clf_base, engine_name = _get_gbdt_classifier(random_state=42)
+        clf_base.fit(X_train, y_train)
+        pred_base = clf_base.predict(X_test)
+        proba_base = clf_base.predict_proba(X_test) if hasattr(clf_base, "predict_proba") else None
+        metrics_without = _compute_metrics(y_test, pred_base, proba_base, n_classes)
 
     X_train_sm, y_train_sm, smote_impl = _apply_smote(X_train, y_train, random_state=42)
     clf_sm, _ = _get_gbdt_classifier(random_state=42)
@@ -539,20 +562,32 @@ def _run_model_comparison(
     y_train: np.ndarray,
     y_test: np.ndarray,
     n_classes: int,
+    gbdt_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
-    gbdt, gbdt_name = _get_gbdt_classifier(random_state=42)
-    candidates = [
+    candidates: list[tuple[str, Any]] = [
         ("Logistic Regression", make_pipeline(StandardScaler(), LogisticRegression(max_iter=500, random_state=42))),
-        ("Random Forest", RandomForestClassifier(n_estimators=100, max_depth=12, random_state=42, n_jobs=1)),
-        (gbdt_name, gbdt),
+        (
+            "Random Forest",
+            RandomForestClassifier(
+                n_estimators=100,
+                max_depth=12,
+                random_state=42,
+                n_jobs=_get_rf_n_jobs(),
+            ),
+        ),
     ]
+    if gbdt_result is None:
+        gbdt, gbdt_name = _get_gbdt_classifier(random_state=42)
+        candidates.append((gbdt_name, gbdt))
 
     results: list[dict[str, Any]] = []
+    if gbdt_result is not None:
+        results.append(dict(gbdt_result))
     for label, estimator in candidates:
         t0 = time.perf_counter()
         estimator.fit(X_train, y_train)
@@ -750,40 +785,93 @@ def run_experiments_on_dataframe(
     )
     X_train, X_test = X_mat[idx_train], X_mat[idx_test]
 
-    # Run independent modeling checks concurrently using shared train/test arrays.
-    # Also reuse the GBDT predictions for bias_audit so we never train it twice.
+    # Fit GBDT at most ONCE and share its predictions/metrics across smote_test,
+    # model_comparison, and bias_audit instead of training the same model up to 3x.
     ordered_results: dict[str, dict[str, Any]] = {}
-    futures: dict[str, Any] = {}
     want_smote = "smote_test" in experiments
     want_compare = "model_comparison" in experiments
     want_bias = "bias_audit" in experiments
 
-    def _fit_gbdt_for_bias() -> tuple[np.ndarray, str]:
+    shared_gbdt_preds: np.ndarray | None = None
+    shared_gbdt_engine: str | None = None
+    shared_gbdt_metrics: dict[str, float | None] | None = None
+    shared_gbdt_entry: dict[str, Any] | None = None
+
+    def _fit_shared_gbdt() -> None:
+        nonlocal shared_gbdt_preds, shared_gbdt_engine, shared_gbdt_metrics, shared_gbdt_entry
+        t0 = time.perf_counter()
         clf, eng = _get_gbdt_classifier(random_state=42)
         clf.fit(X_train, y_train)
-        return clf.predict(X_test), eng
+        fit_ms = int((time.perf_counter() - t0) * 1000)
+        preds = clf.predict(X_test)
+        proba = clf.predict_proba(X_test) if hasattr(clf, "predict_proba") else None
+        metrics = _compute_metrics(y_test, preds, proba, n_classes)
+        shared_gbdt_preds = preds
+        shared_gbdt_engine = eng
+        shared_gbdt_metrics = metrics
+        shared_gbdt_entry = {"model": eng, "fit_ms": fit_ms, **metrics}
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        if want_smote:
-            futures["smote_test"] = pool.submit(_run_smote_test, X_train, X_test, y_train, y_test, n_classes)
-        if want_compare:
-            futures["model_comparison"] = pool.submit(_run_model_comparison, X_train, X_test, y_train, y_test, n_classes)
-        if want_bias:
-            futures["bias_gbdt"] = pool.submit(_fit_gbdt_for_bias)
+    if want_smote or want_compare or want_bias:
+        _fit_shared_gbdt()
 
+    futures: dict[str, Any] = {}
+    task_count = int(want_smote) + int(want_compare)
+    if task_count > 1:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            if want_smote:
+                futures["smote_test"] = pool.submit(
+                    _run_smote_test,
+                    X_train,
+                    X_test,
+                    y_train,
+                    y_test,
+                    n_classes,
+                    shared_gbdt_metrics,
+                    shared_gbdt_engine,
+                )
+            if want_compare:
+                futures["model_comparison"] = pool.submit(
+                    _run_model_comparison,
+                    X_train,
+                    X_test,
+                    y_train,
+                    y_test,
+                    n_classes,
+                    shared_gbdt_entry,
+                )
+            if want_smote:
+                ordered_results["smote_test"] = futures["smote_test"].result()
+            if want_compare:
+                ordered_results["model_comparison"] = futures["model_comparison"].result()
+    else:
         if want_smote:
-            ordered_results["smote_test"] = futures["smote_test"].result()
-        if want_compare:
-            ordered_results["model_comparison"] = futures["model_comparison"].result()
-        if want_bias:
-            y_pred_bias, engine_name = futures["bias_gbdt"].result()
-            ordered_results["bias_audit"] = _run_bias_audit(
-                X_raw.iloc[idx_test].reset_index(drop=True),
+            ordered_results["smote_test"] = _run_smote_test(
+                X_train,
+                X_test,
+                y_train,
                 y_test,
-                y_pred_bias,
                 n_classes,
-                engine_name,
+                shared_gbdt_metrics,
+                shared_gbdt_engine,
             )
+        if want_compare:
+            ordered_results["model_comparison"] = _run_model_comparison(
+                X_train,
+                X_test,
+                y_train,
+                y_test,
+                n_classes,
+                shared_gbdt_entry,
+            )
+
+    if want_bias and shared_gbdt_preds is not None and shared_gbdt_engine is not None:
+        ordered_results["bias_audit"] = _run_bias_audit(
+            X_raw.iloc[idx_test].reset_index(drop=True),
+            y_test,
+            shared_gbdt_preds,
+            n_classes,
+            shared_gbdt_engine,
+        )
 
     for key in ("smote_test", "model_comparison", "bias_audit"):
         if key in ordered_results:

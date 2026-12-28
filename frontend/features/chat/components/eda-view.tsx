@@ -11,8 +11,9 @@ import {
   Share2,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
+import useSWR from "swr";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { Button } from "@/components/shadcn-ui/button";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
@@ -171,32 +172,38 @@ export function EdaView({
   hasDataset?: boolean;
   onShareEda?: () => Promise<void> | void;
 }) {
-  const [eda, setEda] = useState<DatasetEdaResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isSharing, setIsSharing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const rawTarget =
+    typeof notebook?.notebook_metadata?.target_column === "string"
+      ? notebook.notebook_metadata.target_column
+      : null;
+  const cleanTarget =
+    rawTarget && ![";", "\t", "|"].some((d) => rawTarget.includes(d))
+      ? rawTarget
+      : null;
 
-  const loadEda = useCallback(
-    async (opts?: { refresh?: boolean }) => {
-      if (!projectId && !shareToken) return;
-      if (!shareToken && !hasDataset) return;
-      if (opts?.refresh) {
-        setIsRefreshing(true);
-      } else {
-        setIsLoading(true);
-      }
-      setError(null);
+  const canFetch = Boolean(shareToken || (projectId && hasDataset));
+  const swrKey = canFetch
+    ? shareToken
+      ? ["eda-shared", shareToken, cleanTarget ?? ""]
+      : [
+          "eda",
+          projectId as string,
+          cleanTarget ?? "",
+          dataset?.dataset_id ?? "",
+        ]
+    : null;
+
+  const {
+    data: eda,
+    error: swrError,
+    isLoading,
+    isValidating,
+    mutate,
+  } = useSWR<DatasetEdaResponse>(
+    swrKey,
+    async () => {
       try {
-        const rawTarget =
-          typeof notebook?.notebook_metadata?.target_column === "string"
-            ? notebook.notebook_metadata.target_column
-            : null;
-        const cleanTarget =
-          rawTarget && ![";", "\t", "|"].some((d) => rawTarget.includes(d))
-            ? rawTarget
-            : null;
-        const result = shareToken
+        return shareToken
           ? await getSharedDatasetEda(shareToken, {
               targetColumn: cleanTarget,
               includeAi: true,
@@ -205,25 +212,31 @@ export function EdaView({
               targetColumn: cleanTarget,
               includeAi: true,
             });
-        setEda(result);
       } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : "Failed to load EDA report.";
-        setError(msg);
         if (!shareToken) {
           handleApiError(err, "Failed to compute EDA report");
         }
-      } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
+        throw err;
       }
     },
-    [projectId, shareToken, hasDataset, notebook?.notebook_metadata],
+    {
+      revalidateOnFocus: false,
+      dedupingInterval: 60_000,
+    },
   );
 
-  useEffect(() => {
-    void loadEda();
-  }, [loadEda]);
+  const [isSharing, setIsSharing] = useState(false);
+  const isRefreshing = isValidating && !isLoading;
+  const error =
+    swrError instanceof Error
+      ? swrError.message
+      : swrError
+        ? "Failed to load EDA report."
+        : null;
+
+  const loadEda = async (_opts?: { refresh?: boolean }) => {
+    await mutate();
+  };
 
   const handleDownloadHtml = () => {
     if (!eda) return;

@@ -262,7 +262,7 @@ def delete_storage_object(path_or_key: str | None, allowed_user_id: str | None =
             os.remove(resolved)
         except OSError as exc:
             logger.warning(f"Failed to remove local storage file {resolved}: {exc}")
-    for suffix in (".omnix_cache.csv", ORIGINAL_BACKUP_SUFFIX):
+    for suffix in (".omnix_cache.csv", ".omnix_cache.parquet", ORIGINAL_BACKUP_SUFFIX):
         extra = f"{resolved}{suffix}"
         if os.path.exists(extra):
             try:
@@ -325,24 +325,27 @@ async def _stream_upload_to_path(
 ) -> int:
     limit = MAX_UPLOAD_SIZE_BYTES if max_bytes is None else max_bytes
     file_size = 0
+    file_obj = await asyncio.to_thread(open, destination_path, "wb")
     try:
-        with open(destination_path, "wb") as file_obj:
-            while chunk := await upload_file.read(UPLOAD_CHUNK_SIZE):
-                file_size += len(chunk)
-                if limit > 0 and file_size > limit:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"File exceeds maximum allowed size of {limit} bytes",
-                    )
-                file_obj.write(chunk)
+        while chunk := await upload_file.read(UPLOAD_CHUNK_SIZE):
+            file_size += len(chunk)
+            if limit > 0 and file_size > limit:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File exceeds maximum allowed size of {limit} bytes",
+                )
+            await asyncio.to_thread(file_obj.write, chunk)
         return file_size
     except Exception:
+        await asyncio.to_thread(file_obj.close)
         if os.path.exists(destination_path):
             try:
-                os.remove(destination_path)
+                await asyncio.to_thread(os.remove, destination_path)
             except OSError:
                 pass
         raise
+    else:
+        await asyncio.to_thread(file_obj.close)
 
 
 async def save_upload_file(

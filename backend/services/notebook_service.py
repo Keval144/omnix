@@ -486,11 +486,9 @@ class NotebookService:
         return None, filename
 
     async def list_notebooks_for_project(self, project_id: UUID, user_id: str) -> list[Notebook]:
-        # Lock the project row so concurrent generate requests cannot allocate the same version number (e.g. two v1 rows).
+        # Read-only lookup: never hold a FOR UPDATE row lock on GET requests.
         project = await self.session.scalar(
-            select(Project)
-            .where(Project.project_id == project_id, Project.user_id == user_id)
-            .with_for_update()
+            select(Project).where(Project.project_id == project_id, Project.user_id == user_id)
         )
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")

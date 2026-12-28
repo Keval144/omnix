@@ -15,7 +15,8 @@ from typing import Any
 
 import pandas as pd
 
-from services.dataset_analyzer import get_fast_readable_path
+from services.dataset_analyzer import _detect_csv_delimiter, get_fast_readable_path
+from services.duckdb_engine import run_dataset_query_duckdb
 from services.experiment_service import _load_dataframe
 from utils.storage import download_s3_to_tempfile, is_s3_path, resolve_storage_path
 
@@ -232,10 +233,10 @@ def run_dataset_query_on_dataframe(
     elif op_name == "sample":
         limit = max(1, min(int(top_n or 5), MAX_SAMPLE_ROWS))
         cols = [resolved_col] if resolved_col else list(working.columns[:12])
-        rows = []
-        for _, row in working[cols].head(limit).iterrows():
-            rows.append({str(c): _json_safe(row[c]) for c in cols})
-        result["sample_rows"] = rows
+        result["sample_rows"] = [
+            {str(c): _json_safe(rec[c]) for c in cols}
+            for rec in working[cols].head(limit).to_dict(orient="records")
+        ]
 
     result["duration_ms"] = int((time.perf_counter() - started) * 1000)
     return result
@@ -262,6 +263,19 @@ def _run_query_from_path(
     else:
         resolved = resolve_storage_path(file_path)
         fast_path = get_fast_readable_path(resolved)
+        if fast_path.lower().endswith(".csv"):
+            delimiter = _detect_csv_delimiter(fast_path)
+            duck_res = run_dataset_query_duckdb(
+                fast_path,
+                delimiter=delimiter,
+                operation=operation,
+                column=column,
+                filters=filters,
+                logic=logic,
+                top_n=top_n,
+            )
+            if duck_res is not None:
+                return duck_res
         df = _load_dataframe(fast_path, file_type="csv" if fast_path.endswith(".csv") else file_type)
     return run_dataset_query_on_dataframe(
         df,

@@ -87,7 +87,14 @@ def _infer_semantic_type(col: str, series: pd.Series, unique_count: int, total_n
 def _compute_column_profile(col: str, series: pd.Series, total_rows: int) -> dict[str, Any]:
     missing_mask = series.isna()
     if series.dtype == "object" or str(series.dtype) in {"str", "string"}:
-        missing_mask = missing_mask | (series.astype(str).str.strip().eq("") & series.notna())
+        non_null_mask = ~missing_mask
+        if non_null_mask.any():
+            empty_fast = series.eq("") & non_null_mask
+            try:
+                ws_only = series.str.isspace().fillna(False) & non_null_mask
+                missing_mask = missing_mask | empty_fast | ws_only
+            except Exception:
+                missing_mask = missing_mask | empty_fast | (series.astype(str).str.strip().eq("") & non_null_mask)
 
     missing_count = int(missing_mask.sum())
     non_null = series[~missing_mask]
@@ -508,11 +515,14 @@ def _build_deterministic_technical_analysis(
     }
 
 
-def _compute_full_eda_sync(
-    path: str,
+def _compute_full_eda_from_df(
+    df: pd.DataFrame,
+    *,
+    delimiter: str | None = None,
+    truncated: bool = False,
     requested_target: str | None = None,
 ) -> dict[str, Any]:
-    df, delimiter, truncated = _load_eda_dataframe(path)
+    df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
     total_rows = int(len(df))
     total_cols = int(len(df.columns))
@@ -629,6 +639,19 @@ async def _enrich_with_ai_reasoning(eda: dict[str, Any], file_name: str) -> dict
     except Exception as exc:
         logger.debug(f"AI EDA enrichment skipped (using deterministic analysis): {exc}")
     return None
+
+
+def _compute_full_eda_sync(
+    path: str,
+    requested_target: str | None = None,
+) -> dict[str, Any]:
+    df, delimiter, truncated = _load_eda_dataframe(path)
+    return _compute_full_eda_from_df(
+        df,
+        delimiter=delimiter,
+        truncated=truncated,
+        requested_target=requested_target,
+    )
 
 
 async def compute_dataset_eda_async(

@@ -96,7 +96,8 @@ async def analyze_dataset_background(
                 dataset = await session.scalar(stmt)
                 display_name = dataset.file_name if dataset else Path(analysis_path).name
 
-                # Download S3 objects ONCE so summary, EDA, and top-50 rows share one local file.
+                # Download S3 objects ONCE and pre-build CSV/Parquet sidecars so summary,
+                # EDA, and top-50 rows share a single parse instead of 3x duplicate I/O.
                 local_path = analysis_path
                 if is_s3_path(analysis_path):
                     suffix = Path(display_name or analysis_path).suffix.lower() or ".csv"
@@ -104,21 +105,52 @@ async def analyze_dataset_background(
                         lambda: stack.enter_context(download_s3_to_tempfile(analysis_path, suffix=suffix))
                     )
 
-                # Run summary profiling, deterministic deep EDA, and top-50 spreadsheet preview
-                # concurrently on the same local file (zero duplicate S3 download; warms all caches).
-                summary_task = analyze_dataset_async(local_path)
-                eda_task = compute_dataset_eda_async(
-                    local_path,
-                    file_name=display_name,
-                    include_ai=False,
-                )
-                rows_task = read_dataset_rows_async(local_path, page=1, page_size=50)
-                summary, eda_result, rows_result = await asyncio.gather(
-                    summary_task, eda_task, rows_task, return_exceptions=True
-                )
+                def _profile_once(src_path: str):
+                    import pandas as _pd
+                    from services.dataset_analyzer import (
+                        DatasetAnalyzer,
+                        MAX_ANALYSIS_ROWS,
+                        _count_csv_rows,
+                        _detect_csv_delimiter,
+                        get_fast_readable_path,
+                        read_dataset_rows,
+                    )
+                    from services.duckdb_engine import ensure_parquet_sidecar
+                    from services.eda_service import _compute_full_eda_from_df
 
-                if isinstance(summary, Exception):
-                    raise summary
+                    fast_path = get_fast_readable_path(src_path)
+                    suffix = Path(fast_path).suffix.lower()
+                    delimiter: str | None = None
+                    truncated = False
+                    if suffix == ".csv":
+                        delimiter = _detect_csv_delimiter(fast_path)
+                        total_rows = _count_csv_rows(fast_path)
+                        truncated = total_rows > MAX_ANALYSIS_ROWS
+                        df_all = _pd.read_csv(
+                            fast_path, sep=delimiter, nrows=MAX_ANALYSIS_ROWS, low_memory=False
+                        )
+                        # Pre-warm Parquet sidecar for local persistent files (skip ephemeral temp files).
+                        if not cleanup_local_path and not is_s3_path(analysis_path):
+                            ensure_parquet_sidecar(fast_path, delimiter=delimiter, max_rows=MAX_ANALYSIS_ROWS)
+                    else:
+                        df_all = _pd.read_excel(fast_path, nrows=MAX_ANALYSIS_ROWS + 1)
+                        total_rows = int(len(df_all))
+                        truncated = total_rows > MAX_ANALYSIS_ROWS
+                        if truncated:
+                            df_all = df_all.iloc[:MAX_ANALYSIS_ROWS].copy()
+                            total_rows = MAX_ANALYSIS_ROWS
+
+                    missing_values = {str(k): int(v) for k, v in df_all.isnull().sum().to_dict().items()}
+                    summary_out = DatasetAnalyzer._build_summary_from_dataframe(
+                        df_all, total_rows, missing_values, detected_delimiter=delimiter
+                    )
+                    eda_out = _compute_full_eda_from_df(
+                        df_all, delimiter=delimiter, truncated=truncated
+                    )
+                    rows_out = read_dataset_rows(src_path, page=1, page_size=50)
+                    return summary_out, eda_out, rows_out
+
+                summary, eda_result, rows_result = await asyncio.to_thread(_profile_once, local_path)
 
                 if dataset:
                     project_id = dataset.project_id
@@ -549,38 +581,49 @@ class DatasetService:
         ):
             return cached
 
-        summary = dataset.summary
-        # Self-heal legacy semicolon/tab/pipe CSV summaries that were saved with 1 unsplit column.
-        if summary_looks_unsplit(summary):
-            try:
-                if is_s3_path(dataset.file_path):
-                    if is_s3_configured():
-                        summary = await analyze_dataset_async(dataset.file_path)
-                else:
-                    resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
-                    if Path(resolved).exists():
-                        summary = await analyze_dataset_async(resolved)
-                if summary and not summary_looks_unsplit(summary):
-                    dataset.summary = summary
-                    await self.session.commit()
-                    await invalidate_dataset_cache(project_id)
-            except Exception as exc:
-                logger.warning(f"Failed to re-analyze unsplit dataset summary for {project_id}: {exc}")
+        async def _compute_summary_and_cache() -> dict:
+            rechecked = await get_cached_dataset_summary(project_id)
+            if (
+                rechecked
+                and str(rechecked.get("dataset_id")) == str(dataset.dataset_id)
+                and not summary_looks_unsplit(rechecked.get("summary"))
+            ):
+                return rechecked
 
-        payload = {
-            "dataset_id": dataset.dataset_id,
-            "project_id": dataset.project_id,
-            "file_name": dataset.file_name,
-            "file_size": dataset.file_size,
-            "file_type": dataset.file_type,
-            "status": dataset.status.value if hasattr(dataset.status, "value") else str(dataset.status),
-            "uploaded_at": dataset.uploaded_at,
-            "summary": summary,
-            "can_revert": self._can_revert_dataset(dataset, user_id),
-        }
-        if summary and not summary_looks_unsplit(summary):
-            await set_cached_dataset_summary(project_id, payload)
-        return payload
+            summary = dataset.summary
+            # Self-heal legacy semicolon/tab/pipe CSV summaries that were saved with 1 unsplit column.
+            if summary_looks_unsplit(summary):
+                try:
+                    if is_s3_path(dataset.file_path):
+                        if is_s3_configured():
+                            summary = await analyze_dataset_async(dataset.file_path)
+                    else:
+                        resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+                        if Path(resolved).exists():
+                            summary = await analyze_dataset_async(resolved)
+                    if summary and not summary_looks_unsplit(summary):
+                        dataset.summary = summary
+                        await self.session.commit()
+                        await invalidate_dataset_cache(project_id)
+                except Exception as exc:
+                    logger.warning(f"Failed to re-analyze unsplit dataset summary for {project_id}: {exc}")
+
+            payload = {
+                "dataset_id": dataset.dataset_id,
+                "project_id": dataset.project_id,
+                "file_name": dataset.file_name,
+                "file_size": dataset.file_size,
+                "file_type": dataset.file_type,
+                "status": dataset.status.value if hasattr(dataset.status, "value") else str(dataset.status),
+                "uploaded_at": dataset.uploaded_at,
+                "summary": summary,
+                "can_revert": self._can_revert_dataset(dataset, user_id),
+            }
+            if summary and not summary_looks_unsplit(summary):
+                await set_cached_dataset_summary(project_id, payload)
+            return payload
+
+        return await run_singleflight(f"summary:{project_id}:{dataset.dataset_id}", _compute_summary_and_cache)
 
     async def get_dataset_eda(
         self,
@@ -703,57 +746,64 @@ class DatasetService:
         if cached is not None:
             return cached
 
-        if is_s3_path(dataset.file_path):
-            if not is_s3_configured():
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Dataset storage is not configured",
-                )
-            storage_ref = dataset.file_path
-        else:
-            resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
-            if not Path(resolved_path).exists():
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Dataset file not found",
-                )
-            storage_ref = resolved_path
+        async def _compute_rows_and_cache() -> dict:
+            rechecked = await get_cached_dataset_rows(project_id, query_hash)
+            if rechecked is not None:
+                return rechecked
 
-        try:
-            grid = await read_dataset_rows_async(
-                storage_ref,
-                page=page,
-                page_size=page_size,
-                missing_only=missing_only,
-                missing_column=missing_column,
-                search=search,
-                search_mode=search_mode,
-                column_filters=column_filters,
-                sort_by=sort_by,
-                sort_dir=sort_dir,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
-        except Exception as exc:
-            logger.error(f"Failed to read dataset rows for project {project_id}: {exc}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to read dataset rows: {exc}",
-            ) from exc
+            if is_s3_path(dataset.file_path):
+                if not is_s3_configured():
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Dataset storage is not configured",
+                    )
+                storage_ref = dataset.file_path
+            else:
+                resolved_path = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+                if not Path(resolved_path).exists():
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Dataset file not found",
+                    )
+                storage_ref = resolved_path
 
-        payload = {
-            "dataset_id": dataset.dataset_id,
-            "project_id": dataset.project_id,
-            "file_name": dataset.file_name,
-            "file_type": dataset.file_type,
-            **grid,
-            "can_revert": self._can_revert_dataset(dataset, user_id),
-        }
-        await set_cached_dataset_rows(project_id, query_hash, payload)
-        return payload
+            try:
+                grid = await read_dataset_rows_async(
+                    storage_ref,
+                    page=page,
+                    page_size=page_size,
+                    missing_only=missing_only,
+                    missing_column=missing_column,
+                    search=search,
+                    search_mode=search_mode,
+                    column_filters=column_filters,
+                    sort_by=sort_by,
+                    sort_dir=sort_dir,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+            except Exception as exc:
+                logger.error(f"Failed to read dataset rows for project {project_id}: {exc}", exc_info=True)
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to read dataset rows: {exc}",
+                ) from exc
+
+            payload = {
+                "dataset_id": dataset.dataset_id,
+                "project_id": dataset.project_id,
+                "file_name": dataset.file_name,
+                "file_type": dataset.file_type,
+                **grid,
+                "can_revert": self._can_revert_dataset(dataset, user_id),
+            }
+            await set_cached_dataset_rows(project_id, query_hash, payload)
+            return payload
+
+        return await run_singleflight(f"rows:{project_id}:{query_hash}", _compute_rows_and_cache)
 
     @staticmethod
     def _can_revert_dataset(dataset: Dataset, user_id: str) -> bool:

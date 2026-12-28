@@ -1,17 +1,23 @@
+from collections import OrderedDict
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import csv
-import gc
 import math
 import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 
 import openpyxl
 import pandas as pd
 
 from config import get_settings
+from services.duckdb_engine import (
+    ensure_parquet_sidecar,
+    invalidate_parquet_sidecar,
+    read_dataset_rows_duckdb,
+)
 from utils.storage import download_s3_to_tempfile, is_s3_path
 
 _configured_workers = get_settings().dataset_executor_workers
@@ -25,18 +31,75 @@ DELIMITER_SAMPLE_BYTES = 64 * 1024  # 64 KiB
 CSV_CANDIDATE_DELIMITERS = (",", ";", "\t", "|")
 EXCEL_SIDECAR_SUFFIX = ".omnix_cache.csv"
 
+_EXCEL_BUILD_LOCKS: dict[str, threading.Lock] = {}
+_EXCEL_BUILD_LOCKS_GUARD = threading.Lock()
+_PANDAS_META_CACHE: OrderedDict[tuple[str, int, int], dict] = OrderedDict()
+_PANDAS_META_CACHE_MAX = 32
+_PANDAS_META_LOCK = threading.Lock()
+_CSV_INFO_CACHE: OrderedDict[tuple[str, int, int], tuple[str, int]] = OrderedDict()
+_CSV_INFO_CACHE_MAX = 128
+
+
+def _get_cached_csv_info(path: str) -> tuple[str, int]:
+    """Cache (delimiter, total_rows) by (path, mtime_ns, size) to skip byte scans on warm reads."""
+    try:
+        st = os.stat(path)
+        key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+        with _PANDAS_META_LOCK:
+            cached = _CSV_INFO_CACHE.get(key)
+            if cached is not None:
+                _CSV_INFO_CACHE.move_to_end(key)
+                return cached
+        info = (_detect_csv_delimiter(path), _count_csv_rows(path))
+        with _PANDAS_META_LOCK:
+            if key in _CSV_INFO_CACHE:
+                _CSV_INFO_CACHE.move_to_end(key)
+            elif len(_CSV_INFO_CACHE) >= _CSV_INFO_CACHE_MAX:
+                _CSV_INFO_CACHE.popitem(last=False)
+            _CSV_INFO_CACHE[key] = info
+        return info
+    except OSError:
+        return _detect_csv_delimiter(path), _count_csv_rows(path)
+
 
 def _excel_sidecar_path(path: str) -> str:
     return f"{path}{EXCEL_SIDECAR_SUFFIX}"
 
 
+def _get_excel_lock(path: str) -> threading.Lock:
+    key = os.path.abspath(path)
+    with _EXCEL_BUILD_LOCKS_GUARD:
+        if len(_EXCEL_BUILD_LOCKS) > 128:
+            for k in list(_EXCEL_BUILD_LOCKS.keys()):
+                if not _EXCEL_BUILD_LOCKS[k].locked():
+                    _EXCEL_BUILD_LOCKS.pop(k, None)
+        lock = _EXCEL_BUILD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _EXCEL_BUILD_LOCKS[key] = lock
+        return lock
+
+
+def _evict_pandas_meta_cache(path: str) -> None:
+    resolved = os.path.abspath(path)
+    with _PANDAS_META_LOCK:
+        for k in [k for k in _PANDAS_META_CACHE if k[0] == resolved]:
+            _PANDAS_META_CACHE.pop(k, None)
+        for k in [k for k in _CSV_INFO_CACHE if k[0] == resolved]:
+            _CSV_INFO_CACHE.pop(k, None)
+
+
 def invalidate_excel_sidecar(path: str) -> None:
     sidecar = _excel_sidecar_path(path)
     if os.path.exists(sidecar):
+        invalidate_parquet_sidecar(sidecar)
+        _evict_pandas_meta_cache(sidecar)
         try:
             os.remove(sidecar)
         except OSError:
             pass
+    invalidate_parquet_sidecar(path)
+    _evict_pandas_meta_cache(path)
 
 
 def get_fast_readable_path(path: str) -> str:
@@ -49,17 +112,20 @@ def get_fast_readable_path(path: str) -> str:
         src_mtime = os.path.getmtime(path)
         if os.path.exists(sidecar) and os.path.getmtime(sidecar) >= src_mtime:
             return sidecar
-        df = pd.read_excel(path, nrows=MAX_ANALYSIS_ROWS)
-        fd, temp_csv = tempfile.mkstemp(dir=str(Path(path).parent), suffix=".tmp.csv")
-        os.close(fd)
-        try:
-            df.to_csv(temp_csv, index=False)
-            os.replace(temp_csv, sidecar)
-            return sidecar
-        except Exception:
-            if os.path.exists(temp_csv):
-                os.remove(temp_csv)
-            return path
+        with _get_excel_lock(path):
+            if os.path.exists(sidecar) and os.path.getmtime(sidecar) >= src_mtime:
+                return sidecar
+            df = pd.read_excel(path, nrows=MAX_ANALYSIS_ROWS)
+            fd, temp_csv = tempfile.mkstemp(dir=str(Path(path).parent), suffix=".tmp.csv")
+            os.close(fd)
+            try:
+                df.to_csv(temp_csv, index=False)
+                os.replace(temp_csv, sidecar)
+                return sidecar
+            except Exception:
+                if os.path.exists(temp_csv):
+                    os.remove(temp_csv)
+                return path
     except Exception:
         return path
 
@@ -209,59 +275,63 @@ class DatasetAnalyzer:
         return DatasetAnalyzer._analyze_local(path)
 
     @staticmethod
+    def _build_summary_from_dataframe(
+        dataframe: pd.DataFrame,
+        total_rows: int,
+        missing_values: dict[str, int],
+        detected_delimiter: str | None = None,
+    ) -> dict:
+        column_names = [str(c) for c in dataframe.columns]
+        sample_df = dataframe.head(MAX_SAMPLE_ROWS) if len(dataframe) > MAX_SAMPLE_ROWS else dataframe
+        dataset_info = {
+            "rows": int(total_rows),
+            "columns": int(sample_df.shape[1]),
+            "column_names": column_names,
+            "column_types": {str(k): str(v) for k, v in sample_df.dtypes.to_dict().items()},
+            "missing_values": missing_values,
+            "sample_rows": _sanitize_sample_rows(sample_df),
+        }
+        if detected_delimiter is not None:
+            dataset_info["delimiter"] = detected_delimiter
+
+        dataset_info["problem_type"] = detect_problem_type(sample_df)
+        dataset_info["domain"] = detect_domain(sample_df)
+        dataset_info["complexity"] = detect_complexity(sample_df, total_rows)
+        suggested_target, suggested_reason = suggest_target_column(sample_df)
+        if suggested_target:
+            dataset_info["suggested_target_column"] = suggested_target
+            dataset_info["suggested_target_reason"] = suggested_reason
+        numeric_summary = compute_numeric_summary(sample_df)
+        if numeric_summary:
+            dataset_info["numeric_summary"] = numeric_summary
+        return dataset_info
+
+    @staticmethod
     def _analyze_local(path: str) -> dict:
         suffix = Path(path).suffix.lower()
         dataframe: pd.DataFrame | None = None
+        detected_delimiter: str | None = None
 
-        try:
-            detected_delimiter: str | None = None
-            if suffix == ".csv":
-                delimiter = _detect_csv_delimiter(path)
-                detected_delimiter = delimiter
-                total_rows = _count_csv_rows(path)
-                dataframe = pd.read_csv(path, sep=delimiter, nrows=MAX_SAMPLE_ROWS, low_memory=True)
-                column_names = [str(c) for c in dataframe.columns]
-                if total_rows > MAX_SAMPLE_ROWS:
-                    missing_values = _compute_csv_missing_values(path, column_names, sep=delimiter)
-                else:
-                    missing_values = {str(k): int(v) for k, v in dataframe.isnull().sum().to_dict().items()}
-            elif suffix in {".xlsx", ".xlsm"}:
-                dataframe, total_rows, missing_values = _analyze_xlsx_streaming(path)
-                column_names = [str(c) for c in dataframe.columns]
+        if suffix == ".csv":
+            delimiter = _detect_csv_delimiter(path)
+            detected_delimiter = delimiter
+            total_rows = _count_csv_rows(path)
+            dataframe = pd.read_csv(path, sep=delimiter, nrows=MAX_SAMPLE_ROWS, low_memory=True)
+            column_names = [str(c) for c in dataframe.columns]
+            if total_rows > MAX_SAMPLE_ROWS:
+                missing_values = _compute_csv_missing_values(path, column_names, sep=delimiter)
             else:
-                dataframe = pd.read_excel(path, nrows=MAX_SAMPLE_ROWS)
-                total_rows = int(dataframe.shape[0])
-                column_names = [str(c) for c in dataframe.columns]
                 missing_values = {str(k): int(v) for k, v in dataframe.isnull().sum().to_dict().items()}
+        elif suffix in {".xlsx", ".xlsm"}:
+            dataframe, total_rows, missing_values = _analyze_xlsx_streaming(path)
+        else:
+            dataframe = pd.read_excel(path, nrows=MAX_SAMPLE_ROWS)
+            total_rows = int(dataframe.shape[0])
+            missing_values = {str(k): int(v) for k, v in dataframe.isnull().sum().to_dict().items()}
 
-            dataset_info = {
-                "rows": int(total_rows),
-                "columns": int(dataframe.shape[1]),
-                "column_names": column_names,
-                "column_types": {str(k): str(v) for k, v in dataframe.dtypes.to_dict().items()},
-                "missing_values": missing_values,
-                "sample_rows": _sanitize_sample_rows(dataframe),
-            }
-            if detected_delimiter is not None:
-                dataset_info["delimiter"] = detected_delimiter
-
-            dataset_info["problem_type"] = detect_problem_type(dataframe)
-            dataset_info["domain"] = detect_domain(dataframe)
-            dataset_info["complexity"] = detect_complexity(dataframe, total_rows)
-            suggested_target, suggested_reason = suggest_target_column(dataframe)
-            if suggested_target:
-                dataset_info["suggested_target_column"] = suggested_target
-                dataset_info["suggested_target_reason"] = suggested_reason
-            numeric_summary = compute_numeric_summary(dataframe)
-            if numeric_summary:
-                dataset_info["numeric_summary"] = numeric_summary
-
-            return dataset_info
-        finally:
-            should_gc = dataframe is not None and len(dataframe) >= 20000
-            del dataframe
-            if should_gc:
-                gc.collect()
+        return DatasetAnalyzer._build_summary_from_dataframe(
+            dataframe, total_rows, missing_values, detected_delimiter=detected_delimiter
+        )
 
 
 async def analyze_dataset_async(path: str) -> dict:
@@ -516,12 +586,21 @@ def _load_dataframe_for_grid(path: str, max_rows: int = MAX_EDITABLE_ROWS) -> tu
 
 
 def _missing_mask_for_dataframe(df: pd.DataFrame) -> pd.DataFrame:
-    """Boolean DataFrame where True means cell is NaN/None/empty string."""
+    """Boolean DataFrame where True means cell is NaN/None/empty/whitespace-only string."""
     mask = df.isna()
     for col in df.columns:
-        if df[col].dtype == "object" or str(df[col].dtype) in {"str", "string"}:
-            empty_str = df[col].astype(str).str.strip().eq("") & df[col].notna()
-            mask[col] = mask[col] | empty_str
+        s = df[col]
+        if s.dtype == "object" or str(s.dtype) in {"str", "string"}:
+            non_null = ~mask[col]
+            if not non_null.any():
+                continue
+            empty_fast = s.eq("") & non_null
+            # Only scan for whitespace-only entries via slower strip when non-empty strings exist.
+            try:
+                ws_only = s.str.isspace().fillna(False) & non_null
+                mask[col] = mask[col] | empty_fast | ws_only
+            except Exception:
+                mask[col] = mask[col] | empty_fast | (s.astype(str).str.strip().eq("") & non_null)
     return mask
 
 
@@ -655,118 +734,148 @@ def _read_dataset_rows_local(
         raise ValueError(f"Unsupported search_mode: {search_mode!r}")
 
     df, truncated = _load_dataframe_for_grid(path)
-    try:
-        df.columns = [str(c) for c in df.columns]
-        columns = list(df.columns)
-        column_types = {col: str(df[col].dtype) for col in columns}
-        total_rows = len(df)
+    df.columns = [str(c) for c in df.columns]
+    columns = list(df.columns)
+    column_types = {col: str(df[col].dtype) for col in columns}
+    total_rows = len(df)
 
-        if columns:
-            missing_mask = _missing_mask_for_dataframe(df)
+    needs_missing_mask = bool(missing_column or missing_only or column_filters)
+    meta_key: tuple[str, int, int] | None = None
+    cached_meta: dict | None = None
+    try:
+        st = os.stat(path)
+        meta_key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+        with _PANDAS_META_LOCK:
+            cached_meta = _PANDAS_META_CACHE.get(meta_key)
+            if cached_meta is not None:
+                _PANDAS_META_CACHE.move_to_end(meta_key)
+    except OSError:
+        meta_key = None
+
+    if cached_meta is not None and not needs_missing_mask:
+        missing_mask = pd.DataFrame(index=df.index)
+        missing_counts = cached_meta["missing_counts"]
+        any_missing_series = pd.Series(False, index=df.index)
+        total_missing_rows = cached_meta["total_missing_rows"]
+        column_values = cached_meta["column_values"]
+    elif columns:
+        missing_mask = _missing_mask_for_dataframe(df)
+        if cached_meta is not None:
+            missing_counts = cached_meta["missing_counts"]
+            total_missing_rows = cached_meta["total_missing_rows"]
+            column_values = cached_meta["column_values"]
+            any_missing_series = missing_mask.any(axis=1) if missing_only else pd.Series(False, index=df.index)
+        else:
             missing_counts = {col: int(missing_mask[col].sum()) for col in columns}
             any_missing_series = missing_mask.any(axis=1)
             total_missing_rows = int(any_missing_series.sum())
             column_values = _compute_column_values(df, missing_mask, columns)
+            if meta_key is not None:
+                with _PANDAS_META_LOCK:
+                    if meta_key in _PANDAS_META_CACHE:
+                        _PANDAS_META_CACHE.move_to_end(meta_key)
+                    elif len(_PANDAS_META_CACHE) >= _PANDAS_META_CACHE_MAX:
+                        _PANDAS_META_CACHE.popitem(last=False)
+                    _PANDAS_META_CACHE[meta_key] = {
+                        "missing_counts": missing_counts,
+                        "total_missing_rows": total_missing_rows,
+                        "column_values": column_values,
+                    }
+    else:
+        missing_mask = pd.DataFrame(index=df.index)
+        missing_counts = {}
+        any_missing_series = pd.Series(dtype=bool)
+        total_missing_rows = 0
+        column_values = {}
+
+    row_mask = pd.Series(True, index=df.index)
+
+    if missing_column and missing_column in columns:
+        row_mask = row_mask & missing_mask[missing_column]
+    elif missing_only and columns:
+        row_mask = row_mask & any_missing_series
+
+    if column_filters and columns:
+        for spec in column_filters:
+            if not isinstance(spec, dict):
+                raise ValueError("Each column filter must be an object")
+            col = spec.get("column")
+            op = spec.get("op")
+            if not isinstance(col, str) or col not in columns:
+                continue
+            if not isinstance(op, str):
+                raise ValueError(f"Missing filter operator for column {col!r}")
+            col_mask = _build_column_filter_mask(
+                df,
+                missing_mask,
+                column=col,
+                op=op,
+                value=spec.get("value"),
+                value2=spec.get("value2"),
+                values=spec.get("values") if isinstance(spec.get("values"), list) else None,
+            )
+            row_mask = row_mask & col_mask
+
+    filtered = df.loc[row_mask]
+
+    if search and search.strip() and columns:
+        raw_search = search.strip()
+        needle = raw_search.lower()
+        str_match = pd.Series(False, index=filtered.index)
+        if search_mode == "regex":
+            try:
+                compiled = re.compile(raw_search, re.IGNORECASE)
+            except re.error as exc:
+                raise ValueError(f"Invalid regular expression: {exc}") from exc
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message=".*match groups.*", category=UserWarning)
+                for col in columns:
+                    str_match = str_match | filtered[col].astype(str).str.contains(compiled, regex=True, na=False)
+        elif search_mode == "exact":
+            for col in columns:
+                str_match = str_match | filtered[col].astype(str).str.strip().str.lower().eq(needle)
         else:
-            missing_mask = pd.DataFrame(index=df.index)
-            missing_counts = {}
-            any_missing_series = pd.Series(dtype=bool)
-            total_missing_rows = 0
-            column_values = {}
+            for col in columns:
+                str_match = str_match | filtered[col].astype(str).str.lower().str.contains(needle, regex=False, na=False)
+        filtered = filtered.loc[str_match]
 
-        row_mask = pd.Series(True, index=df.index)
+    if sort_by and sort_by in columns:
+        ascending = sort_dir != "desc"
+        filtered = filtered.sort_values(by=sort_by, ascending=ascending, na_position="last", kind="mergesort")
 
-        if missing_column and missing_column in columns:
-            row_mask = row_mask & missing_mask[missing_column]
-        elif missing_only and columns:
-            row_mask = row_mask & any_missing_series
+    filtered_rows = len(filtered)
+    total_pages = max(1, math.ceil(filtered_rows / page_size)) if filtered_rows > 0 else 1
+    safe_page = min(max(1, page), total_pages)
+    start = (safe_page - 1) * page_size
+    end = start + page_size
+    page_df = filtered.iloc[start:end]
 
-        if column_filters and columns:
-            for spec in column_filters:
-                if not isinstance(spec, dict):
-                    raise ValueError("Each column filter must be an object")
-                col = spec.get("column")
-                op = spec.get("op")
-                if not isinstance(col, str) or col not in columns:
-                    continue
-                if not isinstance(op, str):
-                    raise ValueError(f"Missing filter operator for column {col!r}")
-                col_mask = _build_column_filter_mask(
-                    df,
-                    missing_mask,
-                    column=col,
-                    op=op,
-                    value=spec.get("value"),
-                    value2=spec.get("value2"),
-                    values=spec.get("values") if isinstance(spec.get("values"), list) else None,
-                )
-                row_mask = row_mask & col_mask
-
-        filtered = df.loc[row_mask]
-
-        if search and search.strip() and columns:
-            raw_search = search.strip()
-            needle = raw_search.lower()
-            str_match = pd.Series(False, index=filtered.index)
-            if search_mode == "regex":
-                try:
-                    compiled = re.compile(raw_search, re.IGNORECASE)
-                except re.error as exc:
-                    raise ValueError(f"Invalid regular expression: {exc}") from exc
-                import warnings
-
-                with warnings.catch_warnings():
-                    warnings.filterwarnings("ignore", message=".*match groups.*", category=UserWarning)
-                    for col in columns:
-                        str_match = str_match | filtered[col].astype(str).str.contains(compiled, regex=True, na=False)
-            elif search_mode == "exact":
-                for col in columns:
-                    str_match = str_match | filtered[col].astype(str).str.strip().str.lower().eq(needle)
-            else:
-                for col in columns:
-                    str_match = str_match | filtered[col].astype(str).str.lower().str.contains(needle, regex=False, na=False)
-            filtered = filtered.loc[str_match]
-
-        if sort_by and sort_by in columns:
-            ascending = sort_dir != "desc"
-            filtered = filtered.sort_values(by=sort_by, ascending=ascending, na_position="last", kind="mergesort")
-
-        filtered_rows = len(filtered)
-        total_pages = max(1, math.ceil(filtered_rows / page_size)) if filtered_rows > 0 else 1
-        safe_page = min(max(1, page), total_pages)
-        start = (safe_page - 1) * page_size
-        end = start + page_size
-        page_df = filtered.iloc[start:end]
-
-        orig_indices = page_df.index.tolist()
-        records = page_df.to_dict(orient="records")
-        rows_out = [
-            {
-                "row_index": int(orig_idx),
-                "values": {col: _sanitize_cell_value(rec[col]) for col in columns},
-            }
-            for orig_idx, rec in zip(orig_indices, records)
-        ]
-
-        return {
-            "columns": columns,
-            "column_types": column_types,
-            "missing_counts": missing_counts,
-            "column_values": column_values,
-            "total_rows": total_rows,
-            "filtered_rows": filtered_rows,
-            "total_missing_rows": total_missing_rows,
-            "page": safe_page,
-            "page_size": page_size,
-            "total_pages": total_pages,
-            "rows": rows_out,
-            "truncated": truncated,
+    orig_indices = page_df.index.tolist()
+    records = page_df.to_dict(orient="records")
+    rows_out = [
+        {
+            "row_index": int(orig_idx),
+            "values": {col: _sanitize_cell_value(rec[col]) for col in columns},
         }
-    finally:
-        should_gc = len(df) >= 20000
-        del df
-        if should_gc:
-            gc.collect()
+        for orig_idx, rec in zip(orig_indices, records)
+    ]
+
+    return {
+        "columns": columns,
+        "column_types": column_types,
+        "missing_counts": missing_counts,
+        "column_values": column_values,
+        "total_rows": total_rows,
+        "filtered_rows": filtered_rows,
+        "total_missing_rows": total_missing_rows,
+        "page": safe_page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "rows": rows_out,
+        "truncated": truncated,
+    }
 
 
 def read_dataset_rows(
@@ -797,6 +906,25 @@ def read_dataset_rows(
                 sort_dir=sort_dir,
             )
     fast_path = get_fast_readable_path(path)
+    if Path(fast_path).suffix.lower() == ".csv":
+        delimiter, total_source_rows = _get_cached_csv_info(fast_path)
+        duck_result = read_dataset_rows_duckdb(
+            fast_path,
+            total_source_rows=total_source_rows,
+            delimiter=delimiter,
+            page=page,
+            page_size=page_size,
+            missing_only=missing_only,
+            missing_column=missing_column,
+            search=search,
+            search_mode=search_mode,
+            column_filters=column_filters,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            max_rows=MAX_EDITABLE_ROWS,
+        )
+        if duck_result is not None:
+            return duck_result
     return _read_dataset_rows_local(
         fast_path,
         page=page,
@@ -875,26 +1003,32 @@ def _apply_edits_to_dataframe(
     add_rows: list[dict],
 ) -> tuple[pd.DataFrame, int, int, int]:
     df.columns = [str(c) for c in df.columns]
-    valid_columns = set(df.columns)
-    original_dtypes = {col: df[col].dtype for col in df.columns}
-    df_obj = df.astype(object)
+    columns = list(df.columns)
+    col_to_idx = {col: idx for idx, col in enumerate(columns)}
+    original_dtypes = {col: df[col].dtype for col in columns}
+    # Only cast touched columns to object instead of cloning the entire DataFrame as Python objects.
+    work = df.copy()
+    touched_cols: set[str] = set()
 
     applied_edits = 0
     for edit in edits:
         row_idx = int(edit["row_index"])
         col = str(edit["column"])
-        if col not in valid_columns:
+        if col not in col_to_idx:
             raise ValueError(f"Unknown column: {col}")
-        if row_idx < 0 or row_idx >= len(df_obj):
+        if row_idx < 0 or row_idx >= len(work):
             raise ValueError(f"Row index out of bounds: {row_idx}")
+        if col not in touched_cols:
+            work[col] = work[col].astype(object)
+            touched_cols.add(col)
         coerced = _coerce_edit_value(edit.get("value"), original_dtypes[col])
-        df_obj.iat[row_idx, df_obj.columns.get_loc(col)] = coerced
+        work.iat[row_idx, col_to_idx[col]] = coerced
         applied_edits += 1
 
-    rows_to_delete = sorted({int(r) for r in delete_rows if 0 <= int(r) < len(df_obj)}, reverse=True)
+    rows_to_delete = sorted({int(r) for r in delete_rows if 0 <= int(r) < len(work)}, reverse=True)
     deleted_count = 0
     if rows_to_delete:
-        df_obj = df_obj.drop(df_obj.index[rows_to_delete]).reset_index(drop=True)
+        work = work.drop(work.index[rows_to_delete]).reset_index(drop=True)
         deleted_count = len(rows_to_delete)
 
     added_count = 0
@@ -904,25 +1038,26 @@ def _apply_edits_to_dataframe(
             values = row_payload.get("values") or {}
             record = {
                 col: _coerce_edit_value(values.get(col), original_dtypes[col])
-                for col in df_obj.columns
+                for col in columns
             }
             new_records.append(record)
-        new_df = pd.DataFrame(new_records, columns=df_obj.columns)
-        df_obj = pd.concat([df_obj, new_df], ignore_index=True)
+        new_df = pd.DataFrame(new_records, columns=columns)
+        work = pd.concat([work, new_df], ignore_index=True)
         added_count = len(new_records)
+        touched_cols.update(columns)
 
-    # Restore clean numeric/bool dtypes where possible without failing on mixed strings
-    for col in df_obj.columns:
-        non_null = df_obj[col].dropna()
+    # Restore clean numeric/bool dtypes only on columns that were actually modified.
+    for col in touched_cols:
+        non_null = work[col].dropna()
         if len(non_null) == 0:
             continue
         if any(tok in str(original_dtypes[col]).lower() for tok in ("int", "float")):
             try:
-                df_obj[col] = pd.to_numeric(df_obj[col], errors="raise")
+                work[col] = pd.to_numeric(work[col], errors="raise")
             except (ValueError, TypeError):
                 pass
 
-    return df_obj, applied_edits, deleted_count, added_count
+    return work, applied_edits, deleted_count, added_count
 
 
 def _write_dataframe_to_path(df: pd.DataFrame, target_path: str, suffix: str, sep: str = ",") -> None:
@@ -947,34 +1082,39 @@ def _edit_local_dataset_file(
         raise ValueError(
             f"Dataset exceeds the inline editing limit of {MAX_EDITABLE_ROWS:,} rows. Download it to edit locally."
         )
+    updated_df, applied_edits, deleted_count, added_count = _apply_edits_to_dataframe(
+        df, edits, delete_rows, add_rows
+    )
+    parent_dir = str(Path(path).parent)
+    fd, temp_out = tempfile.mkstemp(dir=parent_dir, suffix=suffix)
+    os.close(fd)
     try:
-        updated_df, applied_edits, deleted_count, added_count = _apply_edits_to_dataframe(
-            df, edits, delete_rows, add_rows
-        )
-        parent_dir = str(Path(path).parent)
-        fd, temp_out = tempfile.mkstemp(dir=parent_dir, suffix=suffix)
-        os.close(fd)
-        try:
-            _write_dataframe_to_path(updated_df, temp_out, suffix, sep=delimiter)
-            os.replace(temp_out, path)
-            invalidate_excel_sidecar(path)
-            file_size = os.path.getsize(path)
-        except Exception:
-            if os.path.exists(temp_out):
-                os.remove(temp_out)
-            raise
+        _write_dataframe_to_path(updated_df, temp_out, suffix, sep=delimiter)
+        os.replace(temp_out, path)
+        invalidate_excel_sidecar(path)
+        file_size = os.path.getsize(path)
+    except Exception:
+        if os.path.exists(temp_out):
+            os.remove(temp_out)
+        raise
 
-        summary = DatasetAnalyzer._analyze_local(path)
-        return {
-            "file_size": int(file_size),
-            "applied_edits": applied_edits,
-            "deleted_rows": deleted_count,
-            "added_rows": added_count,
-            "summary": summary,
-        }
-    finally:
-        del df
-        gc.collect()
+    # Build summary directly from the in-memory updated DataFrame (no redundant disk re-read).
+    missing_values = {str(k): int(v) for k, v in updated_df.isnull().sum().to_dict().items()}
+    summary = DatasetAnalyzer._build_summary_from_dataframe(
+        updated_df,
+        total_rows=int(len(updated_df)),
+        missing_values=missing_values,
+        detected_delimiter=delimiter if suffix == ".csv" else None,
+    )
+    if suffix == ".csv":
+        ensure_parquet_sidecar(path, delimiter=delimiter, max_rows=MAX_EDITABLE_ROWS)
+    return {
+        "file_size": int(file_size),
+        "applied_edits": applied_edits,
+        "deleted_rows": deleted_count,
+        "added_rows": added_count,
+        "summary": summary,
+    }
 
 
 async def edit_dataset_file_async(
