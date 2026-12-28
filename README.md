@@ -8,7 +8,7 @@ AI-powered data science & machine learning workspace for exploring datasets, cha
 - **Dataset Upload, Samples & Profiling** — Upload CSV/XLS/XLSX files (up to 50 MiB, direct-to-S3 presign or multipart upload) or start with built-in sample datasets (`customer_churn.csv`, `housing_prices.csv`, `titanic.csv`). Automatic profiling runs off the async event loop.
 - **Interactive Spreadsheet & EDA** — Paginated dataset grid with cell editing, row add/delete, type-aware per-column filters, global search (`contains`, `exact`, `regex`), sorting, and in-app theme-aware EDA with shareable public reports (`/share/[token]?tab=eda`).
 - **Grounded AI Chat (SSE Streaming)** — Streaming chat backed by an OpenAI-compatible async LLM client (`gemini-3.8-flash` default, configurable fallbacks) and 18 curated ML guides indexed with in-memory BM25 (plus optional `pgvector` semantic search).
-- **Notebook Generation, Healing & Export** — Generates versioned `.ipynb` notebooks stored in S3 or PostgreSQL (`notebook.content`), with cell-level AI self-healing, public gallery (`/gallery`), share links, `.ipynb` download, and `.py` export.
+- **Notebook Generation, Healing & Export** — Generates versioned `.ipynb` notebooks stored in S3 or PostgreSQL (`notebook.content`), with cell-level AI self-healing, share links, `.ipynb` download, and `.py` export.
 - **Safe Code Execution** — Zero-backend-cost browser execution via **Pyodide `v0.27.4`** (WASM) with automatic dataset mounting, charts, and DataFrame/Series table rendering. Optional server-side cell execution defaults to `disabled` and supports isolated `e2b` Firecracker microVMs (or explicit opt-in `subprocess` for local dev).
 
 ## Tech Stack

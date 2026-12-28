@@ -236,8 +236,10 @@ TOOL_ROUTER_SYSTEM_PROMPT = (
     "- If the user asks to remember, add, include, exclude, prioritize, or change anything specific to this project or notebook "
     "(e.g., 'remember recall matters most', 'add BMI feature', 'don't include testing in v3', 'use XGBoost', 'include SHAP', "
     "OR 'add that to next notebook' referring to a concrete check/step in the previous message) "
-    "-> resolve the CONCRETE rule from the recent conversation and call save_notebook_preference with that specific, actionable rule "
-    "(and also call propose_notebook_generation with that specific change in summary and instructions if it targets the next notebook).\n"
+    "-> resolve the CONCRETE rule from the recent conversation and call save_notebook_preference with that specific, actionable rule. "
+    "IMPORTANT: whenever the user references the next/new notebook or a version number (v2, v3, ...), you MUST ALSO call "
+    "propose_notebook_generation in the SAME turn with that specific change in summary and instructions so the inline "
+    "'Generate Notebook' action card appears.\n"
     "- If the user asks to forget/undo/revert a previously saved preference -> call remove_notebook_preference.\n"
     "- If the user asks to switch/change the ML problem type (e.g., 'switch to regression', 'make this classification', 'change to time series') "
     "or set/change the target column (e.g., 'set target to weight', 'predict salary instead') -> call set_project_task.\n"
@@ -426,7 +428,7 @@ _NOTEBOOK_PREF_FALLBACK_RE = re.compile(
     re.I,
 )
 _NOTEBOOK_VERSION_FALLBACK_RE = re.compile(
-    r"\b(?:notebook|v[2-9]|v10|version\s*\d+|regenerate|rebuild|next\s+version)\b",
+    r"\b(?:next\s+notebook|new\s+notebook|notebook|v[2-9]|v10|version\s*\d+|regenerate|rebuild|next\s+version)\b",
     re.I,
 )
 
@@ -536,6 +538,10 @@ def fallback_detect_notebook_preference(prompt: str) -> tuple[str | None, bool]:
     if mentions_notebook and mentions_pref:
         cleaned = re.sub(r"\s+", " ", prompt.strip())[:MAX_PREFERENCE_LEN]
         return cleaned, True
-    if mentions_notebook and re.search(r"\b(?:generate|create|build|make|regenerate|add|include|put)\b", prompt, re.I):
+    if mentions_notebook and re.search(
+        r"\b(?:generate|create|build|make|regenerate|add|include|put|save|spin\s+up|update|apply)\b",
+        prompt,
+        re.I,
+    ):
         return None, True
     return None, False

@@ -365,7 +365,7 @@ function NotebookCodeCell({
     <div
       ref={cellRef}
       data-cell-index={index}
-      className={`overflow-hidden rounded-lg border transition-all duration-150 focus-within:ring-2 focus-within:ring-primary/40 ${wrapperClass}`}
+      className={`min-w-0 max-w-full overflow-hidden rounded-lg border transition-all duration-150 focus-within:ring-2 focus-within:ring-primary/40 ${wrapperClass}`}
     >
       <div
         className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] ${
@@ -425,7 +425,7 @@ function NotebookCodeCell({
                 setIsEditing(true);
               }
             }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-background hover:text-foreground"
+            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded px-2 py-1 transition-colors hover:bg-background hover:text-foreground xl:min-h-0 xl:px-1.5 xl:py-0.5"
             aria-label={isEditing ? `Save cell ${index}` : `Edit cell ${index}`}
           >
             {isEditing ? (
@@ -452,7 +452,7 @@ function NotebookCodeCell({
               onRun();
             }}
             disabled={isRunning || isHealing}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-emerald-600 transition-colors hover:bg-background disabled:opacity-50 dark:text-emerald-400"
+            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded px-2 py-1 font-medium text-emerald-600 transition-colors hover:bg-background disabled:opacity-50 dark:text-emerald-400 xl:min-h-0 xl:px-1.5 xl:py-0.5"
             title="Run cell in browser (Pyodide WebAssembly sandbox)"
             aria-label={`Run cell ${index}`}
           >
@@ -466,7 +466,7 @@ function NotebookCodeCell({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-background hover:text-foreground"
+            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded px-2 py-1 transition-colors hover:bg-background hover:text-foreground xl:min-h-0 xl:px-1.5 xl:py-0.5"
             aria-label={`Copy cell ${index}`}
           >
             {copied ? (
@@ -509,7 +509,7 @@ function NotebookCodeCell({
           </p>
         </div>
       ) : (
-        <div className="px-3 py-2 text-xs [&_pre]:my-0 [&_div.relative]:my-0 [&_div.relative]:border-0 [&_div.relative]:bg-transparent [&_div.relative]:p-0 [&_button]:hidden [&_div.absolute.left-2]:hidden [&_pre.pt-6]:pt-0">
+        <div className="min-w-0 max-w-full overflow-x-auto px-3 py-2 text-xs [&_pre]:my-0 [&_div.relative]:my-0 [&_div.relative]:border-0 [&_div.relative]:bg-transparent [&_div.relative]:p-0 [&_button]:hidden [&_div.absolute.left-2]:hidden [&_pre.pt-6]:pt-0">
           <MarkdownContent content={`\`\`\`python\n${code}\n\`\`\``} />
         </div>
       )}
@@ -1203,11 +1203,11 @@ export function NotebookViewer({
   return (
     <div
       ref={containerRef}
-      className="flex min-h-0 flex-1 flex-col md:flex-row"
+      className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-x-hidden xl:flex-row"
     >
-      {/* Version History Rail (resizable on desktop) */}
+      {/* Version History Rail (horizontal strip on mobile/iPad, resizable sidebar on xl desktop) */}
       <aside
-        className="flex shrink-0 flex-col border-b bg-muted/20 md:w-[var(--version-rail-width)] md:border-b-0"
+        className="flex min-w-0 shrink-0 flex-col border-b bg-muted/20 xl:w-[var(--version-rail-width)] xl:border-b-0"
         style={
           {
             "--version-rail-width": `${versionRailWidth}px`,
@@ -1223,7 +1223,7 @@ export function NotebookViewer({
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 cursor-pointer px-2 text-[11px]"
+              className="h-8 cursor-pointer px-2.5 text-[11px] xl:h-6 xl:px-2"
               onClick={onOpenGenerateDialog}
               disabled={isGenerating}
             >
@@ -1235,7 +1235,7 @@ export function NotebookViewer({
             </Button>
           )}
         </div>
-        <div className="flex gap-1.5 overflow-x-auto p-2 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
+        <div className="flex gap-1.5 overflow-x-auto p-2 xl:flex-col xl:overflow-x-hidden xl:overflow-y-auto">
           {uniqueNotebooks.map((nb) => {
             const isSelected = nb.notebook_id === activeId;
             const meta = nb.notebook_metadata;
@@ -1252,7 +1252,7 @@ export function NotebookViewer({
                 key={nb.notebook_id}
                 type="button"
                 onClick={() => onSelectNotebook(nb.notebook_id)}
-                className={`flex min-w-[168px] max-w-[220px] shrink-0 cursor-pointer flex-col items-start overflow-hidden rounded-md border px-2.5 py-2 text-left text-xs transition-colors md:w-full md:min-w-0 md:max-w-full ${
+                className={`flex min-w-[168px] max-w-[220px] shrink-0 cursor-pointer flex-col items-start overflow-hidden rounded-md border px-2.5 py-2 text-left text-xs transition-colors xl:w-full xl:min-w-0 xl:max-w-full ${
                   isSelected
                     ? "border-primary bg-primary/10 text-foreground"
                     : "border-transparent bg-background hover:border-border hover:bg-muted/50"
@@ -1327,14 +1327,14 @@ export function NotebookViewer({
             setVersionRailWidth((w) => Math.min(440, w + 16));
           }
         }}
-        className="group relative hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center border-r bg-border/30 transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none md:flex"
+        className="group relative hidden w-1.5 shrink-0 cursor-col-resize items-center justify-center border-r bg-border/30 transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none xl:flex"
       >
         <span className="h-8 w-0.5 rounded-full bg-muted-foreground/40 transition-colors group-hover:bg-primary" />
       </button>
 
       {/* Notebook Cell Viewer */}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between gap-2 border-b px-3 py-2 md:flex-wrap md:px-4 md:py-2.5">
+      <div className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col">
+        <div className="flex items-center justify-between gap-2 border-b px-3 py-2 xl:flex-wrap xl:px-4 xl:py-2.5">
           <div className="min-w-0">
             <p className="truncate text-sm font-medium font-mono">
               {detail ? `notebook_v${detail.version}.ipynb` : "Loading..."}
@@ -1348,8 +1348,8 @@ export function NotebookViewer({
               </p>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 md:flex-wrap">
-            <label className="mr-1 hidden cursor-pointer items-center gap-1 text-[11px] text-muted-foreground md:inline-flex">
+          <div className="flex shrink-0 items-center gap-1.5 xl:flex-wrap">
+            <label className="mr-1 hidden cursor-pointer items-center gap-1 text-[11px] text-muted-foreground xl:inline-flex">
               <input
                 type="checkbox"
                 checked={autoHeal}
@@ -1362,7 +1362,7 @@ export function NotebookViewer({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9 cursor-pointer gap-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive md:h-8"
+                className="h-9 cursor-pointer gap-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive xl:h-8"
                 onClick={handleStopRunAll}
                 title="Stop after the currently running cell finishes"
               >
@@ -1373,7 +1373,7 @@ export function NotebookViewer({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9 cursor-pointer gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 md:h-8"
+                className="h-9 cursor-pointer gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 xl:h-8"
                 disabled={!detail || runningCellIdx !== null}
                 onClick={handleRunAll}
                 title="Execute all code cells in browser via Pyodide WebAssembly"
@@ -1383,8 +1383,8 @@ export function NotebookViewer({
               </Button>
             )}
 
-            {/* Mobile overflow menu for secondary notebook actions */}
-            <div className="md:hidden">
+            {/* Mobile & iPad overflow menu for secondary notebook actions */}
+            <div className="xl:hidden">
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -1454,7 +1454,7 @@ export function NotebookViewer({
               </DropdownMenu>
             </div>
 
-            <div className="hidden items-center gap-1.5 md:flex md:flex-wrap">
+            <div className="hidden items-center gap-1.5 xl:flex xl:flex-wrap">
               {hasAnyResults && !isRunningAll && (
                 <>
                   <Button
@@ -1607,13 +1607,13 @@ export function NotebookViewer({
           </div>
         )}
 
-        <ScrollArea className="min-h-0 flex-1">
+        <ScrollArea className="min-h-0 min-w-0 flex-1">
           {isLoadingDetail ? (
             <div className="flex items-center justify-center p-10">
               <LoadingSpinner size="sm" text="Rendering notebook cells..." />
             </div>
           ) : (
-            <div className="space-y-4 p-4 sm:p-6">
+            <div className="min-w-0 max-w-full space-y-4 p-3 sm:p-5 xl:p-6">
               {cells.map((cell) => {
                 const sourceText = cellSourceToString(cell.source);
                 const cellKey =
@@ -1624,7 +1624,7 @@ export function NotebookViewer({
                   return (
                     <div
                       key={cellKey}
-                      className="prose prose-sm max-w-none wrap-break-word dark:prose-invert [&_table]:block [&_table]:overflow-x-auto"
+                      className="prose prose-sm min-w-0 max-w-none overflow-x-auto wrap-break-word dark:prose-invert [&_table]:block [&_table]:overflow-x-auto"
                     >
                       <MarkdownContent content={sourceText} />
                     </div>

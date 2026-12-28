@@ -426,15 +426,26 @@ class ChatService:
             task_updates = detect_fallback_project_task(content, available_cols)
         if not experiments_to_run:
             experiments_to_run = detect_requested_experiments(content)
-        if not new_preferences and notebook_action_args is None:
+        # Always check notebook-action fallback when the LLM didn't call propose_notebook_generation,
+        # even if save_notebook_preference DID fire (e.g. "Add that to next notebook").
+        if not new_preferences or notebook_action_args is None:
             fb_pref, fb_propose = fallback_detect_notebook_preference(content)
-            if fb_pref and not is_generic_notebook_instruction(fb_pref):
+            if not new_preferences and fb_pref and not is_generic_notebook_instruction(fb_pref):
                 new_preferences.append(fb_pref)
-            if fb_propose:
+            if notebook_action_args is None and fb_propose:
+                concrete_focus = (
+                    new_preferences[-1]
+                    if new_preferences
+                    else (
+                        fb_pref
+                        if fb_pref and not is_generic_notebook_instruction(fb_pref)
+                        else None
+                    )
+                )
                 notebook_action_args = {
                     "summary": (
-                        f"Includes: {fb_pref}"
-                        if fb_pref and not is_generic_notebook_instruction(fb_pref)
+                        f"Includes: {concrete_focus}"
+                        if concrete_focus
                         else f"Ready to generate Notebook v{next_notebook_version}."
                     )
                 }

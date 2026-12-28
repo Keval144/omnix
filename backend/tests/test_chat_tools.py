@@ -113,3 +113,16 @@ def test_build_tool_router_messages_preserves_prior_turns_and_dedupes_current():
     assert msgs[0]["content"] == "how many ages are invalid"
     assert "10957" in msgs[1]["content"]
     assert msgs[2] == {"role": "user", "content": "Add that to next notebook"}
+
+
+def test_fallback_proposes_notebook_for_add_that_to_next_notebook():
+    from services.chat_tools import fallback_detect_notebook_preference
+
+    for prompt in (
+        "Add that to next notebook",
+        "include XGBoost in the next notebook",
+        "spin up the next notebook",
+        "put that in v2",
+    ):
+        _, should_propose = fallback_detect_notebook_preference(prompt)
+        assert should_propose is True, f"Expected proposal card for: {prompt!r}"

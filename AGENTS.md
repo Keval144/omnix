@@ -13,7 +13,7 @@ Omnix is an **AI-powered data science & ML workspace**:
 2. **Projects & Sharing:** Users manage up to `MAX_PROJECTS_PER_USER = 10` projects (`POST/GET/PATCH/DELETE /projects`), with optional revocable public share links (`/share/[token]`).
 3. **Datasets & EDA:** Users upload CSV/XLS/XLSX files (up to `50 MiB`, presigned S3 or multipart) or pick built-in samples (`customer_churn.csv`, `housing_prices.csv`, `titanic.csv`). Backend profiles datasets asynchronously and serves paginated, filterable/sortable rows, cell edits, and EDA payloads (plus public shared EDA).
 4. **AI Chat (SSE):** `POST /chat/message/stream` streams grounded responses over Server-Sent Events using an OpenAI-compatible async client (`gemini-3.8-flash` default, `gemini-3.5-flash-lite` chat model, fallback list) and 18 curated ML `.txt` guides in `backend/knowledge/`.
-5. **Notebooks & Execution:** `POST /notebook/generate` builds versioned `.ipynb` notebooks stored in S3 or PostgreSQL (`notebook.content`), with AI cell healing, `.ipynb` / `.py` export, public gallery, and share links. Browser-side execution runs in **Pyodide `v0.27.4` (WASM)** (`frontend/lib/pyodide/runner.ts`).
+5. **Notebooks & Execution:** `POST /notebook/generate` builds versioned `.ipynb` notebooks stored in S3 or PostgreSQL (`notebook.content`), with AI cell healing, `.ipynb` / `.py` export, and share links. Browser-side execution runs in **Pyodide `v0.27.4` (WASM)** (`frontend/lib/pyodide/runner.ts`).
 
 ---
 
@@ -37,8 +37,8 @@ omnix/
 │   ├── alembic/                 # Alembic migrations for app tables ONLY
 │   └── tests/                   # pytest suite (architecture, chat tools, dataset grid, sandbox, experiment, pgvector/gallery)
 ├── frontend/
-│   ├── app/                     # Routes: /, (auth)/sign-in|sign-up, dashboard, dashboard/chat/[id], gallery, how-it-works, share/[token], api/auth/[...all]
-│   ├── features/                # Domain modules: auth, chat, dashboard, gallery, how-it-works, landing
+│   ├── app/                     # Routes: /, (auth)/sign-in|sign-up, dashboard, dashboard/chat/[id], how-it-works, share/[token], api/auth/[...all]
+│   ├── features/                # Domain modules: auth, chat, dashboard, how-it-works, landing
 │   ├── components/
 │   │   ├── common/              # Logo, ThemeSwitch, ErrorBoundary, ErrorState, CommandPalette, BackButton
 │   │   ├── layout/              # Header, Footer, MobileNav, BreadcrumbNav
@@ -58,14 +58,14 @@ omnix/
 
 ## Backend API Surface
 
-All routes except `/`, `/ready`, and explicitly public shared/gallery routes require a valid Better-auth JWT.
+All routes except `/`, `/ready`, and explicitly public shared routes require a valid Better-auth JWT.
 
 | Router | Endpoints |
 | --- | --- |
 | **Health** | `GET /`, `HEAD /`, `GET /ready` |
 | **Projects** (`/projects`) | `POST ""`, `GET ""`, `GET /{project_id}`, `PATCH /{project_id}`, `DELETE /{project_id}`, `POST /{project_id}/share`, `DELETE /{project_id}/share`, `GET /shared/{share_token}` (public) |
 | **Datasets** (`/datasets`) | `POST /presign`, `POST /confirm`, `POST /upload`, `GET /samples`, `POST /use-sample`, `GET /{project_id}/summary`, `GET /{project_id}/eda`, `GET /shared/{share_token}/eda` (public), `GET /{project_id}/rows`, `PATCH /{project_id}/cells`, `GET /{project_id}/download-url`, `GET /{project_id}/download` |
-| **Notebook** (`/notebook`) | `POST /generate`, `GET /project/{project_id}`, `GET /download-url`, `GET /download`, `GET /gallery` (public), `GET /shared/{share_token}` (public), `GET /{notebook_id}`, `GET /{notebook_id}/download`, `GET /{notebook_id}/export-py`, `POST /{notebook_id}/share`, `DELETE /{notebook_id}/share`, `GET /execution/status`, `POST /{notebook_id}/execute-cell`, `POST /{notebook_id}/heal` |
+| **Notebook** (`/notebook`) | `POST /generate`, `GET /project/{project_id}`, `GET /download-url`, `GET /download`, `GET /shared/{share_token}` (public), `GET /{notebook_id}`, `GET /{notebook_id}/download`, `GET /{notebook_id}/export-py`, `POST /{notebook_id}/share`, `DELETE /{notebook_id}/share`, `GET /execution/status`, `POST /{notebook_id}/execute-cell`, `POST /{notebook_id}/heal` |
 | **Chat** (`/chat`) | `POST /message`, `POST /message/stream`, `GET /messages`, `GET /session/{session_id}`, `GET /session-info/{session_id}`, `GET /history` |
 
 ---

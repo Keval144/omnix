@@ -47,40 +47,6 @@ export function HowItWorksView() {
               store your data, how queries and notebooks are generated, and the
               pros and cons of every technical decision.
             </p>
-
-            <div className="mt-8 flex flex-wrap items-center gap-2.5">
-              <Button
-                className="h-9 rounded-lg px-4"
-                nativeButton={false}
-                render={<Link href="#rag" />}
-              >
-                RAG Pipeline
-              </Button>
-              <Button
-                className="h-9 rounded-lg px-4"
-                variant="outline"
-                nativeButton={false}
-                render={<Link href="#query-generation" />}
-              >
-                Query &amp; Generation
-              </Button>
-              <Button
-                className="h-9 rounded-lg px-4"
-                variant="outline"
-                nativeButton={false}
-                render={<Link href="#storage" />}
-              >
-                Data Storage
-              </Button>
-              <Button
-                className="h-9 rounded-lg px-4"
-                variant="outline"
-                nativeButton={false}
-                render={<Link href="#decisions" />}
-              >
-                Pros &amp; Cons
-              </Button>
-            </div>
           </div>
 
           <div className="mt-14 grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card/80 p-5 shadow-xs sm:p-6 md:grid-cols-4">
@@ -102,7 +68,7 @@ export function HowItWorksView() {
       {/* Band 2: How We Implemented RAG (light green) */}
       <section
         id="rag"
-        className="scroll-mt-20 border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30"
+        className="scroll-mt-32 border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30"
       >
         <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 md:py-24">
           <div className="max-w-2xl">
@@ -214,7 +180,7 @@ for doc_id, chunks in _doc_chunks.items():
       </section>
 
       {/* Band 3: How It Generates Queries, Chat & Notebooks (bg-background) */}
-      <section id="query-generation" className="scroll-mt-20 bg-background">
+      <section id="query-generation" className="scroll-mt-32 bg-background">
         <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 md:py-24">
           <div className="max-w-2xl">
             <span className="font-mono text-xs uppercase tracking-[0.2em] text-primary">
@@ -417,7 +383,7 @@ for doc_id, chunks in _doc_chunks.items():
       {/* Band 4: How We Store Data (light green) */}
       <section
         id="storage"
-        className="scroll-mt-20 border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30"
+        className="scroll-mt-32 border-y border-border/60 bg-[#FBFDFB] dark:bg-muted/30"
       >
         <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 md:py-24">
           <div className="mb-10 max-w-2xl">
@@ -472,7 +438,7 @@ for doc_id, chunks in _doc_chunks.items():
       </section>
 
       {/* Band 5: Technical Decisions — Pros & Cons (white) */}
-      <section id="decisions" className="scroll-mt-20 bg-background">
+      <section id="decisions" className="scroll-mt-32 bg-background">
         <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 md:py-24">
           <div className="mb-12 max-w-2xl">
             <span className="font-mono text-xs uppercase tracking-[0.2em] text-primary">
@@ -530,7 +496,7 @@ for doc_id, chunks in _doc_chunks.items():
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                   .py
                 </code>
-                , or shared via revocable links and the public gallery.
+                , or shared via revocable links.
               </p>
             </div>
           </div>

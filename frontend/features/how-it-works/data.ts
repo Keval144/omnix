@@ -182,7 +182,7 @@ export const STORAGE_STORES: StorageStore[] = [
       "Projects (capped at 10 per user, scoped by user_id) + share tokens",
       "Dataset metadata, upload paths, profiling summaries & EDA payloads",
       "Chat sessions & ordered messages (seq_num + client_message_id)",
-      "Versioned notebooks, gallery/share metadata & token usage records",
+      "Versioned notebooks, share metadata & token usage records",
     ],
     fallback:
       "Also acts as the notebook storage fallback (notebook.content JSON) whenever S3 environment variables are unset.",
@@ -356,7 +356,7 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
     pros: [
       "Users always get a valid .ipynb or .py export for Jupyter or Colab",
       "AI cell healing (POST /notebook/{id}/heal) fixes execution errors in place",
-      "Versioned storage + revocable public share links and gallery support",
+      "Versioned storage + revocable public share links",
     ],
     cons: [
       "Fallback output is more generic than a successful LLM generation",

@@ -29,8 +29,8 @@ pnpm dev       # http://localhost:3000
 
 ## Key Directories
 
-- `app/` — Routes: `/`, `/sign-in`, `/sign-up`, `/dashboard`, `/dashboard/chat/[id]`, `/gallery`, `/how-it-works`, `/share/[token]`, `/api/auth/[...all]`
-- `features/` — Domain modules (`auth`, `chat`, `dashboard`, `gallery`, `how-it-works`, `landing`)
+- `app/` — Routes: `/`, `/sign-in`, `/sign-up`, `/dashboard`, `/dashboard/chat/[id]`, `/how-it-works`, `/share/[token]`, `/api/auth/[...all]`
+- `features/` — Domain modules (`auth`, `chat`, `dashboard`, `how-it-works`, `landing`)
 - `components/` — Shared layout, common components, providers, and `shadcn-ui/` primitives
 - `lib/` — API client & types, Better-auth config, Drizzle DB client, hooks, Pyodide WASM runner (`lib/pyodide/runner.ts`), and EDA report helpers
 - `drizzle/` — Drizzle schema & migrations for Better-auth tables only

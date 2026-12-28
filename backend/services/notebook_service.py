@@ -31,7 +31,7 @@ from services.chat_tools import (
 from services.dataset_analyzer import analyze_dataset_async, summary_looks_unsplit
 from services.project_service import ProjectService
 from services.rag_service import retrieve_ml_context
-from utils.chat_cache import _bump_cache_version, _get_cache_version, cache_get_json, cache_set_json
+from utils.chat_cache import cache_get_json, cache_set_json
 from utils.storage import (
     build_storage_key,
     create_presigned_download_url_async,
@@ -46,11 +46,6 @@ from utils.storage import (
 logger = logging.getLogger(__name__)
 
 MAX_NOTEBOOK_VERSIONS_PER_PROJECT = 10
-_PUBLIC_GALLERY_VERSION_KEY = "omnix:gallery:ver"
-
-
-def _public_gallery_cache_key(version: int, limit: int) -> str:
-    return f"omnix:gallery:v{version}:limit:{limit}"
 
 
 def _shared_notebook_cache_key(share_token: str) -> str:
@@ -538,7 +533,6 @@ class NotebookService:
         notebook.is_public = True
         await self.session.commit()
         await self.session.refresh(notebook)
-        await _bump_cache_version(_PUBLIC_GALLERY_VERSION_KEY)
         return notebook
 
     async def revoke_share_link(self, notebook_id: UUID, user_id: str) -> None:
@@ -547,75 +541,8 @@ class NotebookService:
         notebook.share_token = None
         notebook.is_public = False
         await self.session.commit()
-        await _bump_cache_version(_PUBLIC_GALLERY_VERSION_KEY)
         if old_token:
             await cache_set_json(_shared_notebook_cache_key(old_token), {"revoked": True}, ttl_seconds=60)
-
-    async def list_public_notebooks(self, limit: int = 24) -> list[dict]:
-        """List publicly shared notebooks for the /gallery showcase (cached)."""
-        clamped_limit = max(1, min(limit, 60))
-        ver = await _get_cache_version(_PUBLIC_GALLERY_VERSION_KEY)
-        cache_key = _public_gallery_cache_key(ver, clamped_limit)
-        cached = await cache_get_json(cache_key)
-        if isinstance(cached, list):
-            return cached
-
-        rows = (
-            await self.session.execute(
-                select(Notebook, Project)
-                .join(Project, Notebook.project_id == Project.project_id)
-                .where(
-                    Notebook.is_public.is_(True),
-                    Notebook.share_token.is_not(None),
-                )
-                .order_by(Notebook.created_at.desc())
-                .limit(clamped_limit)
-            )
-        ).all()
-        if not rows:
-            return []
-
-        project_ids = [project.project_id for _, project in rows]
-        datasets_by_project: dict[UUID, Dataset] = {}
-        dataset_rows = (
-            await self.session.scalars(
-                select(Dataset)
-                .where(Dataset.project_id.in_(project_ids))
-                .order_by(Dataset.uploaded_at.desc())
-            )
-        ).all()
-        for ds in dataset_rows:
-            datasets_by_project.setdefault(ds.project_id, ds)
-
-        items: list[dict] = []
-        for notebook, project in rows:
-            if not notebook.share_token:
-                continue
-            ds = datasets_by_project.get(project.project_id)
-            summary = ds.summary if ds and isinstance(ds.summary, dict) else {}
-            nb_meta = notebook.notebook_metadata if isinstance(notebook.notebook_metadata, dict) else {}
-            project_name = (
-                project.metadata_json.get("name")
-                if isinstance(project.metadata_json, dict)
-                else None
-            )
-            items.append(
-                {
-                    "notebook_id": notebook.notebook_id,
-                    "share_token": notebook.share_token,
-                    "project_slug": project.project_slug,
-                    "project_name": project_name,
-                    "version": notebook.version,
-                    "problem_type": nb_meta.get("problem_type") or summary.get("problem_type"),
-                    "target_column": nb_meta.get("target_column"),
-                    "dataset_file_name": ds.file_name if ds else project.dataset_file_name,
-                    "rows": summary.get("rows"),
-                    "columns": summary.get("columns"),
-                    "created_at": notebook.created_at,
-                }
-            )
-        await cache_set_json(cache_key, items, ttl_seconds=180)
-        return items
 
     async def get_shared_notebook(self, share_token: str) -> dict:
         cache_key = _shared_notebook_cache_key(share_token)

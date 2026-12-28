@@ -18,7 +18,6 @@ import type {
   NotebookResponse,
   NotebookShareResponse,
   ProjectShareResponse,
-  PublicGalleryItem,
   SampleDatasetInfo,
   SharedNotebookResponse,
   SharedProjectResponse,
@@ -348,20 +347,6 @@ export async function revokeNotebookShare(notebookId: string): Promise<void> {
   await authenticatedFetch(`/notebook/${notebookId}/share`, {
     method: "DELETE",
   });
-}
-
-export async function listGalleryNotebooks(
-  limit = 24,
-): Promise<PublicGalleryItem[]> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-  const response = await fetch(
-    `${baseUrl.replace(/\/$/, "")}/notebook/gallery?limit=${limit}`,
-    { method: "GET" },
-  );
-  if (!response.ok) {
-    return [];
-  }
-  return response.json() as Promise<PublicGalleryItem[]>;
 }
 
 export async function enableProjectShare(

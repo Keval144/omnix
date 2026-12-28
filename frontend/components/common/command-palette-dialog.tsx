@@ -3,7 +3,6 @@
 import {
   BookOpen,
   Command,
-  Globe2,
   Home,
   LayoutDashboard,
   Moon,
@@ -64,14 +63,6 @@ export function CommandPaletteDialog({
         group: "Navigation",
         icon: LayoutDashboard,
         action: () => router.push("/dashboard"),
-      },
-      {
-        id: "gallery",
-        label: "Open Notebook Gallery",
-        description: "Browse public notebooks & starter pipelines",
-        group: "Navigation",
-        icon: Globe2,
-        action: () => router.push("/gallery"),
       },
       {
         id: "how-it-works",
