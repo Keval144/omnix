@@ -16,7 +16,7 @@ const STEPS = [
     key: "bm25",
     lane: "AI Chat",
     title: "BM25",
-    detail: "Retrieves from 20 ML & DL guides",
+    detail: "Retrieves from 22 ML & DL guides",
     icon: Sparkles,
     accent: "text-primary",
     from: "0.08",

@@ -1,24 +1,61 @@
-VIDEO & TEMPORAL MULTIMODAL ML PIPELINE GUIDE
+Tags: video, temporal, pytorch, videomae, timesformer, decord, pyav, torchvision, ffprobe, vfr, cfr, fps, yolo, bytetrack, gradient_accumulation, amp, onnx
 
-1. INGESTION & DATA QUALITY
-- Probe container metadata with ffprobe first: codec, duration, width/height, r_frame_rate vs avg_frame_rate (detect Variable Frame Rate / VFR), bitrate, pixel format, and audio-track presence.
-- Never decode entire raw video archives into RAM. Stream or decode sparse clips on demand using decord, PyAV, or torchvision.io.
-- Normalize VFR videos to constant frame rate (CFR) when temporal spacing matters (action recognition, lip sync, optical flow).
-- Group clips by source video, camera, or actor in train/val/test splits to prevent frame leakage.
+# Video & Temporal Multimodal ML Pipeline Guide (PyTorch-First, Production Grade)
 
-2. FRAME SAMPLING & AUGMENTATION
-- Uniform sparse sampling (e.g., 8–16 frames per clip) works well for action classification with VideoMAE / TimeSformer.
-- Sliding temporal windows with overlap are required for untrimmed event localization or streaming inference.
-- Spatial-temporal augmentations: consistent random crop/horizontal flip across all frames in a clip, mild color jitter, temporal jitter, and random frame dropout.
-- For multimodal tasks, synchronize audio segments (log-Mel windows) with corresponding video clip timestamps.
+Omnix defaults to **PyTorch** with streaming clip decoders (`decord`, `PyAV`, or `torchvision.io`) for video and temporal modeling.
 
-3. MODEL SELECTION & TRANSFER LEARNING
-- Video Classification / Action Recognition: Pretrained VideoMAE, TimeSformer, SlowFast, or X3D fine-tuned with mixed precision (torch.amp) and gradient accumulation.
-- Object Detection & Tracking: YOLO family + ByteTrack / BoT-SORT for multi-object tracking across frames.
-- Lightweight Baseline: Sample keyframe features with a frozen CLIP/SigLIP/ConvNeXt encoder and train a temporal pooling or Transformer head.
-- Export heads/detectors to ONNX / TensorRT for production throughput.
+## Ingestion, `ffprobe` Metadata & VFR Trap
+- Probe every container with `ffprobe` first: codec, duration, width/height, `r_frame_rate` vs `avg_frame_rate`, pixel format, bitrate, and audio-track presence.
+- **Never decode entire video archives into RAM or disk PNGs!** Stream sparse clips on demand inside `Dataset.__getitem__`.
+- **Variable Frame Rate (VFR) trap:** phone/webcam/screen-recording videos often have `|r_frame_rate - avg_frame_rate| > 1.0`. Normalize VFR videos to Constant Frame Rate (CFR) with `ffmpeg -vf fps=15` when temporal spacing matters (action recognition, lip sync, optical flow).
+- **Source-grouped splits (anti-leakage):** keep all clips extracted from the same source video, camera, scene, or actor in the same train/val/test split using `GroupKFold`.
 
-4. EVALUATION & DIAGNOSTICS
-- Action recognition: Top-1/Top-5 accuracy, Macro-F1, confusion matrix, and performance stratified by clip duration and FPS.
-- Detection/tracking: mAP@50, mAP@50-95, IDF1, MOTA, and ID switches.
-- Visually inspect failure clips (motion blur, occlusion, low light, camera cuts, missing audio track) via sampled keyframe contact sheets.
+## Sparse Frame Sampling & Streaming PyTorch Dataset
+Uniform sparse sampling (8–16 frames/clip) captures action semantics cheaply without blowing VRAM:
+
+```python
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+from torchvision.io import read_video
+
+class SparseVideoDataset(Dataset):
+    def __init__(self, paths, labels, num_frames=16, img_size=224, transform=None):
+        self.paths = paths
+        self.labels = labels
+        self.num_frames = num_frames
+        self.img_size = img_size
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.paths)
+
+    def __getitem__(self, idx):
+        # Prefer decord.VideoReader for fast random seek; torchvision.io is the pure fallback
+        frames, _, _ = read_video(str(self.paths[idx]), pts_unit="sec", output_format="TCHW")
+        total = frames.size(0)
+        if total == 0:
+            return torch.zeros(self.num_frames, 3, self.img_size, self.img_size), self.labels[idx]
+        indices = np.linspace(0, max(total - 1, 0), self.num_frames, dtype=int)
+        clip = frames[indices].float() / 255.0
+        if self.transform is not None:
+            clip = self.transform(clip)  # apply identical spatial transform to ALL frames
+        return clip, torch.tensor(self.labels[idx], dtype=torch.long)
+```
+
+## Spatio-Temporal Augmentation Rules
+- Apply **consistent** spatial transforms (same random crop box, same horizontal flip coin flip, same color jitter) across **all frames in a clip** so motion vectors stay coherent.
+- Avoid horizontal flip when direction matters (e.g., "swipe left" vs "swipe right", turning left/right).
+- Add temporal jitter (random segment sampling inside each bin) during training; uniform center frames during validation.
+- For audio-visual multimodal models, align log-Mel audio windows to exact clip timestamps.
+
+## Model Selection, VRAM Budgeting & Training
+- **Action / Video Classification:** pretrained **VideoMAE**, **TimeSformer**, **SlowFast**, or **X3D** fine-tuned with `torch.amp` (`bfloat16`/`fp16`) and **gradient accumulation** (`grad_accum_steps=4..8`) so effective batch size stays healthy on a 16 GB T4 GPU.
+- **Fast Baseline:** extract frozen frame embeddings with **CLIP / SigLIP / ConvNeXt** once, cache to `.parquet`/`.npy`, and train a lightweight temporal attention / Transformer head in seconds!
+- **Object Detection & Tracking:** **Ultralytics YOLO / RT-DETR** + **ByteTrack / BoT-SORT** for multi-object tracking across frames.
+
+## Evaluation, Failure Contact Sheets & Export
+- **Action recognition:** Top-1 / Top-5 accuracy, **Macro-F1**, confusion matrix, and scores stratified by **clip duration**, **FPS**, and **resolution**.
+- **Detection / tracking:** `mAP@50`, `mAP@50-95`, `IDF1`, `MOTA`, and ID switches.
+- Build keyframe contact sheets of top-loss failure clips to detect motion blur, occlusion, low light, camera cuts, or missing audio tracks.
+- Export fine-tuned video heads / frame detectors to **ONNX / TensorRT** for production throughput.

@@ -1,0 +1,33 @@
+Tags: eda, deep_learning, deep_ml, diagnostics, computer_vision, audio, video, array, leakage, phash, duplicate, imbalance, vram, shortcut, exif, snr, vfr, calibration, error_analysis
+
+# Pro-Level Deep ML EDA & Diagnostics Guide
+
+Deep learning EDA is **fundamentally different** from tabular EDA (`df.describe()`). Professionals audit data integrity, leakage vectors, modality distributions, compute feasibility, and shortcut biases *before* launching a single GPU epoch.
+
+## Vision / Image Deep EDA Checklist
+1. **Split & Label Integrity:** verify whether `train/` / `val/` / `test/` already exist, detect exact class overlap & orphan folders, and check class imbalance ratio (`max/min`). Ratios >= 2.5:1 require `WeightedRandomSampler` or class weights + Macro-F1 / PR-AUC.
+2. **Resolution & Aspect Ratio Distribution:** plot width/height buckets and aspect ratios (`W/H`). Wide aspect variance breaks naive square resizing (distorts geometry); choose letterbox/pad-to-square vs `RandomResizedCrop` intentionally.
+3. **Color Mode & Channel Audit:** catch mixed `RGB`, `RGBA` (alpha channel silently corrupts tensors!), `L` (grayscale), and `CMYK` images. Always convert to RGB in the Dataset loader.
+4. **Corrupt, Truncated & Tiny Files:** run PIL `verify()` / header parsing and flag suspiciously small files (`< 2 KB`) or zero-variance solid images.
+5. **Exact & Perceptual Duplicate Leakage:** SHA-256 catches byte-identical copies; **perceptual hash (pHash/dHash)** catches resized/recompressed copies sitting across `train/` and `val/`. Cross-split duplicates invalidate validation scores!
+6. **Dataset Pixel Statistics & Shortcut Checks:** check per-channel RGB mean/std (vs ImageNet mean `(0.485, 0.456, 0.406)`), brightness/blur/contrast outliers, EXIF rotation flags, and background watermarks that let CNNs cheat via spurious correlations.
+7. **Compute & VRAM Sizing:** estimate batch memory (`batch × 3 × H × W × 4 bytes` + activation multiplier) and pick backbone accordingly (`resnet18` / `convnext_tiny` for < 2,000 images; `convnext_small` / `vit_base` for larger datasets).
+
+## Audio & Speech Deep EDA Checklist
+1. **Sample Rate & Channel Heterogeneity:** mixed `16 kHz` / `44.1 kHz` / `48 kHz` or mono/stereo silently ruins spectrogram bins.
+2. **Duration Distribution & Padding Waste:** check `p10 / p50 / p95 / max` clip lengths. One 60s outlier forces massive zero-padding if you pad globally.
+3. **Signal Health:** flag clipping (`peak >= 0.99`), DC offset (`|mean| > 0.01`), dead/mostly-silent clips (`>= 90%` near-zero energy), and low-SNR noisy recordings.
+4. **Speaker / Device Leakage:** verify the same speaker, room impulse response, or microphone isn't split across train and validation.
+5. **Spectral Band Inspection:** check if high-frequency energy cuts off (upsampled low-bitrate MP3s look fake at 44.1 kHz!).
+
+## Video & Temporal Deep EDA Checklist
+1. **CFR vs VFR Detection:** compare `r_frame_rate` vs `avg_frame_rate` via `ffprobe`. VFR clips cause temporal drift and bad motion cues.
+2. **Codec, Pixel Format & Audio Sync:** spot exotic codecs (AV1/VP9/HEVC without HW decode), missing audio tracks on multimodal datasets, and audio/video duration mismatch.
+3. **Source-Video Leakage:** verify extracted frames or short clips from the same source video never span train and validation.
+4. **Scene Cut & Motion Diversity:** sample keyframes at 0%, 25%, 50%, 75%, 100% to catch static CCTV feeds, black intro/outro frames, or letterboxing.
+
+## Array / Tensor (`.npy` / `.npz` / `.parquet` / `.h5`) Deep EDA Checklist
+1. **Shape, Dtype & Rank Consistency:** confirm `(N, ...)` alignment between `X` and `y`, flag float64 bloat (cast to `float32`/`bfloat16`), and detect integer overflow risks.
+2. **Numerical Stability:** count `NaN`, `±Inf`, dead/constant dimensions (`std == 0`), and extreme outlier magnitudes (`|x| > 1e4` breaks fp16 AMP!).
+3. **NN vs GBDT Feasibility Gate:** tabular `< 5,000` rows usually wins with LightGBM/XGBoost; multi-dimensional tensors or `> 50,000` rows justify PyTorch neural architectures.
+4. **Estimated Float32 VRAM Budget:** calculate `elements × 4 bytes × 4` (weights + grads + AdamW states) to recommend batch size, AMP, or gradient accumulation before training.

@@ -1,27 +1,74 @@
-AUDIO & SPEECH ML PIPELINE GUIDE
+Tags: audio, speech, asr, pytorch, torchaudio, librosa, mel, spectrogram, specaugment, whisper, wav2vec2, hubert, ast, clipping, snr, speaker_split, wer, cer, onnx
 
-1. INGESTION & DATA QUALITY
-- Always inspect sample rate, channel count (mono vs stereo), codec, bit depth, and duration distribution before modeling.
-- Resample every clip consistently (typically 16 kHz mono for speech/ASR/AST/Wav2Vec2, 22.05 kHz or 44.1 kHz for music/environmental sound).
-- Flag and review corrupted files, clipping (peak >= 0.99), DC offset, and mostly silent clips (>= 90% near-zero energy).
-- Preserve speaker/session groups when creating train/validation/test splits to prevent speaker leakage.
+# Audio & Speech ML Pipeline Guide (PyTorch-First, Production Grade)
 
-2. PREPROCESSING & FEATURE EXTRACTION
-- Trim leading/trailing silence cautiously (energy threshold or VAD) while keeping task-relevant pauses.
-- Standardize clip lengths via random cropping (train) and center crop / sliding window pooling (validation/test).
-- Core representations:
-  * Log-Mel Spectrogram (torchaudio.transforms.MelSpectrogram + AmplitudeToDB) for CNNs / Audio Spectrogram Transformers.
-  * MFCCs + delta features for lightweight baselines.
-  * Raw waveform (normalized zero-mean unit-variance) for Wav2Vec2, HuBERT, and Whisper encoders.
-- Data augmentation: SpecAugment (frequency & time masking), gain jitter, slight time stretch/pitch shift, and additive background noise.
+Omnix defaults to **PyTorch + `torchaudio` / HuggingFace** for audio, speech, and sound-event modeling unless explicitly asked otherwise.
 
-3. TRANSFER LEARNING & MODEL SELECTION
-- Speech Recognition (ASR): OpenAI Whisper (whisper-small / faster-whisper) with fine-tuning via LoRA if domain vocabulary is specialized.
-- Audio Classification / Tagging: Audio Spectrogram Transformer (AST), Wav2Vec2/HuBERT, or YAMNet embeddings + linear/MLP head.
-- Fast Baseline: Log-Mel Spectrogram + pretrained ConvNeXt/ResNet18 (2D CNN) with cosine annealing and mixed precision (torch.amp).
-- Export trained classifiers to ONNX or TorchScript for low-latency CPU/edge inference.
+## Ingestion, Quality Audit & Speaker-Safe Splitting
+- Probe every file's **sample rate**, **channels** (mono vs stereo), **bit depth**, **codec**, and **duration distribution** before modeling.
+- Flag corrupted/unreadable files, **clipping** (`max(|x|) >= 0.99`), **DC offset** (`|mean(x)| > 0.01`), and **mostly silent** clips (`>= 90%` near-zero energy).
+- Resample consistently to a single sample rate: **16 kHz mono** for speech/ASR/Whisper/Wav2Vec2/AST; **22.05 kHz or 32–44.1 kHz** for music/environmental audio.
+- **CRITICAL leakage trap:** never split multiple utterances from the same speaker, patient, recording session, or microphone across train and validation. Always use **`StratifiedGroupKFold`** grouped by `speaker_id` / `session_id`.
 
-4. EVALUATION & DIAGNOSTICS
-- Classification: Macro-F1, balanced accuracy, confusion matrix, per-class PR-AUC (especially for imbalanced sound events).
-- ASR: Word Error Rate (WER) and Character Error Rate (CER), plus breakdown by SNR/duration bucket.
-- Inspect top-k misclassified spectrograms and listen to failure cases to spot label noise or background artifacts.
+## Runnable `torchaudio` Dataset, Resampling & Log-Mel Spectrograms
+```python
+import torch
+import torchaudio
+from torch.utils.data import Dataset
+
+TARGET_SR = 16_000
+MAX_SEC = 5.0
+MAX_SAMPLES = int(TARGET_SR * MAX_SEC)
+
+class AudioClassificationDataset(Dataset):
+    def __init__(self, paths, labels, is_train=True):
+        self.paths = paths
+        self.labels = labels
+        self.is_train = is_train
+        self.mel = torchaudio.transforms.MelSpectrogram(
+            sample_rate=TARGET_SR, n_fft=1024, hop_length=256, n_mels=64, f_min=20, f_max=TARGET_SR // 2
+        )
+        self.to_db = torchaudio.transforms.AmplitudeToDB(top_db=80.0)
+        self.spec_aug = torch.nn.Sequential(
+            torchaudio.transforms.FrequencyMasking(freq_mask_param=12),
+            torchaudio.transforms.TimeMasking(time_mask_param=24),
+        )
+
+    def __len__(self):
+        return len(self.paths)
+
+    def __getitem__(self, idx):
+        wav, sr = torchaudio.load(self.paths[idx])
+        if wav.size(0) > 1:
+            wav = wav.mean(dim=0, keepdim=True)  # fold stereo -> mono
+        if sr != TARGET_SR:
+            wav = torchaudio.functional.resample(wav, sr, TARGET_SR)
+        # Standardize length: random crop (train) vs center crop (val/test)
+        n = wav.size(1)
+        if n > MAX_SAMPLES:
+            start = torch.randint(0, n - MAX_SAMPLES + 1, (1,)).item() if self.is_train else (n - MAX_SAMPLES) // 2
+            wav = wav[:, start : start + MAX_SAMPLES]
+        elif n < MAX_SAMPLES:
+            wav = torch.nn.functional.pad(wav, (0, MAX_SAMPLES - n))
+        wav = (wav - wav.mean()) / (wav.std() + 1e-6)
+        spec = self.to_db(self.mel(wav))
+        if self.is_train:
+            spec = self.spec_aug(spec)
+        return spec, torch.tensor(self.labels[idx], dtype=torch.long)
+```
+
+## SpecAugment & Waveform Augmentation Best Practices
+- **Spectrogram space:** SpecAugment (frequency & time masking), random frequency shift, and **Mixup** on `(log_mel, label)` pairs.
+- **Waveform space:** random gain jitter (`±6 dB`), subtle additive background noise (matching real SNR buckets), and mild time-stretch (`0.9×–1.1×`) or pitch shift (`±2 semitones`) for non-speech sound events.
+- Trim leading/trailing silence carefully via VAD or energy threshold only when pauses aren't informative (keep pauses for emotion/prosody/depression tasks).
+
+## Transfer Learning & Model Selection
+- **ASR / Speech-to-Text:** OpenAI **Whisper** (`openai/whisper-small` / `faster-whisper`) with **LoRA/PEFT** fine-tuning for domain terminology.
+- **Audio Classification / Tagging:** **AST** (Audio Spectrogram Transformer), **Wav2Vec2 / HuBERT** (raw waveform, 16 kHz zero-mean unit-variance), or **Log-Mel + pretrained `timm` ConvNeXt / ResNet18** (adapting first conv to 1-channel or repeating spectrogram to 3 channels).
+- Train with `AdamW`, cosine LR schedule, `torch.amp` mixed precision, `label_smoothing=0.05..0.1`, gradient clipping, and early stopping on validation Macro-F1 / WER.
+
+## Evaluation, Failure Analysis & ONNX Export
+- **Classification:** Macro-F1, balanced accuracy, confusion matrix, per-class PR-AUC, and metrics stratified by **duration bucket** and **SNR/loudness**.
+- **ASR:** **Word Error Rate (WER)** and **Character Error Rate (CER)** after consistent text normalization (lowercasing, punctuation).
+- Inspect top-k misclassified spectrograms and listen to failure clips to catch mislabeled audio, clipping, overlapping speakers, or microphone-ID shortcuts.
+- Export final classifiers/encoders to **ONNX** or TorchScript for low-latency CPU/edge inference.

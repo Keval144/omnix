@@ -7,8 +7,13 @@ export function useUploadDataset() {
   const [progress, setProgress] = useState<UploadProgressInfo | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const resetTimerRef = useRef<number | null>(null);
 
   const cancelUpload = useCallback(() => {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
     abortRef.current?.abort();
     abortRef.current = null;
     setIsUploading(false);
@@ -16,6 +21,10 @@ export function useUploadDataset() {
   }, []);
 
   const uploadDataset = useCallback(async (projectId: string, file: File) => {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -50,7 +59,10 @@ export function useUploadDataset() {
         abortRef.current = null;
       }
       setIsUploading(false);
-      window.setTimeout(() => setProgress(null), 1200);
+      resetTimerRef.current = window.setTimeout(() => {
+        setProgress(null);
+        resetTimerRef.current = null;
+      }, 1200);
     }
   }, []);
 

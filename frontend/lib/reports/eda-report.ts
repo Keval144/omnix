@@ -78,7 +78,7 @@ function corrColor(r: number): string {
 }
 
 function corrTextColor(r: number): string {
-  return Math.abs(r) >= 0.52 ? "#052e16" : "#e5f5ea";
+  return Math.abs(r) >= 0.52 ? "#052e16" : "var(--text)";
 }
 
 function buildHeatmapSvg(eda: DatasetEdaResponse): string {

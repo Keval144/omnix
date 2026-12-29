@@ -146,7 +146,7 @@ export function ArchitectureDiagram() {
         <DiagramNode
           icon={<BookOpen className="size-4" />}
           title="BM25 Retriever"
-          subtitle="Chunked in-memory index over 18 ML .txt guides"
+          subtitle="Chunked in-memory index over 22 ML & DL .txt guides"
           meta="k1=1.5 · b=0.75 · opt pgvector"
         />
         <DiagramNode

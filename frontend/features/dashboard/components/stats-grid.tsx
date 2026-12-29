@@ -81,7 +81,7 @@ export function StatsGrid({
           description={
             usedSlots > 0
               ? `${Math.round(datasetPct)}% of projects have data`
-              : "Upload CSV or Excel to begin"
+              : "Upload CSV, Excel, or .zip to begin"
           }
         />
         <StatsCard

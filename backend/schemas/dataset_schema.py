@@ -167,3 +167,32 @@ class DatasetEditResponse(BaseModel):
     added_rows: int
     summary: dict
     can_revert: bool = False
+
+
+class DatasetCleaningRequest(BaseModel):
+    op: str = Field(..., min_length=1, max_length=64)
+    column: str | None = Field(default=None, max_length=255)
+    params: dict = Field(default_factory=dict)
+
+
+class DatasetCleaningPreviewResponse(BaseModel):
+    op: str
+    column: str | None = None
+    affected_rows: int
+    total_rows_before: int
+    total_rows_after: int
+    cols_before: int
+    cols_after: int
+    sample_diff: list[dict] = Field(default_factory=list)
+    pandas_code: str
+    summary_note: str
+
+
+class DatasetCleaningApplyResponse(DatasetCleaningPreviewResponse):
+    dataset_id: UUID
+    project_id: UUID
+    file_name: str
+    file_size: int
+    summary: dict
+    cleaning_recipe: list[dict] = Field(default_factory=list)
+    can_revert: bool = True

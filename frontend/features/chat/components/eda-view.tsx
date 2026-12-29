@@ -17,7 +17,7 @@ import useSWR from "swr";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { Button } from "@/components/shadcn-ui/button";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
-import { ComplexDatasetInspector } from "@/features/chat/components/complex-dataset-inspector";
+import { ComplexEdaView } from "@/features/chat/components/complex-eda-view";
 import { EdaMentorPanels } from "@/features/chat/components/eda-mentor-panels";
 import {
   type DatasetEdaResponse,
@@ -189,9 +189,7 @@ export function EdaView({
       : null;
 
   const edaModality = resolveEffectiveModality(dataset);
-  const canFetch =
-    edaModality === "tabular" &&
-    Boolean(shareToken || (projectId && hasDataset));
+  const canFetch = Boolean(shareToken || (projectId && hasDataset));
   const swrKey = canFetch
     ? shareToken
       ? ["eda-shared", shareToken, cleanTarget ?? ""]
@@ -200,6 +198,7 @@ export function EdaView({
           projectId as string,
           cleanTarget ?? "",
           dataset?.dataset_id ?? "",
+          edaModality,
         ]
     : null;
 
@@ -248,12 +247,13 @@ export function EdaView({
     await mutate();
   };
 
-  if (edaModality !== "tabular" && dataset && projectId) {
+  if (edaModality !== "tabular" && eda && !isLoading) {
     return (
-      <ComplexDatasetInspector
-        projectId={projectId}
-        dataset={dataset}
-        onAskChat={onAskChat ?? (() => {})}
+      <ComplexEdaView
+        eda={eda}
+        isRefreshing={isRefreshing}
+        onRefresh={() => void loadEda({ refresh: true })}
+        onAskChat={onAskChat}
         onDownload={onDownload}
       />
     );

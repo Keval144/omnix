@@ -55,8 +55,10 @@ async def test_token_service_is_daily_quota_exceeded_non_positive_quota():
 def test_removed_roadmap_files_and_dead_components_stay_deleted():
     assert not (REPO_ROOT / "docs" / "roadmap.html").exists()
     assert not (REPO_ROOT / "docs" / "new-roadmap.md").exists()
+    assert not (REPO_ROOT / "docs" / "roadmap.md").exists()
+    assert not (REPO_ROOT / "docs" / "complex-roadmap.md").exists()
+    assert not (REPO_ROOT / "docs" / "deep-ml-and-rag-roadmap.md").exists()
     assert not (REPO_ROOT / "frontend" / "components" / "providers" / "smooth-scroll.tsx").exists()
-    assert (REPO_ROOT / "docs" / "roadmap.md").exists()
 
 
 def test_purged_pnpm_packages_stay_removed():

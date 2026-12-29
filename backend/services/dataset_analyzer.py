@@ -1125,7 +1125,7 @@ def _edit_local_dataset_file(
         detected_delimiter=delimiter if suffix == ".csv" else None,
     )
     if suffix == ".csv":
-        ensure_parquet_sidecar(path, delimiter=delimiter, max_rows=MAX_EDITABLE_ROWS)
+        ensure_parquet_sidecar(path, delimiter=delimiter, max_rows=None)
     return {
         "file_size": int(file_size),
         "applied_edits": applied_edits,

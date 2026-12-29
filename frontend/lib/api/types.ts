@@ -382,6 +382,38 @@ export type DatasetPresignResponse = {
   max_upload_bytes?: number;
 };
 
+export type DatasetQueryResult = {
+  operation: string;
+  label?: string;
+  answer_headline?: string;
+  sql?: string;
+  pandas_code?: string;
+  total_rows?: number;
+  matching_rows?: number | null;
+  match_pct?: number | null;
+  logic?: string;
+  filters?: string[];
+  column?: string | null;
+  columns?: string[];
+  unique_count?: number;
+  missing_count?: number;
+  missing_pct?: number;
+  missing_by_column?: Record<string, { count: number; pct: number }>;
+  value_counts?: { value: unknown; count: number; pct: number }[];
+  summary?: Record<string, unknown>;
+  sample_rows?: Record<string, unknown>[];
+  row_count?: number;
+  truncated?: boolean;
+  duration_ms?: number;
+  error?: string;
+};
+
+export type ExperimentResultsPayload = Record<string, unknown> & {
+  rows_used?: number;
+  runtime_ms?: number;
+  target_column?: string;
+};
+
 export type ChatMessageMetadata = {
   notebook_action?: {
     next_version: number;
@@ -405,6 +437,8 @@ export type ChatMessageMetadata = {
     target_column?: string | null;
     problem_type?: string | null;
   };
+  dataset_queries?: DatasetQueryResult[];
+  experiment_results?: ExperimentResultsPayload;
 };
 
 export type ChatMessageResponse = {
@@ -519,6 +553,9 @@ export type DatasetEdaResponse = {
   dataset_id: string;
   project_id: string;
   file_name: string;
+  file_size?: number;
+  modality?: string;
+  is_complex_modality?: boolean;
   rows: number;
   columns: number;
   delimiter?: string | null;
@@ -533,6 +570,8 @@ export type DatasetEdaResponse = {
   complexity: string;
   target_column: string | null;
   target_reason: string | null;
+  class_distribution?: Record<string, number>;
+  modality_metrics?: Record<string, unknown>;
   target_distribution: EdaTargetDistribution;
   column_profiles: EdaColumnProfile[];
   correlation: EdaCorrelationBlock;
@@ -542,8 +581,83 @@ export type DatasetEdaResponse = {
     recommendation?: string;
     source: "ai" | "deterministic";
     tokens_used: number;
+    hidden_risks?: string[];
+    next_experiments?: string[];
     decisions: EdaDecisionCard[];
     models: EdaModelCard[];
   };
+  quizzes?: {
+    question: string;
+    options: string[];
+    answerIndex: number;
+    explanation: string;
+  }[];
+  formulas?: {
+    term: string;
+    formula: string;
+    note: string;
+  }[];
   sample_rows: Record<string, string | number | boolean | null>[];
+};
+
+export type CleaningActionSpec = {
+  op: string;
+  column?: string | null;
+  params?: Record<string, unknown>;
+};
+
+export type DataTrapItem = {
+  id: string;
+  severity: "error" | "warn" | "info";
+  category: string;
+  column?: string | null;
+  title: string;
+  detail: string;
+  affected_rows: number;
+  affected_pct: number;
+  suggested_action?: CleaningActionSpec | null;
+};
+
+export type CleaningRecipeStep = {
+  op: string;
+  column?: string | null;
+  summary_note: string;
+  pandas_code: string;
+};
+
+export type CleaningAuditResponse = {
+  score: number;
+  total_rows: number;
+  total_cols: number;
+  traps: DataTrapItem[];
+  cleaning_recipe?: CleaningRecipeStep[];
+  can_revert?: boolean;
+};
+
+export type CleaningPreviewResponse = {
+  op: string;
+  column?: string | null;
+  affected_rows: number;
+  total_rows_before: number;
+  total_rows_after: number;
+  cols_before: number;
+  cols_after: number;
+  sample_diff: {
+    row_index: number;
+    column: string;
+    before: unknown;
+    after: unknown;
+  }[];
+  pandas_code: string;
+  summary_note: string;
+};
+
+export type CleaningApplyResponse = CleaningPreviewResponse & {
+  dataset_id: string;
+  project_id: string;
+  file_name: string;
+  file_size: number;
+  summary: DatasetSummaryData;
+  cleaning_recipe: CleaningRecipeStep[];
+  can_revert: boolean;
 };

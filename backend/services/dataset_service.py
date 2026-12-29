@@ -200,9 +200,10 @@ async def analyze_dataset_background(
                         df_all = _pd.read_csv(
                             fast_path, sep=delimiter, nrows=MAX_ANALYSIS_ROWS, low_memory=False
                         )
-                        # Pre-warm Parquet sidecar for local persistent files (skip ephemeral temp files).
+                        # Pre-warm full untruncated Parquet sidecar for local persistent files
+                        # so exact DuckDB chat queries and grid reads share one accurate cache.
                         if not cleanup_local_path and not is_s3_path(analysis_path):
-                            ensure_parquet_sidecar(fast_path, delimiter=delimiter, max_rows=MAX_ANALYSIS_ROWS)
+                            ensure_parquet_sidecar(fast_path, delimiter=delimiter, max_rows=None)
                     else:
                         df_all = _pd.read_excel(fast_path, nrows=MAX_ANALYSIS_ROWS + 1)
                         total_rows = int(len(df_all))
@@ -231,7 +232,10 @@ async def analyze_dataset_background(
                     await invalidate_dataset_cache(project_id)
                     if not isinstance(eda_result, Exception) and isinstance(eda_result, dict):
                         try:
-                            await set_cached_dataset_eda(project_id, eda_result, variant="default")
+                            warm_variant = hashlib.sha256(
+                                f"{dataset.dataset_id}||1".encode("utf-8")
+                            ).hexdigest()[:16]
+                            await set_cached_dataset_eda(project_id, eda_result, variant=warm_variant)
                         except Exception:
                             pass
                     if not isinstance(rows_result, Exception) and isinstance(rows_result, dict):
@@ -707,10 +711,12 @@ class DatasetService:
                     if is_s3_path(dataset.file_path):
                         if is_s3_configured():
                             ext = Path(dataset.file_name or "").suffix.lower() or ".bin"
-                            with download_s3_to_tempfile(dataset.file_path, suffix=ext) as tmp:
-                                eff_mod, c_summary, c_assets = await asyncio.to_thread(
-                                    profile_complex_dataset, tmp, dataset.file_name
-                                )
+
+                            def _profile_s3_complex() -> tuple[str, dict, list[dict]]:
+                                with download_s3_to_tempfile(dataset.file_path, suffix=ext) as tmp:
+                                    return profile_complex_dataset(tmp, dataset.file_name)
+
+                            eff_mod, c_summary, c_assets = await asyncio.to_thread(_profile_s3_complex)
                             effective_modality = eff_mod
                             summary = c_summary
                             dataset.modality = eff_mod
@@ -789,18 +795,58 @@ class DatasetService:
         ext = Path(dataset.file_name or "").suffix.lower()
         modality = dataset.modality if dataset.modality and dataset.modality != "tabular" else resolve_modality_for_extension(ext)
         if modality != "tabular":
+            from services.complex_eda_service import compute_complex_eda_async
+
+            variant_raw = f"complex|{dataset.dataset_id}|{modality}|{int(include_ai)}"
+            variant = hashlib.sha256(variant_raw.encode("utf-8")).hexdigest()[:16]
+            cached = await get_cached_dataset_eda(project_id, variant)
+            if cached is not None:
+                return cached
+
             summary = dataset.summary if isinstance(dataset.summary, dict) else {}
-            return {
-                "modality": modality,
-                "file_name": dataset.file_name,
-                "asset_count": dataset.asset_count or summary.get("asset_count") or 0,
-                "summary": summary,
-                "is_complex_modality": True,
-                "message": (
-                    f"This is a {modality} dataset ({dataset.file_name}). "
-                    "Use the Dataset tab to inspect assets, class distribution, quality flags, and PyTorch pipeline advice."
-                ),
-            }
+            assets: list[dict] = []
+            if dataset.manifest_path:
+                try:
+                    if is_s3_path(dataset.manifest_path) and is_s3_configured():
+                        def _read_s3_manifest() -> bytes:
+                            with download_s3_to_tempfile(dataset.manifest_path, suffix=".json") as tmp:
+                                return Path(tmp).read_bytes()
+
+                        raw = await asyncio.to_thread(_read_s3_manifest)
+                    else:
+                        local_manifest = Path(dataset.manifest_path)
+                        raw = await asyncio.to_thread(local_manifest.read_bytes) if local_manifest.exists() else b""
+                    if raw:
+                        parsed = json.loads(raw.decode("utf-8"))
+                        if isinstance(parsed, dict) and isinstance(parsed.get("assets"), list):
+                            assets = parsed["assets"]
+                except Exception as exc:
+                    logger.warning(f"Failed to read manifest for complex EDA {dataset.dataset_id}: {exc}")
+
+            payload = await compute_complex_eda_async(
+                dataset_id=str(dataset.dataset_id),
+                project_id=str(dataset.project_id),
+                file_name=dataset.file_name,
+                file_size=int(dataset.file_size or 0),
+                modality=modality,
+                summary=summary,
+                assets=assets,
+                include_ai=include_ai,
+            )
+            eda_tokens = int(((payload.get("technical_analysis") or {}).get("tokens_used")) or 0)
+            if eda_tokens > 0:
+                try:
+                    await TokenService(self.session).increment_tokens(
+                        user_id=user_id,
+                        project_id=project_id,
+                        tokens_used=eda_tokens,
+                        request_type=TokenRequestType.EDA,
+                    )
+                    await self.session.commit()
+                except Exception as exc:
+                    logger.warning(f"Failed to record complex EDA token usage for {user_id}: {exc}")
+            await set_cached_dataset_eda(project_id, payload, variant=variant)
+            return payload
         variant_raw = f"{dataset.dataset_id}|{target_column or ''}|{int(include_ai)}"
         variant = hashlib.sha256(variant_raw.encode("utf-8")).hexdigest()[:16]
 
@@ -1061,14 +1107,20 @@ class DatasetService:
             try:
                 if not await s3_object_exists_async(backup_key):
                     await copy_s3_object_async(storage_key, backup_key)
-                with download_s3_to_tempfile(dataset.file_path, suffix=suffix) as temp_path:
-                    result = await edit_dataset_file_async(temp_path, edits, delete_rows, add_rows)
-                    updated_bytes = await asyncio.to_thread(Path(temp_path).read_bytes)
-                    await put_bytes_to_s3_async(
-                        storage_key,
-                        updated_bytes,
-                        content_type=_resolve_dataset_content_type(dataset.file_name),
-                    )
+
+                def _edit_s3_sync() -> tuple[dict, bytes]:
+                    with download_s3_to_tempfile(dataset.file_path, suffix=suffix) as temp_path:
+                        from services.dataset_analyzer import _edit_local_dataset_file
+
+                        edit_res = _edit_local_dataset_file(temp_path, edits, delete_rows, add_rows)
+                        return edit_res, Path(temp_path).read_bytes()
+
+                result, updated_bytes = await asyncio.to_thread(_edit_s3_sync)
+                await put_bytes_to_s3_async(
+                    storage_key,
+                    updated_bytes,
+                    content_type=_resolve_dataset_content_type(dataset.file_name),
+                )
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
             except HTTPException:
@@ -1120,6 +1172,133 @@ class DatasetService:
             "can_revert": True,
         }
 
+    async def audit_dataset_cleaning(self, project_id: UUID, user_id: str) -> dict:
+        from services.data_cleaning_service import _audit_local_file, audit_dataset_traps_async
+
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        ext = Path(dataset.file_name or "").suffix.lower()
+        effective_mod = (
+            dataset.modality
+            if dataset.modality and dataset.modality != "tabular"
+            else resolve_modality_for_extension(ext)
+        )
+        if effective_mod != "tabular":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tabular data cleaning is only supported for CSV/Excel datasets.",
+            )
+        try:
+            if is_s3_path(dataset.file_path) and is_s3_configured():
+                def _audit_s3() -> dict:
+                    with download_s3_to_tempfile(dataset.file_path, suffix=ext or ".csv") as tmp:
+                        return _audit_local_file(tmp)
+
+                audit = await asyncio.to_thread(_audit_s3)
+            else:
+                resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+                if not Path(resolved).exists():
+                    raise HTTPException(status_code=404, detail="Dataset file not found")
+                audit = await audit_dataset_traps_async(resolved)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        summary = dataset.summary if isinstance(dataset.summary, dict) else {}
+        audit["cleaning_recipe"] = summary.get("cleaning_recipe") or []
+        audit["can_revert"] = self._can_revert_dataset(dataset, user_id)
+        return audit
+
+    async def preview_dataset_cleaning(
+        self,
+        project_id: UUID,
+        user_id: str,
+        *,
+        op: str,
+        column: str | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        from services.data_cleaning_service import _preview_local_file, preview_cleaning_async
+
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        ext = Path(dataset.file_name or "").suffix.lower()
+        try:
+            if is_s3_path(dataset.file_path) and is_s3_configured():
+                def _preview_s3() -> dict:
+                    with download_s3_to_tempfile(dataset.file_path, suffix=ext or ".csv") as tmp:
+                        return _preview_local_file(tmp, op, column, params)
+
+                return await asyncio.to_thread(_preview_s3)
+            resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+            if not Path(resolved).exists():
+                raise HTTPException(status_code=404, detail="Dataset file not found")
+            return await preview_cleaning_async(resolved, op, column, params)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async def apply_dataset_cleaning(
+        self,
+        project_id: UUID,
+        user_id: str,
+        *,
+        op: str,
+        column: str | None = None,
+        params: dict | None = None,
+    ) -> dict:
+        from services.data_cleaning_service import _apply_local_file, apply_cleaning_async
+
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        ext = Path(dataset.file_name or "").suffix.lower()
+        existing_summary = dataset.summary if isinstance(dataset.summary, dict) else {}
+        existing_recipe = existing_summary.get("cleaning_recipe") or []
+        try:
+            if is_s3_path(dataset.file_path):
+                if not is_s3_configured():
+                    raise HTTPException(status_code=404, detail="Dataset storage is not configured")
+                storage_key = extract_s3_key(dataset.file_path)
+                backup_key = f"{storage_key}{ORIGINAL_BACKUP_SUFFIX}"
+                if not await s3_object_exists_async(backup_key):
+                    await copy_s3_object_async(storage_key, backup_key)
+
+                def _clean_s3() -> tuple[dict, bytes]:
+                    with download_s3_to_tempfile(dataset.file_path, suffix=ext or ".csv") as tmp:
+                        res = _apply_local_file(tmp, op, column, params, existing_recipe)
+                        return res, Path(tmp).read_bytes()
+
+                result, updated_bytes = await asyncio.to_thread(_clean_s3)
+                await put_bytes_to_s3_async(
+                    storage_key,
+                    updated_bytes,
+                    content_type=_resolve_dataset_content_type(dataset.file_name),
+                )
+            else:
+                resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+                if not Path(resolved).exists():
+                    raise HTTPException(status_code=404, detail="Dataset file not found")
+                backup_path = f"{resolved}{ORIGINAL_BACKUP_SUFFIX}"
+                if not os.path.exists(backup_path):
+                    await asyncio.to_thread(shutil.copy2, resolved, backup_path)
+                result = await apply_cleaning_async(resolved, op, column, params, existing_recipe)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        updated_summary = dict(result["summary"])
+        updated_summary["_has_original_backup"] = True
+        updated_summary["_is_modified"] = True
+        result["summary"] = updated_summary
+
+        dataset.file_size = result["file_size"]
+        dataset.summary = updated_summary
+        dataset.status = DatasetStatus.READY
+        await self.session.commit()
+        await self.session.refresh(dataset)
+        await invalidate_dataset_cache(project_id)
+
+        return {
+            "dataset_id": dataset.dataset_id,
+            "project_id": dataset.project_id,
+            "file_name": dataset.file_name,
+            **result,
+            "can_revert": True,
+        }
+
     async def revert_dataset_to_original(
         self,
         project_id: UUID,
@@ -1144,9 +1323,14 @@ class DatasetService:
             try:
                 await copy_s3_object_async(backup_key, storage_key)
                 suffix = Path(dataset.file_name).suffix.lower() or ".csv"
-                with download_s3_to_tempfile(dataset.file_path, suffix=suffix) as temp_path:
-                    restored_size = os.path.getsize(temp_path)
-                    restored_summary = await analyze_dataset_async(temp_path)
+
+                def _analyze_reverted_s3() -> tuple[int, dict]:
+                    with download_s3_to_tempfile(dataset.file_path, suffix=suffix) as temp_path:
+                        from services.dataset_analyzer import analyze_dataset_file
+
+                        return os.path.getsize(temp_path), analyze_dataset_file(temp_path)
+
+                restored_size, restored_summary = await asyncio.to_thread(_analyze_reverted_s3)
             except HTTPException:
                 raise
             except Exception as exc:
@@ -1219,8 +1403,11 @@ class DatasetService:
         if manifest_path:
             try:
                 if is_s3_path(manifest_path) and is_s3_configured():
-                    with download_s3_to_tempfile(manifest_path, suffix=".json") as tmp:
-                        raw = await asyncio.to_thread(Path(tmp).read_bytes)
+                    def _read_s3_assets_manifest() -> bytes:
+                        with download_s3_to_tempfile(manifest_path, suffix=".json") as tmp:
+                            return Path(tmp).read_bytes()
+
+                    raw = await asyncio.to_thread(_read_s3_assets_manifest)
                 else:
                     local_manifest = Path(manifest_path)
                     raw = await asyncio.to_thread(local_manifest.read_bytes) if local_manifest.exists() else b""
@@ -1330,7 +1517,10 @@ class DatasetService:
             return p.read_bytes(), _resolve_dataset_content_type(dataset.file_name)
 
         if is_s3_path(dataset.file_path) and is_s3_configured():
-            with download_s3_to_tempfile(dataset.file_path, suffix=ext or ".bin") as tmp:
-                return await asyncio.to_thread(_read_bytes, tmp)
+            def _read_s3_preview() -> tuple[bytes, str]:
+                with download_s3_to_tempfile(dataset.file_path, suffix=ext or ".bin") as tmp:
+                    return _read_bytes(tmp)
+
+            return await asyncio.to_thread(_read_s3_preview)
         resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
         return await asyncio.to_thread(_read_bytes, resolved)

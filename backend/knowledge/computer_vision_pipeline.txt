@@ -1,105 +1,230 @@
-Tags: computer_vision, image, pytorch, torchvision, timm, albumentations, convnext, resnet, vit, transfer_learning, gradcam, onnx
-COMPUTER VISION & IMAGE PIPELINE GUIDE (PYTORCH-FIRST)
+Tags: computer_vision, image, pytorch, torchvision, timm, albumentations, convnext, resnet, vit, transfer_learning, gradcam, onnx, imagefolder, zip, augmentation, imbalance, leakage, calibration
 
-Omnix defaults to **PyTorch** (`torch`, `torchvision`, `timm`, `albumentations`) for all image & computer vision workflows unless a user explicitly requests another framework.
+# Computer Vision & Image Pipeline Guide (PyTorch-First, Production Grade)
 
-1. DATA QUALITY & LEAKAGE CHECKS
-- Inspect corrupt/unreadable files, resolution/aspect-ratio variance, color channels (RGB vs grayscale vs RGBA), and class imbalance before training.
-- Detect exact and perceptual duplicate images across splits (duplicate leakage inflates validation accuracy).
-- Group images from the same camera, patient, scene, or burst into the same split.
+Omnix defaults to **PyTorch** (`torch`, `torchvision`, `timm`, `albumentations`) for all image & computer vision workflows unless the user explicitly requests another framework.
 
-2. DATA PIPELINE (`torch.utils.data.Dataset` + `DataLoader`)
+## Safe Archive Extraction & Split Discovery
+Never pass a `.zip` file to `pandas.read_csv()` and never extract blindly (zip-slip risk). Validate member paths and auto-detect existing `train/` / `val/` / `test/` folder layouts (like `hymenoptera_data.zip`):
+
+```python
+from pathlib import Path, PurePosixPath
+import zipfile
+
+def safe_extract_zip(zip_path: str | Path, out_dir: str | Path = "data") -> Path:
+    out_root = Path(out_dir).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            rel = PurePosixPath(info.filename.replace("\\", "/"))
+            if rel.is_absolute() or ".." in rel.parts:
+                raise ValueError(f"Unsafe zip member: {info.filename}")
+            dest = (out_root / Path(*rel.parts)).resolve()
+            if not str(dest).startswith(str(out_root)):
+                raise ValueError(f"Path traversal blocked: {info.filename}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, open(dest, "wb") as dst:
+                dst.write(src.read())
+    return out_root
+
+def discover_split_dirs(root: Path) -> tuple[Path | None, Path | None, Path | None]:
+    # Handles nested single wrapper dir like data/hymenoptera_data/{train,val}
+    candidates = [root] + [p for p in root.iterdir() if p.is_dir()]
+    for base in candidates:
+        subdirs = {p.name.lower(): p for p in base.iterdir() if p.is_dir()}
+        if "train" in subdirs:
+            val_dir = subdirs.get("val") or subdirs.get("valid") or subdirs.get("validation")
+            test_dir = subdirs.get("test")
+            return subdirs["train"], val_dir, test_dir
+    return root, None, None
+```
+
+## Deep Image EDA, Corruption & Cross-Split Leakage Audit
+Before training any CNN/ViT, verify corrupt files, color modes (L/RGB/RGBA/CMYK), resolution & aspect-ratio outliers, class imbalance, and **exact + perceptual duplicate leakage** between train and val splits:
+
+```python
+import hashlib
+from collections import Counter
+from PIL import Image, ImageOps
+import numpy as np
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+
+def audit_image_folder(root: Path):
+    records, hashes, corrupt = [], {}, []
+    for p in sorted(root.rglob("*")):
+        if not p.is_file() or p.suffix.lower() not in IMAGE_EXTS:
+            continue
+        raw = p.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()[:16]
+        try:
+            with Image.open(p) as im:
+                im = ImageOps.exif_transpose(im)
+                w, h = im.size
+                mode = im.mode
+        except Exception:
+            corrupt.append(str(p))
+            continue
+        split = next((part.lower() for part in p.parts if part.lower() in {"train", "val", "valid", "test"}), "all")
+        label = p.parent.name
+        dup_of = hashes.get(sha)
+        cross_split_leak = dup_of is not None and dup_of[0] != split
+        hashes.setdefault(sha, (split, str(p)))
+        records.append({
+            "path": str(p), "split": split, "label": label,
+            "width": w, "height": h, "aspect": round(w / max(h, 1), 2),
+            "mode": mode, "sha256": sha, "cross_split_leak": cross_split_leak,
+        })
+    print(f"Valid: {len(records)} | Corrupt: {len(corrupt)} | Cross-split exact duplicates: {sum(r['cross_split_leak'] for r in records)}")
+    print("Modes:", Counter(r["mode"] for r in records))
+    return records, corrupt
+```
+Always call `ImageOps.exif_transpose(img)` + `.convert("RGB")` inside your Dataset `__getitem__` to prevent rotated phone photos and 1-channel/4-channel crashes.
+
+## Augmentations, Class Imbalance & DataLoader Pipeline
+Use `torchvision.transforms.v2` or **Albumentations** with **stronger train transforms** and **clean deterministic val transforms**:
+- Small datasets (< 500 images/class): add `RandomResizedCrop(scale=(0.7, 1.0))`, `RandomHorizontalFlip`, `TrivialAugmentWide` or `ColorJitter`, `RandomErasing`, and `label_smoothing=0.1`.
+- Imbalanced classes (ratio >= 2.5:1): prefer `WeightedRandomSampler` or `nn.CrossEntropyLoss(weight=class_weights, label_smoothing=0.05)` and optimize Macro-F1 / PR-AUC.
+- Mixed aspect ratios (e.g., wide banners vs tall portraits): pad-to-square (`Resize` + `CenterPad`) when cropping cuts off key objects; `RandomResizedCrop` when objects are centered.
+- Keep `num_workers=2` (or `0` inside constrained containers) and `pin_memory=(device.type == "cuda")`.
+
 ```python
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from torchvision import datasets, transforms
-from PIL import Image
 
 IMG_SIZE = 224
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
 train_tfms = transforms.Compose([
-    transforms.RandomResizedCrop(IMG_SIZE, scale=(0.8, 1.0)),
+    transforms.Lambda(lambda img: img.convert("RGB")),
+    transforms.RandomResizedCrop(IMG_SIZE, scale=(0.75, 1.0)),
     transforms.RandomHorizontalFlip(p=0.5),
     transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.05),
     transforms.ToTensor(),
-    transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+    transforms.RandomErasing(p=0.15),
 ])
 
 val_tfms = transforms.Compose([
+    transforms.Lambda(lambda img: img.convert("RGB")),
     transforms.Resize(int(IMG_SIZE * 1.14)),
     transforms.CenterCrop(IMG_SIZE),
     transforms.ToTensor(),
-    transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
 ])
-
-# Folder-per-class layout (train/cats/*.jpg, train/dogs/*.jpg)
-train_ds = datasets.ImageFolder("data/train", transform=train_tfms)
-val_ds = datasets.ImageFolder("data/val", transform=val_tfms)
-
-train_loader = DataLoader(train_ds, batch_size=32, shuffle=True, num_workers=2, pin_memory=True)
-val_loader = DataLoader(val_ds, batch_size=32, shuffle=False, num_workers=2, pin_memory=True)
-```
-- For bounding boxes, masks, or keypoints, use **Albumentations** (`A.Compose(..., bbox_params=...)`) so geometry transforms stay synchronized with labels.
-
-3. TRANSFER LEARNING WITH `timm` OR `torchvision`
-```python
-import timm
-import torch.nn as nn
-
-num_classes = len(train_ds.classes)
-model = timm.create_model("convnext_tiny", pretrained=True, num_classes=num_classes)
-# Alternatives: "resnet18" (fast baseline), "efficientnet_b0", "vit_base_patch16_224"
-
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-model = model.to(device)
-```
-- Two-stage fine-tuning for small datasets:
-  1. Warm up classification head for 2–5 epochs with backbone frozen (`lr=1e-3`).
-  2. Unfreeze backbone and fine-tune end-to-end with differential LR or `lr=1e-4` and `CosineAnnealingLR`.
-- Use `nn.CrossEntropyLoss(label_smoothing=0.1)` (or class weights for imbalanced datasets).
-
-4. TRAINING LOOP (`torch.amp` + BEST CHECKPOINT)
-```python
-optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-2)
-scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
-scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
-
-for epoch in range(epochs):
-    model.train()
-    for xb, yb in train_loader:
-        xb, yb = xb.to(device, non_blocking=True), yb.to(device, non_blocking=True)
-        optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
-            loss = criterion(model(xb), yb)
-        scaler.scale(loss).backward()
-        scaler.step(optimizer)
-        scaler.update()
-    scheduler.step()
 ```
 
-5. EVALUATION & EXPLAINABILITY
-- Report Macro-F1, balanced accuracy, per-class precision/recall, and confusion matrix — not raw accuracy alone.
-- Inspect top-k highest-loss misclassified images (often reveals mislabeled samples, cropping issues, or shortcut backgrounds).
-- Generate **Grad-CAM** overlays (e.g., `pytorch-grad-cam`) to verify the model attends to the object rather than watermarks or backgrounds.
-- For object detection / segmentation: use **Ultralytics YOLO** / `torchvision.models.detection` / `segmentation_models_pytorch` and evaluate with mAP@50, mAP@50-95, or IoU/Dice.
+## Transfer Learning with `timm` / `torchvision` (Two-Stage Fine-Tuning)
+Prefer pretrained backbones over training CNNs from scratch:
+- Fast CPU/T4 baseline: `resnet18` or `convnext_tiny`
+- High accuracy on 1k–50k images: `convnext_small.fb_in22k_ft_in1k`, `eva02_base_patch14_224`, or `vit_base_patch16_224`
+- Edge / low-latency: `mobilenetv3_large_100` or `efficientnet_b0`
 
-6. SAVING & ONNX EXPORT
+Two-stage fine-tuning avoids destroying pretrained features on small datasets:
+1. **Head warmup (2–3 epochs):** freeze backbone (`requires_grad=False`), train only the classification head with `lr=1e-3`.
+2. **Differential fine-tuning:** unfreeze backbone, train head at `lr=3e-4` and backbone at `lr=3e-5` (10× lower) with `AdamW(weight_decay=1e-2)` and `CosineAnnealingLR`.
+Always fall back gracefully from `timm.create_model(...)` to `torchvision.models` if `timm` is not installed.
+
+## AMP Training Loop (CUDA / MPS / CPU Safe) & Best Checkpoint
+Guard `torch.amp.autocast` and `GradScaler` by device type so the exact same notebook runs cleanly on T4/A100 CUDA, Apple Silicon MPS, and CPU:
+
 ```python
-torch.save({
-    "model_name": "convnext_tiny",
+device = torch.device(
+    "cuda" if torch.cuda.is_available()
+    else "mps" if hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+    else "cpu"
+)
+use_amp = device.type == "cuda"
+amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
+scaler = torch.amp.GradScaler("cuda", enabled=(use_amp and amp_dtype == torch.float16))
+
+def run_epoch(model, loader, criterion, optimizer=None, scheduler=None):
+    is_train = optimizer is not None
+    model.train(is_train)
+    total_loss, preds_all, targets_all = 0.0, [], []
+    for xb, yb in loader:
+        xb = xb.to(device, non_blocking=True)
+        yb = yb.to(device, non_blocking=True)
+        if is_train:
+            optimizer.zero_grad(set_to_none=True)
+        with torch.set_grad_enabled(is_train):
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
+                logits = model(xb)
+                loss = criterion(logits, yb)
+            if is_train:
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(optimizer)
+                scaler.update()
+                if scheduler is not None:
+                    scheduler.step()
+        total_loss += loss.item() * xb.size(0)
+        preds_all.append(logits.detach().argmax(dim=1).cpu())
+        targets_all.append(yb.detach().cpu())
+    return total_loss / len(loader.dataset), torch.cat(preds_all), torch.cat(targets_all)
+```
+Restore the **best validation Macro-F1 / loss checkpoint** (never evaluate the final possibly-overfit epoch!). Track training & validation loss/F1 curves to diagnose underfitting vs overfitting immediately.
+
+## Evaluation, Top-Loss Error Analysis & Grad-CAM Explainability
+- Never stop at overall accuracy. Report **Macro-F1**, **balanced accuracy**, **per-class precision/recall**, **ROC-AUC / PR-AUC**, **confusion matrix**, and **Expected Calibration Error (ECE)**.
+- **Test-Time Augmentation (TTA):** average softmax probabilities across original + horizontal flip at validation/test time for a free +0.3–1.0% accuracy bump.
+- **Top-k highest-loss misclassified gallery:** sort validation errors by cross-entropy loss to immediately expose mislabeled images, bad crops, or spurious background shortcuts (e.g., grass vs sand).
+- **Grad-CAM:** inspect activations on the final conv block (`layer4[-1]` on ResNet, `stages[-1]` on ConvNeXt) to confirm the network attends to the target object instead of watermarks or EXIF borders.
+
+```python
+def find_top_errors(model, loader, class_names, k=12):
+    model.eval()
+    ce = torch.nn.CrossEntropyLoss(reduction="none")
+    errors = []
+    idx_offset = 0
+    with torch.no_grad():
+        for xb, yb in loader:
+            xb, yb = xb.to(device), yb.to(device)
+            logits = model(xb)
+            losses = ce(logits, yb).cpu().numpy()
+            probs = torch.softmax(logits, dim=1).cpu().numpy()
+            preds = probs.argmax(axis=1)
+            for i in range(len(yb)):
+                if preds[i] != yb[i].item():
+                    errors.append((
+                        float(losses[i]),
+                        idx_offset + i,
+                        class_names[yb[i].item()],
+                        class_names[preds[i]],
+                        float(probs[i, preds[i]]),
+                    ))
+            idx_offset += len(yb)
+    errors.sort(reverse=True)
+    return errors[:k]
+```
+
+## Checkpointing, ONNX Export & Numerical Parity Verification
+Save weights together with class mapping, normalization stats, input resolution, and backbone name so inference never silently drifts:
+
+```python
+ckpt = {
+    "model_name": model_name,
     "model_state_dict": model.state_dict(),
-    "classes": train_ds.classes,
+    "classes": class_names,
     "img_size": IMG_SIZE,
-}, "best_cv_model.pt")
+    "mean": IMAGENET_MEAN,
+    "std": IMAGENET_STD,
+    "best_val_f1": best_val_f1,
+}
+torch.save(ckpt, "best_cv_model.pt")
 
-dummy = torch.randn(1, 3, IMG_SIZE, IMG_SIZE, device=device)
 model.eval()
+dummy = torch.randn(1, 3, IMG_SIZE, IMG_SIZE, device=device)
 torch.onnx.export(
     model, dummy, "cv_model.onnx",
     input_names=["image"], output_names=["logits"],
     dynamic_axes={"image": {0: "batch"}, "logits": {0: "batch"}},
     opset_version=17,
 )
+# Always verify ONNX logits match PyTorch within atol=1e-3 (using onnxruntime) before deploying.
 ```

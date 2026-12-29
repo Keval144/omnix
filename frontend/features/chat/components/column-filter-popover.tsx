@@ -215,7 +215,7 @@ export function ColumnFilterPopover({
         className={`shrink-0 cursor-pointer rounded p-0.5 transition-colors ${
           activeFilter
             ? "bg-primary/15 text-primary hover:bg-primary/25"
-            : "text-muted-foreground/60 opacity-0 hover:bg-muted hover:text-foreground group-hover:opacity-100"
+            : "text-muted-foreground/70 opacity-100 hover:bg-muted hover:text-foreground md:opacity-0 md:group-hover:opacity-100"
         }`}
       >
         <Filter className="h-3 w-3" />

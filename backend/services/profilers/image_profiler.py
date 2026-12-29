@@ -124,9 +124,9 @@ def _load_archive_labels(zf: zipfile.ZipFile, metadata_entries: list[str]) -> di
     for entry in metadata_entries:
         lower_name = Path(entry).name.lower()
         try:
-            raw = zf.read(entry)
-            if len(raw) > 5 * 1024 * 1024:
+            if zf.getinfo(entry).file_size > 5 * 1024 * 1024:
                 continue
+            raw = zf.read(entry)
             if lower_name.endswith(".csv") and any(k in lower_name for k in ("label", "train", "meta", "class", "annot")):
                 text = raw.decode("utf-8", errors="replace")
                 reader = csv.DictReader(io.StringIO(text))
@@ -165,6 +165,23 @@ def _build_image_summary(
     heights = [a["height"] for a in assets if a.get("height")]
     labels = Counter(a["label"] for a in assets if a.get("label"))
     formats = Counter(Path(a["name"]).suffix.lower().lstrip(".") for a in assets)
+    color_modes = Counter(
+        {1: "L (1ch)", 2: "LA (2ch)", 3: "RGB (3ch)", 4: "RGBA (4ch)"}.get(a.get("channels"), f"{a.get('channels')}ch")
+        for a in assets
+        if a.get("channels") is not None
+    )
+    split_counts: Counter[str] = Counter()
+    hash_splits: dict[str, set[str]] = {}
+    for a in assets:
+        parts = [p.lower() for p in str(a.get("path") or "").replace("\\", "/").split("/") if p]
+        sp = next((p for p in parts[:-1] if p in {"train", "val", "valid", "validation", "test"}), "unsplit")
+        if sp in {"valid", "validation"}:
+            sp = "val"
+        split_counts[sp] += 1
+        sha = (a.get("metadata") or {}).get("sha256_short")
+        if sha:
+            hash_splits.setdefault(str(sha), set()).add(sp)
+    cross_split_dups = sum(1 for sps in hash_splits.values() if len(sps) > 1 and "unsplit" not in sps)
     corrupt_count = sum(1 for a in assets if "corrupt" in a.get("flags", []))
     duplicate_count = sum(1 for a in assets if "duplicate" in a.get("flags", []))
 
@@ -173,7 +190,9 @@ def _build_image_summary(
 
     if corrupt_count > 0:
         warnings.append(f"Detected {corrupt_count} corrupt or unreadable image file(s).")
-    if duplicate_count > 0:
+    if cross_split_dups > 0:
+        warnings.append(f"Cross-split leakage: {cross_split_dups} exact duplicate image(s) appear in multiple splits!")
+    elif duplicate_count > 0:
         warnings.append(f"Detected {duplicate_count} exact duplicate image(s) (potential train/val leakage).")
     if len(labels) >= 2:
         counts = list(labels.values())
@@ -192,9 +211,12 @@ def _build_image_summary(
         "rows": len(assets),
         "columns": 0,
         "class_distribution": dict(labels.most_common(50)),
+        "split_distribution": dict(split_counts),
+        "color_modes": dict(color_modes),
         "formats": dict(formats),
         "corrupt_count": corrupt_count,
         "duplicate_count": duplicate_count,
+        "cross_split_duplicate_count": cross_split_dups,
         "top_resolutions": dict(res_buckets.most_common(10)),
         "resolution_stats": {
             "min_width": min(widths) if widths else None,

@@ -16,7 +16,7 @@ import { getSession } from "@/lib/get-session";
 export const metadata: Metadata = {
   title: "Omnix - AI Data Science & ML Notebook Platform",
   description:
-    "Upload CSV or Excel datasets, chat with an AI data science assistant grounded in 18 curated ML guides, and generate structured Jupyter (.ipynb) notebooks in minutes.",
+    "Upload CSV, Excel, Parquet, images, audio, video, or .zip bundles (up to 400 MiB), get verified SQL/Python answers grounded in 22 curated ML & DL guides, and generate executable Jupyter (.ipynb) notebooks.",
 };
 
 async function RedirectIfAuthenticated() {

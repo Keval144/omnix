@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text, update
 
 from config import BASE_DIR, get_settings
-from db.session import SessionLocal
+from db.session import SessionLocal, engine, read_engine
 from llm.iflow_client import close_async_http_client
 from models.dataset import Dataset, DatasetStatus
 from routers.chat_routes import router as chat_router
@@ -120,6 +120,12 @@ async def lifespan(app: FastAPI):
 
     await close_async_http_client()
     await shutdown_session_cache()
+    try:
+        if read_engine is not engine:
+            await read_engine.dispose()
+        await engine.dispose()
+    except Exception:
+        pass
     logger.info("Shutting down Omnix Backend...")
 
 

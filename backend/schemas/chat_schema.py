@@ -8,7 +8,7 @@ from models.chat import ChatMessageStatus, ChatRole
 
 class ChatMessageCreate(BaseModel):
     project_id: UUID
-    content: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=16000)
     session_id: UUID | None = None
     client_message_id: str | None = Field(default=None, max_length=128)
 

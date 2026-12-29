@@ -11,9 +11,11 @@ import {
 } from "lucide-react";
 import {
   type ComponentProps,
+  createContext,
   isValidElement,
   memo,
   type ReactNode,
+  useContext,
   useEffect,
   useMemo,
   useState,
@@ -226,6 +228,7 @@ function CodeBlock({
   children: ReactNode;
   className?: string;
 }) {
+  const hideHeader = useContext(HideCodeHeaderContext);
   const [copied, setCopied] = useState(false);
   const [wrapped, setWrapped] = useState(false);
   const langMatch = /language-([^\s]+)/.exec(className || "");
@@ -250,6 +253,16 @@ function CodeBlock({
       // Clipboard API unavailable
     }
   };
+
+  if (hideHeader) {
+    return (
+      <div className="w-full overflow-hidden">
+        <pre className="m-0 overflow-x-auto bg-transparent p-0 font-mono text-[12.5px] leading-relaxed text-foreground">
+          <code className={className}>{children}</code>
+        </pre>
+      </div>
+    );
+  }
 
   return (
     <div className="my-3.5 w-full overflow-hidden rounded-xl border border-border/80 bg-muted/40">
@@ -622,13 +635,16 @@ const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
 });
 
 const EMPTY_PLUGINS: RehypePlugins = [];
+const HideCodeHeaderContext = createContext(false);
 
 export function MarkdownContent({
   content,
   isStreaming = false,
+  hideCodeHeader = false,
 }: {
   content: string;
   isStreaming?: boolean;
+  hideCodeHeader?: boolean;
 }) {
   const normalized = useMemo(() => normalizeMathBlocks(content), [content]);
   const blocks = useMemo(() => splitMarkdownBlocks(normalized), [normalized]);
@@ -660,23 +676,28 @@ export function MarkdownContent({
   const activePlugins = isStreaming ? EMPTY_PLUGINS : rehypePlugins;
 
   return (
-    <div className="space-y-3 text-[14.5px] leading-7 text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-      {blocks.length > 1 ? (
-        blocks.map((block, idx) => (
+    <HideCodeHeaderContext.Provider value={hideCodeHeader}>
+      <div className="space-y-3 text-[14.5px] leading-7 text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+        {blocks.length > 1 ? (
+          blocks.map((block, idx) => (
+            <MemoMarkdownBlock
+              // Completed leading blocks keep stable text keys so streaming only re-parses the tail.
+              key={
+                idx < blocks.length - 1
+                  ? `b-${idx}-${block.slice(0, 32)}`
+                  : `tail-${idx}`
+              }
+              content={block}
+              rehypePlugins={activePlugins}
+            />
+          ))
+        ) : (
           <MemoMarkdownBlock
-            // Completed leading blocks keep stable text keys so streaming only re-parses the tail.
-            key={
-              idx < blocks.length - 1
-                ? `b-${idx}-${block.slice(0, 32)}`
-                : `tail-${idx}`
-            }
-            content={block}
+            content={normalized}
             rehypePlugins={activePlugins}
           />
-        ))
-      ) : (
-        <MemoMarkdownBlock content={normalized} rehypePlugins={activePlugins} />
-      )}
-    </div>
+        )}
+      </div>
+    </HideCodeHeaderContext.Provider>
   );
 }

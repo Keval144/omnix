@@ -3,6 +3,8 @@ import {
   authenticatedFetch,
   type ChatMessageResponse,
   type ChatSessionInfo,
+  type DatasetQueryResult,
+  type ExperimentResultsPayload,
   getChatHistory,
   getSessionInfo,
 } from "@/lib/api";
@@ -42,6 +44,8 @@ export type Message = {
   sources?: MessageSource[];
   preferenceUpdate?: MessagePreferenceUpdate;
   runningExperiments?: string[];
+  datasetQueries?: DatasetQueryResult[];
+  experimentResults?: ExperimentResultsPayload;
 };
 
 export type { ChatSessionInfo };
@@ -75,6 +79,14 @@ function normalizeMessage(msg: ChatMessageResponse): Message {
             typeof s?.doc_id === "string" && typeof s?.title === "string",
         )
       : undefined;
+  const datasetQueries =
+    Array.isArray(meta?.dataset_queries) && meta.dataset_queries.length > 0
+      ? meta.dataset_queries
+      : undefined;
+  const experimentResults =
+    meta?.experiment_results && typeof meta.experiment_results === "object"
+      ? meta.experiment_results
+      : undefined;
 
   return {
     ...msg,
@@ -82,6 +94,8 @@ function normalizeMessage(msg: ChatMessageResponse): Message {
     ...(notebookAction ? { notebookAction } : {}),
     ...(preferenceUpdate ? { preferenceUpdate } : {}),
     ...(sources && sources.length > 0 ? { sources } : {}),
+    ...(datasetQueries ? { datasetQueries } : {}),
+    ...(experimentResults ? { experimentResults } : {}),
   };
 }
 
@@ -121,6 +135,7 @@ type StreamMetaPayload = {
   action?: NotebookAction;
   status?: string;
   experiments?: string[];
+  payload?: Record<string, unknown>;
   preferences?: string[];
   removed?: string[];
   all_preferences?: string[];
@@ -253,24 +268,28 @@ export function useChat(
     };
   }, [projectId, loadHistory, fetchSessionInfo]);
 
-  const loadMore = useCallback(async () => {
-    if (!projectId || !cursor || isLoadingHistory) return;
+  const loadMore = useCallback(
+    async (limit = 10) => {
+      if (!projectId || !cursor || isLoadingHistory) return;
 
-    setIsLoadingHistory(true);
-    try {
-      const data = await loadHistory(cursor, 20);
-      const normalized = sortMessages(
-        data.items.map(normalizeMessage).reverse(),
-      );
-      setMessages((prev) => [...normalized, ...prev]);
-      setCursor(data.next_cursor);
-      setHasMore(data.has_more);
-    } catch (error) {
-      console.error("Failed to load more messages:", error);
-    } finally {
-      setIsLoadingHistory(false);
-    }
-  }, [projectId, cursor, isLoadingHistory, loadHistory]);
+      const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+      setIsLoadingHistory(true);
+      try {
+        const data = await loadHistory(cursor, safeLimit);
+        const normalized = sortMessages(
+          data.items.map(normalizeMessage).reverse(),
+        );
+        setMessages((prev) => [...normalized, ...prev]);
+        setCursor(data.next_cursor);
+        setHasMore(data.has_more);
+      } catch (error) {
+        console.error("Failed to load more messages:", error);
+      } finally {
+        setIsLoadingHistory(false);
+      }
+    },
+    [projectId, cursor, isLoadingHistory, loadHistory],
+  );
 
   const sendMessage = useCallback(
     async (content: string) => {
@@ -455,13 +474,44 @@ export function useChat(
                     continue;
                   }
                   if (
-                    parsed.type === "experiment_results" ||
-                    parsed.type === "experiment_result"
+                    parsed.type === "dataset_query_results" &&
+                    parsed.payload &&
+                    typeof parsed.payload === "object"
                   ) {
+                    const queryPayload = parsed.payload as DatasetQueryResult;
                     setMessages((prev) =>
                       prev.map((m) =>
                         m.message_id === activeAssistantId
-                          ? { ...m, runningExperiments: undefined }
+                          ? {
+                              ...m,
+                              datasetQueries: [
+                                ...(m.datasetQueries || []),
+                                queryPayload,
+                              ],
+                            }
+                          : m,
+                      ),
+                    );
+                    continue;
+                  }
+                  if (
+                    parsed.type === "experiment_results" ||
+                    parsed.type === "experiment_result"
+                  ) {
+                    const expPayload =
+                      parsed.payload && typeof parsed.payload === "object"
+                        ? (parsed.payload as ExperimentResultsPayload)
+                        : undefined;
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m.message_id === activeAssistantId
+                          ? {
+                              ...m,
+                              runningExperiments: undefined,
+                              ...(expPayload
+                                ? { experimentResults: expPayload }
+                                : {}),
+                            }
                           : m,
                       ),
                     );
@@ -643,6 +693,7 @@ export function useChat(
 
   const retryMessage = useCallback(
     async (failedAssistantMessageId: string) => {
+      if (isLoading) return;
       const idx = messages.findIndex(
         (m) => m.message_id === failedAssistantMessageId,
       );
@@ -654,7 +705,7 @@ export function useChat(
       if (!previousUser) return;
       await sendMessage(previousUser.content);
     },
-    [messages, sendMessage],
+    [isLoading, messages, sendMessage],
   );
 
   return {

@@ -145,36 +145,37 @@ export function ProjectCard({
           </Button>
         )}
         <div className="flex items-center gap-1">
-          <Link
-            href={`/dashboard/chat?project_id=${project.project_id}`}
-            onPointerEnter={() =>
-              prefetchProjectWorkspace(
-                project.project_id,
-                Boolean(project.dataset_path),
-              )
+          <Button
+            variant="ghost"
+            size="sm"
+            nativeButton={false}
+            className="flex-1 shrink-0 gap-1 sm:w-auto sm:flex-none"
+            render={
+              <Link
+                href={`/dashboard/chat?project_id=${project.project_id}`}
+                onPointerEnter={() =>
+                  prefetchProjectWorkspace(
+                    project.project_id,
+                    Boolean(project.dataset_path),
+                  )
+                }
+                onFocus={() =>
+                  prefetchProjectWorkspace(
+                    project.project_id,
+                    Boolean(project.dataset_path),
+                  )
+                }
+                onTouchStart={() =>
+                  prefetchProjectWorkspace(
+                    project.project_id,
+                    Boolean(project.dataset_path),
+                  )
+                }
+              />
             }
-            onFocus={() =>
-              prefetchProjectWorkspace(
-                project.project_id,
-                Boolean(project.dataset_path),
-              )
-            }
-            onTouchStart={() =>
-              prefetchProjectWorkspace(
-                project.project_id,
-                Boolean(project.dataset_path),
-              )
-            }
-            className="flex-1 sm:flex-none"
           >
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full shrink-0 gap-1 sm:w-auto"
-            >
-              Open <ArrowRight className="h-3 w-3" />
-            </Button>
-          </Link>
+            Open <ArrowRight className="h-3 w-3" />
+          </Button>
 
           {(onRename || onDelete) && (
             <DropdownMenu>

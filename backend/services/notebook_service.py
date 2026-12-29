@@ -61,13 +61,18 @@ def _notebook_content_cache_key(
     target_column: str | None,
     problem_type: str,
     instructions: str | None,
+    domain: str = "tabular",
+    modality: str = "tabular",
 ) -> str:
     raw = json.dumps(
         {
+            "v": 3,
             "file": file_name,
             "cols": [str(c) for c in column_names],
             "target": target_column or "",
             "problem": problem_type,
+            "domain": domain,
+            "modality": modality,
             "instructions": (instructions or "").strip(),
         },
         sort_keys=True,
@@ -306,6 +311,7 @@ class NotebookService:
 
         previous_notebook = await self.session.scalar(
             select(Notebook)
+            .options(undefer(Notebook.content))
             .where(Notebook.project_id == project.project_id)
             .order_by(Notebook.version.desc())
             .limit(1)
@@ -341,6 +347,7 @@ class NotebookService:
             clean_instructions = None
 
         usage_tokens: dict[str, int] = {}
+        quality_report: dict = {}
         notebook_node, effective_target, effective_problem_type = await self._build_notebook_async(
             latest_dataset.file_path,
             latest_dataset.file_name,
@@ -351,6 +358,7 @@ class NotebookService:
             instructions=clean_instructions,
             previous_version_context=previous_version_context,
             usage_tokens_out=usage_tokens,
+            quality_report_out=quality_report,
         )
         notebook_tokens = int(usage_tokens.get("total_tokens") or 0)
         if notebook_tokens > 0:
@@ -391,6 +399,13 @@ class NotebookService:
             "problem_type": effective_problem_type,
             "description": clean_instructions or auto_description,
         }
+        if quality_report:
+            metadata["generation_source"] = quality_report.get("generation_source", "unknown")
+            metadata["quality_score"] = quality_report.get("quality_score")
+            if quality_report.get("repaired_sections"):
+                metadata["repaired_sections"] = quality_report["repaired_sections"]
+            if quality_report.get("quality_issues"):
+                metadata["quality_issues"] = quality_report["quality_issues"][:10]
         if effective_target:
             metadata["target_column"] = effective_target
         if clean_instructions:
@@ -726,6 +741,7 @@ class NotebookService:
         instructions: str | None = None,
         previous_version_context: str | None = None,
         usage_tokens_out: dict[str, int] | None = None,
+        quality_report_out: dict | None = None,
     ) -> tuple[nbformat.NotebookNode, str | None, str]:
         is_complex_cached = bool(
             isinstance(cached_summary, dict)
@@ -790,6 +806,8 @@ class NotebookService:
             target_column=effective_target,
             problem_type=problem_type,
             instructions=instructions,
+            domain=domain,
+            modality=str(dataset_info.get("modality") or "tabular"),
         )
         # Skip the shared sections cache when iterating on a previous version so the model can actually improve it.
         if not previous_version_context:
@@ -811,15 +829,30 @@ class NotebookService:
             previous_version_context=previous_version_context,
         )
 
+        fallback_sections = NotebookService._build_fallback_sections(
+            file_name,
+            dataset_info,
+            target_column=effective_target,
+        )
+        expected_keys = [s["key"] for s in get_notebook_sections(problem_type, domain)]
+
         used_fallback = False
         try:
             response, usage = await IFlowClient.generate_with_usage_async(
                 prompt,
-                system_prompt="You are a senior ML engineer. Return ONLY valid JSON mapping section keys to concise, runnable Python code strings.",
+                system_prompt=(
+                    "You are a principal ML & PyTorch engineer writing a REAL, EXECUTABLE Kaggle-style Jupyter notebook. "
+                    "Return ONLY valid JSON mapping every requested section key to Python code strings that EXECUTE "
+                    "top-to-bottom as one cohesive pipeline with shared variable names (do NOT write disconnected `def`-only "
+                    "helper functions that are never called, NEVER leave `pass` stubs, NEVER hardcode `.to('cuda')`, "
+                    "NEVER use `A.RandomErasing` or `model.features` on `timm` models). "
+                    "Every cell must print real outputs, run actual training/evaluation, and plot real charts. "
+                    "Keep code concise and high-signal (no huge comment essays) so the full JSON fits comfortably without truncation."
+                ),
                 temperature=0.0,
-                max_tokens=4096,
+                max_tokens=12288,
                 json_mode=True,
-                timeout=45.0,
+                timeout=110.0,
                 max_retries=1,
             )
             if usage_tokens_out is not None:
@@ -827,18 +860,37 @@ class NotebookService:
                 if total <= 0:
                     total = count_tokens(prompt) + count_tokens(response)
                 usage_tokens_out["total_tokens"] = total
-            sections = _sanitize_llm_notebook_sections(
+            parsed_sections = _sanitize_llm_notebook_sections(
                 _parse_llm_sections(response),
                 effective_target=effective_target,
             )
+            from services.notebook_fallbacks import validate_and_repair_sections
+
+            sections, quality_report = validate_and_repair_sections(parsed_sections, expected_keys, fallback_sections)
+            if quality_report_out is not None:
+                quality_report_out.update(quality_report)
+            if quality_report.get("generation_source") != "llm":
+                logger.info(
+                    "Notebook quality gate (%s, score=%.1f) repaired %s for %s: %s",
+                    quality_report.get("generation_source"),
+                    quality_report.get("quality_score", 0.0),
+                    quality_report.get("repaired_sections"),
+                    file_name,
+                    quality_report.get("quality_issues", [])[:4],
+                )
         except Exception as exc:
             used_fallback = True
-            logger.warning(f"Falling back to deterministic notebook template: {exc}")
-            sections = NotebookService._build_fallback_sections(
-                file_name,
-                dataset_info,
-                target_column=effective_target,
-            )
+            logger.warning(f"Falling back to verified production notebook template: {exc}")
+            sections = fallback_sections
+            if quality_report_out is not None:
+                quality_report_out.update(
+                    {
+                        "generation_source": "verified_template",
+                        "quality_score": 10.0,
+                        "repaired_sections": list(expected_keys),
+                        "quality_issues": [f"llm_error: {type(exc).__name__}"],
+                    }
+                )
 
         if not used_fallback and sections and not previous_version_context:
             await cache_set_json(sections_cache_key, sections, ttl_seconds=1800)
@@ -872,7 +924,7 @@ class NotebookService:
         cells = [nbformat.v4.new_markdown_cell(intro_md)]
 
         for section in sections_template:
-            desc = get_section_description(section["key"])
+            desc = get_section_description(section["key"], domain=domain, problem_type=problem_type)
             heading_md = f"## {section['title']}\n\n{desc}" if desc else f"## {section['title']}"
             cells.append(nbformat.v4.new_markdown_cell(heading_md))
             cells.append(nbformat.v4.new_code_cell(NotebookService._coerce_section_code(sections.get(section["key"], ""))))
@@ -886,25 +938,42 @@ class NotebookService:
         dataset_info: dict,
         target_column: str | None = None,
     ) -> dict[str, str]:
+        extension = Path(file_name).suffix.lower()
+        from constants import resolve_modality_for_extension
+        from services.notebook_fallbacks import (
+            build_audio_fallback_sections,
+            build_cv_fallback_sections,
+            build_dl_fallback_sections,
+            build_tabular_classification_fallback_sections,
+            build_tabular_regression_fallback_sections,
+            build_video_fallback_sections,
+        )
+
+        modality = str(dataset_info.get("modality") or resolve_modality_for_extension(extension)).lower()
+        domain = str(dataset_info.get("domain") or "").lower()
+        problem_type = str(dataset_info.get("problem_type") or "").lower()
+
+        if modality == "image" or domain == "computer_vision" or problem_type == "computer_vision":
+            return build_cv_fallback_sections(file_name, dataset_info)
+        if modality == "audio" or domain == "audio" or problem_type == "audio":
+            return build_audio_fallback_sections(file_name, dataset_info)
+        if modality == "video" or domain == "video" or problem_type == "video":
+            return build_video_fallback_sections(file_name, dataset_info)
+        if (
+            domain == "deep_learning"
+            or problem_type == "deep_learning"
+            or (modality == "array" and problem_type not in {"classification", "regression", "clustering", "time_series_forecasting"})
+        ):
+            return build_dl_fallback_sections(file_name, dataset_info)
+        if domain == "tabular" and problem_type == "classification":
+            return build_tabular_classification_fallback_sections(file_name, dataset_info, target_column=target_column)
+        if domain == "tabular" and problem_type == "regression":
+            return build_tabular_regression_fallback_sections(file_name, dataset_info, target_column=target_column)
+
         resolved_target = target_column or (
             dataset_info["column_names"][-1] if dataset_info.get("column_names") else None
         )
-        extension = Path(file_name).suffix.lower()
-        from constants import resolve_modality_for_extension
-
-        modality = dataset_info.get("modality") or resolve_modality_for_extension(extension)
-        if modality in {"image", "audio", "video", "archive"} or extension == ".zip":
-            reader = "zipfile.ZipFile"
-            read_call = (
-                f"import zipfile\n"
-                f"with zipfile.ZipFile({file_name!r}, 'r') as zf:\n"
-                f"    zf.extractall('data')\n"
-                f"print('Extracted archive to ./data')"
-            )
-        elif extension in {".npy", ".npz"}:
-            reader = "np.load"
-            read_call = f"np.load({file_name!r}, allow_pickle=False)"
-        elif extension == ".parquet":
+        if extension == ".parquet":
             reader = "pd.read_parquet"
             read_call = f"pd.read_parquet({file_name!r})"
         else:

@@ -1,0 +1,39 @@
+Tags: object_detection, segmentation, computer_vision, pytorch, yolo, rtdetr, unet, segformer, coco, bbox, mask, iou, dice, map, albumentations, nms, tta
+
+# Object Detection & Segmentation Guide (PyTorch-First)
+
+Use this guide when image datasets include **bounding boxes** (COCO JSON, YOLO `.txt`, Pascal VOC XML) or **pixel masks** (semantic/instance segmentation).
+
+## Annotation Format Audit (Before Training)
+- **Normalized vs pixel coordinates:** confirm YOLO `[xc, yc, w, h]` values lie inside `[0, 1]` and COCO `[x, y, w, h]` boxes have `w > 0, h > 0` inside image bounds.
+- **Degenerate & tiny boxes:** count boxes smaller than `8×8 px` or covering `> 95%` of the frame (often annotation mistakes).
+- **Empty frames:** track background-only images (keep ~5–10% to reduce false positives).
+- **Mask integrity:** verify mask dimensions match image `(H, W)` exactly and unique pixel IDs match expected class indices (watch out for `255` ignore labels!).
+
+## Geometry-Safe Augmentations with Albumentations
+Never transform images without transforming boxes/masks identically:
+
+```python
+import albumentations as A
+from albumentations.pytorch import ToTensorV2
+
+det_tfms = A.Compose(
+    [
+        A.RandomResizedCrop(size=(640, 640), scale=(0.6, 1.0)),
+        A.HorizontalFlip(p=0.5),
+        A.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, p=0.5),
+        A.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
+        ToTensorV2(),
+    ],
+    bbox_params=A.BboxParams(format="coco", label_fields=["class_labels"], min_visibility=0.3),
+)
+```
+
+## Model Families & Losses
+- **Object Detection:** Ultralytics **YOLO** (fast baseline & edge), **RT-DETR** (transformer end-to-end, no NMS), or `torchvision.models.detection` (`fasterrcnn_resnet50_fpn_v2`).
+- **Semantic Segmentation:** `segmentation_models_pytorch` (**UNet / FPN / DeepLabV3+** with `convnext`/`resnet34` encoder) or HuggingFace **SegFormer**. Combine **`0.5 * CrossEntropy/BCE + 0.5 * DiceLoss`** (or Lovasz-Softmax) for crisp boundaries on imbalanced masks.
+- **Evaluation:** Detection uses **mAP@50**, **mAP@50-95**, recall@top-k, and size-stratified AP (small/medium/large). Segmentation uses **mean IoU (mIoU)**, **Dice/F1**, and boundary F1.
+
+## Error Analysis & Tuning
+- Separate **localization errors** (IoU 0.1–0.5), **classification errors** (good box, wrong class), **false positives** (background), and **missed small objects** (consider higher resolution `imgsz=960`/`1280` or SAHI tiling).
+- Tune confidence & NMS IoU thresholds on the validation set to match precision/recall cost.

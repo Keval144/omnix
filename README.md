@@ -5,9 +5,9 @@ AI-powered data science & machine learning workspace for exploring datasets, cha
 ## Features
 
 - **Auth & Workspaces** — Email/password and OAuth (Google, GitHub) via Better-auth with JWKS-verified JWTs. Projects are scoped per user (up to 10 projects per user) with rename, delete, task/target controls, and revocable public share links (`/share/[token]`).
-- **Dataset Upload, Samples & Profiling** — Upload CSV/XLS/XLSX files (up to 50 MiB, direct-to-S3 presign or multipart upload) or start with built-in sample datasets (`customer_churn.csv`, `housing_prices.csv`, `titanic.csv`). Automatic profiling runs off the async event loop.
+- **Dataset Upload, Samples & Profiling** — Upload CSV/XLS/XLSX files (up to 50 MiB multipart) or multimodal/array/archive bundles (`.parquet`, `.jsonl`, `.npy`, `.npz`, `.h5`, images, audio, video, `.zip` up to 400 MiB via direct-to-S3 presign), or start with built-in sample datasets (`customer_churn.csv`, `housing_prices.csv`, `titanic.csv`). Automatic profiling runs off the async event loop.
 - **Interactive Spreadsheet & EDA** — Paginated dataset grid with cell editing, row add/delete, type-aware per-column filters, global search (`contains`, `exact`, `regex`), sorting, and in-app theme-aware EDA with shareable public reports (`/share/[token]?tab=eda`).
-- **Grounded AI Chat (SSE Streaming)** — Streaming chat backed by an OpenAI-compatible async LLM client (`gemini-3.8-flash` default, configurable fallbacks) and 18 curated ML guides indexed with in-memory BM25 (plus optional `pgvector` semantic search).
+- **Grounded AI Chat (SSE Streaming)** — Streaming chat backed by an OpenAI-compatible async LLM client (`gemini-3.8-flash` default, configurable fallbacks) and 22 curated ML/DL guides indexed with in-memory BM25 (plus optional `pgvector` semantic search).
 - **Notebook Generation, Healing & Export** — Generates versioned `.ipynb` notebooks stored in S3 or PostgreSQL (`notebook.content`), with cell-level AI self-healing, share links, `.ipynb` download, and `.py` export.
 - **Safe Code Execution** — Zero-backend-cost browser execution via **Pyodide `v0.27.4`** (WASM) with automatic dataset mounting, charts, and DataFrame/Series table rendering. Optional server-side cell execution defaults to `disabled` and supports isolated `e2b` Firecracker microVMs (or explicit opt-in `subprocess` for local dev).
 
@@ -28,7 +28,7 @@ AI-powered data science & machine learning workspace for exploring datasets, cha
 omnix/
 ├── backend/                 # FastAPI async API, services, RAG, Alembic migrations, pytest
 ├── frontend/                # Next.js 16 App Router app, features, UI primitives, Drizzle schema
-├── docs/                    # Architecture, database ownership, and roadmap docs
+├── docs/                    # Architecture and database ownership docs
 ├── scripts/                 # Repo checks (check_schema_ownership.py)
 ├── dev.sh                   # Starts backend (:8000) and frontend (:3000) together
 └── docker-compose.dev.yml   # Containerized backend + frontend dev setup
@@ -103,7 +103,6 @@ docker compose -f docker-compose.dev.yml up --build
 
 - [docs/README.md](docs/README.md) — Documentation index
 - [docs/db-schema-ownership.md](docs/db-schema-ownership.md) — Drizzle vs. Alembic table ownership rules
-- [docs/roadmap.md](docs/roadmap.md) — Product, performance, UI/UX & 1M-request roadmap
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Local workflow, checks, and PR conventions
 - [AGENTS.md](AGENTS.md) — Architecture & guardrails for coding agents
 - [frontend/README.md](frontend/README.md) — Frontend setup and structure

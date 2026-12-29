@@ -25,6 +25,37 @@ CHAT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "run_sql_query",
+            "description": (
+                "Execute a read-only DuckDB SELECT/WITH SQL query directly against the user's dataset "
+                "(table name is always `data`). Prefer this whenever the question requires compound logic "
+                "(AND/OR groups), column-vs-column comparisons (e.g. ap_hi < ap_lo), arithmetic/unit conversions "
+                "(e.g. age / 365.25), GROUP BY, correlations, quantiles/IQR outliers, exact duplicates, "
+                "or domain-validity checks like 'how many ages are illegal/invalid?'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sql": {
+                        "type": "string",
+                        "description": "Single read-only DuckDB SELECT or WITH query reading from table `data`.",
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "Short human-readable label for the check (e.g., 'Invalid age rows (< 0 or > 120 yrs)').",
+                    },
+                    "pandas_code": {
+                        "type": "string",
+                        "description": "Concise equivalent pandas snippet for the user to inspect or copy.",
+                    },
+                },
+                "required": ["sql"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "query_dataset",
             "description": (
                 "Run safe, deterministic filter/count/summary/missing/value_counts/sample queries directly "
@@ -228,10 +259,13 @@ CHAT_TOOLS: list[dict[str, Any]] = [
 
 TOOL_ROUTER_SYSTEM_PROMPT = (
     "You are Omnix's tool dispatcher. Decide which tools (if any) to call for the user's latest message.\n"
-    "You are given recent conversation turns so you can resolve references like 'that', 'this', 'it', or 'both'.\n"
-    "- If the user asks for an exact count, range check, invalid values, outliers, missing count, unique values, "
-    "value counts, min/max/mean/median, sample rows, OR pastes a pandas filter expression expecting computed output "
-    "(e.g., `df[(df['age'] < 10957) | (df['age'] > 43830)]`) -> call query_dataset.\n"
+    "You are given recent conversation turns and a compact dataset schema card with column dtypes, min..max ranges, and unit hints.\n"
+    "- If the user asks ANY factual/numerical question about the dataset—counts, illegal/invalid/impossible values "
+    "(e.g. 'how many ages are illegal?'), ranges, outliers, negative values, duplicates, column-vs-column checks (e.g. ap_hi < ap_lo), "
+    "GROUP BY breakdowns, missing counts, unique values, min/max/mean/median, correlations, sample rows, OR pastes a pandas filter expression "
+    "expecting computed output -> call `run_sql_query` (preferred for complex logic/comparisons/unit conversions/aggregates; use table `data`) "
+    "and/or `query_dataset` (for simple filter/missing/value_counts/summary checks). Respect any UNIT HINT in the schema card (e.g. age stored in days vs years).\n"
+    "- You may call up to 2–3 read queries in one turn (e.g., one summary count query + one sample offending rows query).\n"
     "- If the user asks to test SMOTE, check imbalance, compare XGBoost/models, or audit bias -> call run_dataset_experiment.\n"
     "- If the user asks to remember, add, include, exclude, prioritize, or change anything specific to this project or notebook "
     "(e.g., 'remember recall matters most', 'add BMI feature', 'don't include testing in v3', 'use XGBoost', 'include SHAP', "

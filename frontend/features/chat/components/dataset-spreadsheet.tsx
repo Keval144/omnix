@@ -19,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Wand2,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -45,6 +46,7 @@ import {
   getMissingColumnsSummary,
   getSuggestionsForColumn,
 } from "@/features/chat/components/missing-data-suggestions";
+import { SmartCleanDialog } from "@/features/chat/components/smart-clean-dialog";
 import {
   type ActiveCell,
   cloneSnapshot,
@@ -156,6 +158,7 @@ export function DatasetSpreadsheet({
   const [isSaving, setIsSaving] = useState(false);
   const [isReverting, setIsReverting] = useState(false);
   const [isRevertDialogOpen, setIsRevertDialogOpen] = useState(false);
+  const [isSmartCleanOpen, setIsSmartCleanOpen] = useState(false);
   const [saveBanner, setSaveBanner] = useState<SaveBannerState | null>(null);
   const [columnsOpenSignal, setColumnsOpenSignal] = useState(0);
 
@@ -315,38 +318,6 @@ export function DatasetSpreadsheet({
         if (requestId === refreshCounterRef.current) {
           setGrid(data);
           hasLoadedOnceRef.current = true;
-          // Prefetch next page into memory cache so pagination feels instant.
-          if (data.page < data.total_pages) {
-            const nextPage = data.page + 1;
-            const nextCacheKey = `${projectId}::${JSON.stringify({
-              page: nextPage,
-              pageSize,
-              missingOnly: missingOnly || Boolean(missingColumn),
-              missingColumn: missingColumn ?? "",
-              searchQuery,
-              searchMode,
-              columnFilters,
-              sortBy: sortBy ?? "",
-              sortDir,
-            })}`;
-            if (!getCachedRows(nextCacheKey)) {
-              void getDatasetRows(projectId, {
-                page: nextPage,
-                pageSize,
-                missingOnly: missingOnly || Boolean(missingColumn),
-                missingColumn,
-                search: searchQuery,
-                searchMode,
-                filters: columnFilters,
-                sortBy,
-                sortDir,
-              })
-                .then((nextData) => setCachedRows(nextCacheKey, nextData))
-                .catch(() => {
-                  // Best-effort prefetch
-                });
-            }
-          }
         }
       } catch (error) {
         if (requestId === refreshCounterRef.current) {
@@ -1350,6 +1321,17 @@ export function DatasetSpreadsheet({
 
           <button
             type="button"
+            onClick={() => setIsSmartCleanOpen(true)}
+            disabled={columns.length === 0}
+            title="Audit data traps & apply previewable cleaning steps"
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Wand2 className="h-3 w-3" />
+            <span className="hidden sm:inline">Smart Clean</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleAddRow}
             disabled={columns.length === 0 || Boolean(grid?.truncated)}
             className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border bg-background px-2 text-[11px] font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
@@ -1560,9 +1542,8 @@ export function DatasetSpreadsheet({
             className="pointer-events-none absolute inset-y-0 right-0 z-30 w-6 bg-gradient-to-l from-black/10 to-transparent dark:from-black/35"
           />
         )}
-        <div
+        <section
           ref={tableContainerRef}
-          role="application"
           aria-label="Editable dataset spreadsheet"
           onKeyDown={handleGridKeyDown}
           onScroll={updateScrollEdges}
@@ -1970,7 +1951,7 @@ export function DatasetSpreadsheet({
               ))}
             </tbody>
           </table>
-        </div>
+        </section>
       </div>
 
       {/* Pagination & Shortcuts Footer */}
@@ -2005,6 +1986,7 @@ export function DatasetSpreadsheet({
             aria-label="Rows per page"
             className="h-6 rounded border bg-background px-1.5 text-[11px] outline-none"
           >
+            <option value={10}>10 / page</option>
             <option value={25}>25 / page</option>
             <option value={50}>50 / page</option>
           </select>
@@ -2078,6 +2060,33 @@ export function DatasetSpreadsheet({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <SmartCleanDialog
+        open={isSmartCleanOpen}
+        onOpenChange={setIsSmartCleanOpen}
+        projectId={projectId}
+        columns={columns}
+        onCleaned={(res) => {
+          invalidateRowsCacheForProject(projectId);
+          setPendingEdits({});
+          setDeletedRows([]);
+          setNewRows([]);
+          setUndoStack([]);
+          setRedoStack([]);
+          onDatasetMutated({
+            dataset_id: res.dataset_id,
+            project_id: res.project_id,
+            file_name: res.file_name,
+            file_size: res.file_size,
+            applied_edits: 0,
+            deleted_rows: 0,
+            added_rows: 0,
+            summary: res.summary,
+            can_revert: res.can_revert,
+          });
+          setPage(1);
+          void fetchRows({ silent: true, force: true });
+        }}
+      />
     </div>
   );
 }

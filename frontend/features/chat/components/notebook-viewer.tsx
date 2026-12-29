@@ -511,8 +511,11 @@ function NotebookCodeCell({
           </p>
         </div>
       ) : (
-        <div className="min-w-0 max-w-full overflow-x-auto px-3 py-2 text-xs [&_pre]:my-0 [&_div.relative]:my-0 [&_div.relative]:border-0 [&_div.relative]:bg-transparent [&_div.relative]:p-0 [&_button]:hidden [&_div.absolute.left-2]:hidden [&_pre.pt-6]:pt-0">
-          <MarkdownContent content={`\`\`\`python\n${code}\n\`\`\``} />
+        <div className="min-w-0 max-w-full overflow-x-auto px-3 py-2 text-xs">
+          <MarkdownContent
+            hideCodeHeader
+            content={`\`\`\`python\n${code}\n\`\`\``}
+          />
         </div>
       )}
 

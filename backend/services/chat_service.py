@@ -37,8 +37,12 @@ from services.chat_tools import (
     should_run_tool_router,
 )
 from services.dataset_query_service import (
+    build_schema_card,
+    compact_query_payload_for_storage,
+    detect_fallback_dataset_queries,
     format_dataset_query_for_prompt,
     run_dataset_query_async,
+    run_sql_query_async,
 )
 from services.experiment_service import (
     detect_requested_experiments,
@@ -153,7 +157,7 @@ class ChatService:
         )
 
         response_content, tokens_used = await self._get_dataset_context_and_generate(
-            project.project_id, content, conversation_history, earlier_summary
+            project.project_id, content, conversation_history, earlier_summary, user_id=user_id
         )
 
         total_tokens = tokens_used + summary_tokens
@@ -325,21 +329,25 @@ class ChatService:
         task_updates: dict[str, str] = {}
         removed_preferences: list[str] = []
         experiments_to_run: list[str] = []
-        dataset_query_args: dict | None = None
+        dataset_queries_to_run: list[dict] = []
+        executed_query_payloads: list[dict] = []
         notebook_action_args: dict | None = None
         assistant_metadata: dict = {}
+        schema_card = build_schema_card(dataset_summary)
 
-        # Phase 1.5: Run RAG citation search in parallel with optional LLM tool routing.
+        # Phase 1.5: Run RAG citation search in parallel with schema-aware LLM tool routing.
         # Trivial greetings skip the tool-router LLM call entirely (saves 1 API round-trip).
-        async def _maybe_route_tools() -> list[dict]:
+        async def _maybe_route_tools() -> tuple[list[dict], int]:
             if not should_run_tool_router(content):
-                return []
+                return [], 0
             try:
                 router_system = TOOL_ROUTER_SYSTEM_PROMPT
+                if schema_card:
+                    router_system = f"{router_system}\n\n{schema_card}"
                 if saved_preferences:
                     prefs_preview = "\n".join(f"- {p}" for p in saved_preferences[-10:])
                     router_system = (
-                        f"{TOOL_ROUTER_SYSTEM_PROMPT}\n\n"
+                        f"{router_system}\n\n"
                         f"Already saved preferences (do not re-save duplicates or treat them as the new request):\n"
                         f"{prefs_preview}"
                     )
@@ -352,26 +360,33 @@ class ChatService:
                     model=get_settings().iflow_chat_model,
                     timeout=10.0,
                 )
-                return tool_resp.get("tool_calls") or []
+                usage = tool_resp.get("usage") or {}
+                r_tokens = int(
+                    usage.get("total_tokens")
+                    or (int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0))
+                )
+                return tool_resp.get("tool_calls") or [], max(0, r_tokens)
             except Exception as exc:
                 logger.debug(f"Tool routing skipped for session {chat_session_id}: {exc}")
-                return []
+                return [], 0
 
-        async def _maybe_summarize_older() -> tuple[str | None, int]:
+        async def _maybe_summarize_older() -> tuple[str | None, int, bool]:
             if not pending_older_messages:
-                return earlier_summary, summary_tokens
+                return earlier_summary, summary_tokens, False
             try:
                 new_summary, extra_tokens = await summarize_messages(
                     pending_older_messages,
                     existing_summary=earlier_summary,
                     session_id=chat_session_id,
                 )
-                return new_summary or earlier_summary, extra_tokens
+                if new_summary:
+                    return new_summary, extra_tokens, True
+                return earlier_summary, extra_tokens, False
             except Exception as exc:
                 logger.debug(f"Deferred summarization failed for session {chat_session_id}: {exc}")
-                return earlier_summary, summary_tokens
+                return earlier_summary, summary_tokens, False
 
-        tool_calls, citations, (earlier_summary, summary_tokens) = await asyncio.gather(
+        (tool_calls, router_tokens), citations, (earlier_summary, summary_tokens, summary_updated) = await asyncio.gather(
             _maybe_route_tools(),
             asyncio.to_thread(search_guide_citations, content, 3),
             _maybe_summarize_older(),
@@ -380,8 +395,12 @@ class ChatService:
         for tc in tool_calls:
             tc_name = tc.get("name")
             tc_args = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
-            if tc_name == "query_dataset":
-                dataset_query_args = tc_args
+            if tc_name == "run_sql_query" and tc_args.get("sql"):
+                if len(dataset_queries_to_run) < 3:
+                    dataset_queries_to_run.append({"tool": "run_sql_query", **tc_args})
+            elif tc_name == "query_dataset":
+                if len(dataset_queries_to_run) < 3:
+                    dataset_queries_to_run.append({"tool": "query_dataset", **tc_args})
             elif tc_name == "run_dataset_experiment":
                 raw_exps = tc_args.get("experiments") or []
                 for exp in raw_exps:
@@ -426,6 +445,8 @@ class ChatService:
             task_updates = detect_fallback_project_task(content, available_cols)
         if not experiments_to_run:
             experiments_to_run = detect_requested_experiments(content)
+        if not dataset_queries_to_run and dataset_file_path and dataset_summary:
+            dataset_queries_to_run = detect_fallback_dataset_queries(content, dataset_summary)
         # Always check notebook-action fallback when the LLM didn't call propose_notebook_generation,
         # even if save_notebook_preference DID fire (e.g. "Add that to next notebook").
         if not new_preferences or notebook_action_args is None:
@@ -476,29 +497,55 @@ class ChatService:
             }
             yield f"data: {json.dumps({'type': 'preference_saved', 'preferences': new_preferences, 'removed': removed_preferences, 'all_preferences': saved_preferences})}\n\n"
 
-        # Execute query_dataset tool if requested and dataset exists.
-        if dataset_query_args is not None and dataset_file_path:
-            try:
-                query_payload = await run_dataset_query_async(
-                    file_path=dataset_file_path,
-                    file_type=dataset_file_type,
-                    operation=str(dataset_query_args.get("operation") or "count"),
-                    column=dataset_query_args.get("column"),
-                    filters=dataset_query_args.get("filters"),
-                    logic=str(dataset_query_args.get("logic") or "and"),
-                    top_n=int(dataset_query_args.get("top_n") or 10),
-                    allowed_user_id=user_id,
-                )
-                query_text = format_dataset_query_for_prompt(query_payload)
-                if query_text:
+        # Execute query_dataset / run_sql_query tools if requested and dataset exists.
+        if dataset_queries_to_run and dataset_file_path:
+            for q_args in dataset_queries_to_run[:3]:
+                try:
+                    if q_args.get("tool") == "run_sql_query" and q_args.get("sql"):
+                        query_payload = await run_sql_query_async(
+                            file_path=dataset_file_path,
+                            file_type=dataset_file_type,
+                            sql=str(q_args["sql"]),
+                            label=str(q_args["label"]) if q_args.get("label") else None,
+                            pandas_code=str(q_args["pandas_code"]) if q_args.get("pandas_code") else None,
+                            allowed_user_id=user_id,
+                        )
+                    else:
+                        try:
+                            safe_top_n = max(1, min(int(q_args.get("top_n") or 10), 20))
+                        except (TypeError, ValueError):
+                            safe_top_n = 10
+                        query_payload = await run_dataset_query_async(
+                            file_path=dataset_file_path,
+                            file_type=dataset_file_type,
+                            operation=str(q_args.get("operation") or "count"),
+                            column=q_args.get("column"),
+                            filters=q_args.get("filters"),
+                            logic=str(q_args.get("logic") or "and"),
+                            top_n=safe_top_n,
+                            allowed_user_id=user_id,
+                        )
+                    query_text = format_dataset_query_for_prompt(query_payload)
+                    if query_text:
+                        experiment_context = (
+                            f"{experiment_context}\n\n{query_text}"
+                            if experiment_context
+                            else query_text
+                        )
+                    compact = compact_query_payload_for_storage(query_payload)
+                    if compact:
+                        executed_query_payloads.append(compact)
+                        yield f"data: {json.dumps({'type': 'dataset_query_results', 'payload': compact})}\n\n"
+                except Exception as exc:
+                    err_msg = f"Dataset query execution error: {exc}"
+                    logger.warning(f"Dataset query failed for session {chat_session_id}: {exc}")
                     experiment_context = (
-                        f"{experiment_context}\n\n{query_text}"
+                        f"{experiment_context}\n\n=== DATASET QUERY ERROR ===\n{err_msg}"
                         if experiment_context
-                        else query_text
+                        else f"=== DATASET QUERY ERROR ===\n{err_msg}"
                     )
-                    yield f"data: {json.dumps({'type': 'dataset_query_results', 'payload': query_payload})}\n\n"
-            except Exception as exc:
-                logger.warning(f"Dataset query failed for session {chat_session_id}: {exc}")
+            if executed_query_payloads:
+                assistant_metadata["dataset_queries"] = executed_query_payloads
 
         # Execute run_dataset_experiment tool if requested and dataset exists.
         if experiments_to_run and dataset_file_path:
@@ -512,8 +559,14 @@ class ChatService:
                     prompt=content,
                     allowed_user_id=user_id,
                 )
-                experiment_context = format_experiments_for_prompt(exp_payload) or None
-                if experiment_context:
+                exp_text = format_experiments_for_prompt(exp_payload)
+                if exp_text:
+                    experiment_context = (
+                        f"{experiment_context}\n\n{exp_text}"
+                        if experiment_context
+                        else exp_text
+                    )
+                    assistant_metadata["experiment_results"] = exp_payload
                     yield f"data: {json.dumps({'type': 'experiment_results', 'payload': exp_payload})}\n\n"
             except Exception as exc:
                 logger.warning(f"Experiment execution failed for session {chat_session_id}: {exc}")
@@ -589,12 +642,13 @@ class ChatService:
             # Phase 3: always finalize the assistant placeholder and bill consumed tokens (including error/cancel).
             async def _finalize_stream() -> int:
                 if usage_out.get("total_tokens"):
-                    total_tokens = int(usage_out["total_tokens"]) + summary_tokens
+                    total_tokens = int(usage_out["total_tokens"]) + summary_tokens + router_tokens
                 elif usage_out.get("prompt_tokens") or usage_out.get("completion_tokens"):
                     total_tokens = (
                         int(usage_out.get("prompt_tokens", 0))
                         + int(usage_out.get("completion_tokens", 0))
                         + summary_tokens
+                        + router_tokens
                     )
                 else:
                     prompt_text = system_prompt + "\n" + "\n".join(m["content"] for m in chat_messages)
@@ -604,7 +658,7 @@ class ChatService:
                         if accumulated_content
                         else 0
                     )
-                    total_tokens = prompt_tokens + response_tokens + summary_tokens
+                    total_tokens = prompt_tokens + response_tokens + summary_tokens + router_tokens
 
                 async with SessionLocal() as write_session:
                     if total_tokens > 0:
@@ -644,7 +698,7 @@ class ChatService:
                     )
                     if persisted_session:
                         persisted_session.total_tokens_used += total_tokens
-                        if earlier_summary is not None and total_messages > cached_summary_count:
+                        if summary_updated and earlier_summary is not None and total_messages > cached_summary_count:
                             persisted_session.summary = earlier_summary
                             persisted_session.summary_message_count = max(
                                 0, total_messages - RECENT_MESSAGES_WINDOW
@@ -776,10 +830,17 @@ class ChatService:
             return existing_meta
 
     async def _get_dataset_context_and_generate(
-        self, project_id: UUID, content: str, conversation_history: list[dict], earlier_summary: str | None
+        self,
+        project_id: UUID,
+        content: str,
+        conversation_history: list[dict],
+        earlier_summary: str | None,
+        user_id: str | None = None,
     ) -> tuple[str, int]:
         dataset = await self._get_dataset_context(project_id)
-        return await self._generate_response(content, dataset, conversation_history, earlier_summary)
+        return await self._generate_response(
+            content, dataset, conversation_history, earlier_summary, user_id=user_id
+        )
 
     async def _get_dataset_context(self, project_id: UUID) -> Dataset | None:
         return await self.session.scalar(
@@ -790,12 +851,46 @@ class ChatService:
         )
 
     async def _generate_response(
-        self, prompt: str, dataset: Dataset | None, conversation_history: list[dict], earlier_summary: str | None
+        self,
+        prompt: str,
+        dataset: Dataset | None,
+        conversation_history: list[dict],
+        earlier_summary: str | None,
+        user_id: str | None = None,
     ) -> tuple[str, int]:
         try:
             context = self._build_context_from_dataset(dataset) if (dataset and dataset.summary) else None
 
             experiment_context: str | None = None
+            if dataset and dataset.file_path and dataset.summary:
+                fallback_queries = detect_fallback_dataset_queries(prompt, dataset.summary)
+                for q_args in fallback_queries[:3]:
+                    try:
+                        if q_args.get("tool") == "run_sql_query" and q_args.get("sql"):
+                            qp = await run_sql_query_async(
+                                file_path=dataset.file_path,
+                                file_type=dataset.file_type,
+                                sql=str(q_args["sql"]),
+                                label=str(q_args["label"]) if q_args.get("label") else None,
+                                pandas_code=str(q_args["pandas_code"]) if q_args.get("pandas_code") else None,
+                                allowed_user_id=user_id,
+                            )
+                        else:
+                            qp = await run_dataset_query_async(
+                                file_path=dataset.file_path,
+                                file_type=dataset.file_type,
+                                operation=str(q_args.get("operation") or "count"),
+                                column=q_args.get("column"),
+                                filters=q_args.get("filters"),
+                                logic=str(q_args.get("logic") or "and"),
+                                allowed_user_id=user_id,
+                            )
+                        qt = format_dataset_query_for_prompt(qp)
+                        if qt:
+                            experiment_context = f"{experiment_context}\n\n{qt}" if experiment_context else qt
+                    except Exception as exc:
+                        logger.warning(f"Dataset query failed during non-stream chat: {exc}")
+
             requested_experiments = detect_requested_experiments(prompt)
             if requested_experiments and dataset and dataset.file_path:
                 try:
@@ -807,7 +902,9 @@ class ChatService:
                         prompt=prompt,
                         allowed_user_id=user_id,
                     )
-                    experiment_context = format_experiments_for_prompt(exp_payload) or None
+                    exp_text = format_experiments_for_prompt(exp_payload)
+                    if exp_text:
+                        experiment_context = f"{experiment_context}\n\n{exp_text}" if experiment_context else exp_text
                 except Exception as exc:
                     logger.warning(f"Experiment execution failed during non-stream chat: {exc}")
 
@@ -865,6 +962,9 @@ class ChatService:
 
         if problem_type := summary.get("problem_type"):
             context_parts.append(f"Problem Type: {problem_type}")
+
+        if schema_card := build_schema_card(summary):
+            context_parts.append(schema_card)
 
         return "\n".join(context_parts)
 

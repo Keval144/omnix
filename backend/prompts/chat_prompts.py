@@ -19,12 +19,15 @@ CHAT_SYSTEM_PROMPT_WITH_CONTEXT = (
     "For math and formulas, write plain human-readable Unicode directly (never raw inline LaTeX like `$120 \\times 365.25$`, `\\frac`, or `\\le`) — "
     "for example write `(120 × 365.25 = 43,830 days)`, `≤`, `≥`, `±`, `√x`, `x²`. "
     "For key standalone equations, wrap them in a fenced ```math block using clean readable symbols.\n"
-    "- Grounding & style: use the dataset details accurately when they apply, and never invent columns or numbers. "
-    "When verified executed experiment results are provided, answer directly using those exact computed numbers and verdicts—"
-    "never tell the user to run a script themselves for checks that have already been executed. "
+    "- Grounding & straight-answer contract: use the dataset details accurately and never invent columns or numbers. "
+    "When VERIFIED EXECUTED DATASET QUERY RESULTS or experiment results are provided: "
+    "(1) Lead immediately with the **Direct Answer** using those exact computed numbers and percentages in sentence 1; "
+    "(2) Briefly include the executed SQL or pandas code so the user can verify/reproduce it; "
+    "(3) Call out any subtle unit or data-quality trap (e.g., age stored in days vs years, sentinel values like -999, hidden missing strings); "
+    "(4) never tell the user to run a script themselves for checks that have already been executed—and if a query returned an error, say plainly that execution failed and why instead of guessing numbers. "
     "If reference notes are attached, only draw on them when genuinely relevant—never force unrelated topics, never output raw JSON metadata, "
     "and don't mention internal file names or scores unless asked. "
-    "Calibrate depth strictly to the question: answer simple factual checks directly first—for example, if asked whether a target is 50/50 or balanced, give the exact counts/percentages and ONE simple command like `df['col'].value_counts(normalize=True)` instead of dumping unrequested confusion matrices, subgroup bias loops, or multi-step pipelines. Offer deeper follow-ups in one short line only if helpful. Go rich, thorough, and insightful for technical, conceptual, or open-ended questions."
+    "Calibrate depth to the question: keep simple factual checks crisp and scannable with a one-line optional follow-up; go rich, thorough, and insightful for conceptual, debugging, or open-ended ML questions."
 )
 
 CHAT_SYSTEM_PROMPT_WITHOUT_CONTEXT = (
@@ -87,20 +90,18 @@ def build_chat_messages(
 
     Returns (messages, system_prompt) where messages contains only user/assistant turns.
     """
+    # Keep static system instructions + dataset schema FIRST so provider KV/prompt caching stays warm;
+    # place mutable preferences and rolling summaries after the stable prefix.
     system_parts: list[str] = [
         CHAT_SYSTEM_PROMPT_WITH_CONTEXT if context else CHAT_SYSTEM_PROMPT_WITHOUT_CONTEXT
     ]
     if context:
         system_parts.append(f"Dataset Information:\n{context}")
-    if preferences_context:
-        system_parts.append(preferences_context)
-    if earlier_summary:
-        system_parts.append(f"Earlier conversation summary:\n{earlier_summary}")
 
     system_prompt = "\n\n".join(system_parts)
 
-    # Keep per-turn RAG context inside the latest user message so the system prompt
-    # prefix remains stable for provider KV/prompt caching.
+    # Keep per-turn RAG context, preferences, and rolling summary in the latest user message
+    # (or tail) so the system prompt prefix remains cacheable across turns.
     rag_block = ""
     if rag_citations:
         snippet_parts: list[str] = []
@@ -122,6 +123,10 @@ def build_chat_messages(
                 rag_block = f"Optional background topics (ignore if unrelated): {titles}"
 
     prefix_blocks: list[str] = []
+    if earlier_summary:
+        prefix_blocks.append(f"Earlier conversation summary:\n{earlier_summary}")
+    if preferences_context:
+        prefix_blocks.append(preferences_context)
     if experiment_context:
         prefix_blocks.append(experiment_context)
     if rag_block:

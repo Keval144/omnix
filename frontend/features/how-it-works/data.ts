@@ -235,7 +235,7 @@ export const TECHNICAL_DECISIONS: TechnicalDecision[] = [
     rejected: "Mandatory ChromaDB + PyTorch / embedding containers",
     pros: [
       "Zero external DB containers, GPUs, or PyTorch dependencies by default",
-      "Microsecond search latency and instant startup on 18 curated guides",
+      "Microsecond search latency and instant startup on 22 curated guides",
       "Section-level chunking + max_per_doc keeps prompts compact and diverse",
       "Optional pgvector store available behind PGVECTOR_ENABLED=true",
     ],

@@ -1,35 +1,42 @@
-Tags: deep_learning, neural_network, pytorch, mlp, resnet, transformer, adamw, cosine_annealing, amp, early_stopping, onnx, optuna
-DEEP LEARNING & NEURAL NETWORK PIPELINE GUIDE (PYTORCH-FIRST)
+Tags: deep_learning, neural_network, pytorch, mlp, resnet, ft_transformer, adamw, cosine_annealing, onecyclelr, amp, early_stopping, onnx, optuna, calibration, gradient_accumulation, ema, oom
+
+# Deep Learning & Neural Network Pipeline Guide (PyTorch-First, Production Grade)
 
 Omnix defaults to **PyTorch** (`torch`, `torch.nn`, `torch.utils.data`, `torch.amp`) for all deep learning pipelines unless a user explicitly requests another framework.
 
-1. WHEN TO USE NEURAL NETWORKS VS GBDTs
-- Tabular datasets < 5,000 rows: benchmark LightGBM / XGBoost / CatBoost first.
-- Multi-dimensional arrays/tensors, images, audio, video, text, or very large tabular datasets (>50k rows, >100 features): PyTorch neural networks excel.
-- Always compare your PyTorch model against a fast tabular baseline using identical train/val/test splits.
+## When to Use Neural Networks vs GBDTs
+- Tabular datasets `< 5,000` rows: benchmark **LightGBM / XGBoost / CatBoost** first; neural nets easily overfit small tabular data without strong regularization.
+- Multi-dimensional arrays/tensors (`.npy`/`.npz`/`.h5`), images, audio, video, raw text, or large tabular datasets (`> 50,000` rows, `> 100` features): **PyTorch** neural networks excel.
+- Always compare your neural network against a fast linear or GBDT baseline on the **exact same train/val/test split** before claiming an improvement.
 
-2. REPRODUCIBILITY & DEVICE SETUP
+## Reproducibility, Device Setup & Mixed Precision Safety
 ```python
 import random, numpy as np, torch
 
-def seed_everything(seed=42):
+def seed_everything(seed: int = 42) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 seed_everything(42)
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+device = torch.device(
+    "cuda" if torch.cuda.is_available()
+    else "mps" if hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+    else "cpu"
+)
 use_amp = device.type == "cuda"
+amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
 ```
 
-3. DATA PIPELINE (`Dataset` & `DataLoader`)
-- Standardize numeric features (`StandardScaler` / `RobustScaler`) fit strictly on the training split.
-- Cast features to `float32`; targets to `long` for `CrossEntropyLoss` or `float32` for regression / `BCEWithLogitsLoss`.
-- Use `pin_memory=True` and `num_workers=2` (or `0` in constrained notebooks) on GPU runs.
-- Wrap tensors cleanly with `TensorDataset` or a custom `torch.utils.data.Dataset`.
+## Array / Tensor Preprocessing & NaN/Inf Audit
+- Check `NaN`, `±Inf`, constant/dead channels (`std == 0`), extreme kurtosis, and float16 overflow before sending tensors to GPU.
+- Fit `StandardScaler` / `RobustScaler` / per-channel `(mean, std)` normalization **strictly on the training split**; save those statistics inside your checkpoint.
+- Cast inputs to `float32`; targets to `int64` (`torch.long`) for `CrossEntropyLoss` or `float32` for `BCEWithLogitsLoss` / `SmoothL1Loss`.
+- Keep large tensors memory-mapped (`np.load(path, mmap_mode="r")`) inside `Dataset.__getitem__` so host RAM never blows up.
 
-4. MODERN PYTORCH ARCHITECTURES
+## Modern PyTorch Architectures (TabularResNet, 1D-CNN, Transformer)
 ```python
 import torch.nn as nn
 
@@ -57,71 +64,75 @@ class TabularResNet(nn.Module):
         self.head = nn.Linear(hidden_dim, out_dim)
 
     def forward(self, x):
-        h = self.in_proj(x)
-        h = self.blocks(h)
-        return self.head(self.norm(h))
+        return self.head(self.norm(self.blocks(self.in_proj(x))))
 ```
-- For sequential / time-series data: use `nn.LSTM`, `nn.GRU`, 1D-CNN (`nn.Conv1d`), or `nn.TransformerEncoder`.
-- For NLP / multimodal: use HuggingFace `AutoModel` + PyTorch fine-tuning head (LoRA/PEFT when VRAM is limited).
+- **Sequences / time series:** `nn.Conv1d` + residual blocks, `nn.GRU` / `nn.LSTM`, or `nn.TransformerEncoder` (with causal mask when forecasting).
+- **High-dimensional tabular w/ categoricals:** **FT-Transformer** (feature tokenizer + entity embeddings + multi-head self-attention).
+- **NLP / multimodal:** HuggingFace `AutoModel` + LoRA/PEFT when VRAM is constrained.
 
-5. OPTIMIZATION, LOSSES & REGULARIZATION
-- Optimizer: `torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)` (default).
-- Scheduler: `CosineAnnealingLR` or `OneCycleLR` (or `ReduceLROnPlateau` for small runs).
-- Losses:
-  * Binary classification: `nn.BCEWithLogitsLoss(pos_weight=...)` (numerically stable; apply `torch.sigmoid` only at eval time).
-  * Multiclass classification: `nn.CrossEntropyLoss(weight=..., label_smoothing=0.05)`.
-  * Regression: `nn.SmoothL1Loss()` (Huber) or `nn.MSELoss()`.
-- Imbalanced binary tasks: Focal loss or weighted sampling via `WeightedRandomSampler`.
-- Regularization: `Dropout`, `weight_decay`, `LayerNorm`/`BatchNorm1d`, gradient clipping (`nn.utils.clip_grad_norm_(model.parameters(), 1.0)`), and early stopping restoring the best validation checkpoint.
+## Loss Functions, Optimization & Regularization Playbook
+- **Optimizer:** `AdamW(lr=3e-4..1e-3, weight_decay=1e-2)`. Exclude LayerNorm/BatchNorm and bias parameters from `weight_decay`.
+- **Schedulers:** `OneCycleLR` (fast convergence for fixed epochs) or **linear warmup (5–10%) + `CosineAnnealingLR`**.
+- **Losses:**
+  - Binary classification: `nn.BCEWithLogitsLoss(pos_weight=...)` (never put Sigmoid inside `forward()` during training).
+  - Multiclass: `nn.CrossEntropyLoss(weight=..., label_smoothing=0.05..0.1)`.
+  - Skewed/noisy regression: `nn.SmoothL1Loss(beta=1.0)` (Huber) over raw `MSELoss`.
+  - Severe imbalance: `FocalLoss` or `WeightedRandomSampler`.
+- **Stabilizers:** `clip_grad_norm_(params, 1.0)`, EMA (Exponential Moving Average) of weights for smoother validation curves, and early stopping restoring the best checkpoint.
 
-6. TRAINING LOOP WITH MIXED PRECISION (`torch.amp`) & EARLY STOPPING
+## Training Loop with AMP, Gradient Accumulation & Early Stopping
+Use `grad_accum_steps` to simulate larger effective batch sizes on limited VRAM without triggering OOM:
+
 ```python
-scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-best_val_loss = float("inf")
-patience, wait = 10, 0
+scaler = torch.amp.GradScaler("cuda", enabled=(use_amp and amp_dtype == torch.float16))
+grad_accum_steps = 2
+best_val_loss, patience, wait = float("inf"), 10, 0
 
 for epoch in range(epochs):
     model.train()
-    for xb, yb in train_loader:
-        xb, yb = xb.to(device), yb.to(device)
-        optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast("cuda", enabled=use_amp):
-            logits = model(xb)
-            loss = criterion(logits, yb)
+    optimizer.zero_grad(set_to_none=True)
+    for step, (xb, yb) in enumerate(train_loader, start=1):
+        xb, yb = xb.to(device, non_blocking=True), yb.to(device, non_blocking=True)
+        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
+            loss = criterion(model(xb), yb) / grad_accum_steps
         scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
-        nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        scaler.step(optimizer)
-        scaler.update()
+        if step % grad_accum_steps == 0 or step == len(train_loader):
+            scaler.unscale_(optimizer)
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(optimizer)
+            scaler.update()
+            optimizer.zero_grad(set_to_none=True)
     scheduler.step()
 
     model.eval()
     val_loss = 0.0
     with torch.no_grad():
         for xb, yb in val_loader:
-            xb, yb = xb.to(device), yb.to(device)
-            val_loss += criterion(model(xb), yb).item() * len(xb)
+            xb, yb = xb.to(device, non_blocking=True), yb.to(device, non_blocking=True)
+            val_loss += criterion(model(xb), yb).item() * xb.size(0)
     val_loss /= len(val_loader.dataset)
 
     if val_loss < best_val_loss:
-        best_val_loss = val_loss
-        wait = 0
-        torch.save({"model_state_dict": model.state_dict(), "epoch": epoch, "val_loss": val_loss}, "best_model.pt")
+        best_val_loss, wait = val_loss, 0
+        torch.save({"model_state_dict": model.state_dict(), "optimizer": optimizer.state_dict(), "epoch": epoch, "val_loss": val_loss}, "best_model.pt")
     else:
         wait += 1
         if wait >= patience:
-            print(f"Early stopping at epoch {epoch + 1}")
             break
 ```
 
-7. SAVING, LOADING & ONNX EXPORT
+## Debugging OOM, Divergence & Calibration (Temperature Scaling)
+- **CUDA OOM checklist:** (1) lower `batch_size` and increase `grad_accum_steps`, (2) enable `bfloat16`/`fp16` AMP, (3) enable `model.gradient_checkpointing_enable()`, (4) verify no tensor is appended to a list without `.detach().cpu()`.
+- **Loss is NaN:** check for `NaN`/`Inf` in input tensors, lower LR by 5×, switch `fp16` → `bf16` (if supported), and clip gradient norm to `1.0`.
+- **Overfitting sanity check:** overfit a single mini-batch to near-zero loss first! If the model can't memorize 1 batch, fix architecture/LR/labels before running 50 epochs.
+- **Probability calibration:** neural nets trained with label smoothing or cross-entropy are often overconfident. Fit a single scalar temperature `T` on validation logits (`logits / T`) minimizing NLL and verify **ECE (Expected Calibration Error)** & **Brier score** drop.
+
+## Saving, ONNX Export & Optuna Tuning
 ```python
-# Load best checkpoint
 ckpt = torch.load("best_model.pt", map_location=device, weights_only=True)
 model.load_state_dict(ckpt["model_state_dict"])
 model.eval()
 
-# Export to ONNX for fast browser (onnxruntime-web) or CPU inference
 dummy_x = torch.randn(1, in_features, device=device)
 torch.onnx.export(
     model, dummy_x, "model.onnx",
@@ -130,6 +141,4 @@ torch.onnx.export(
     opset_version=17,
 )
 ```
-
-8. HYPERPARAMETER TUNING
-- Use **Optuna** (`optuna.create_study(direction="minimize")`) with `MedianPruner` to tune learning rate, hidden dim, dropout, weight decay, and batch size across validation folds.
+Use **Optuna** with `MedianPruner` to search learning rate (log-uniform `1e-5` to `3e-3`), weight decay, dropout, hidden dimension, and scheduler warmup ratio across stratified folds.

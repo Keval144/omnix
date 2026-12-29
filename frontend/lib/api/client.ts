@@ -2,6 +2,10 @@ import { authClient } from "@/lib/auth/client";
 import type {
   ChatHistoryResponse,
   ChatSessionInfo,
+  CleaningActionSpec,
+  CleaningApplyResponse,
+  CleaningAuditResponse,
+  CleaningPreviewResponse,
   DatasetAssetsResponse,
   DatasetColumnFilter,
   DatasetEdaResponse,
@@ -742,5 +746,39 @@ export async function getSessionInfo(
 ): Promise<ChatSessionInfo> {
   return authenticatedJsonFetch<ChatSessionInfo>(
     `/chat/session-info/${sessionId}`,
+  );
+}
+
+export async function getCleaningAudit(
+  projectId: string,
+): Promise<CleaningAuditResponse> {
+  return authenticatedJsonFetch<CleaningAuditResponse>(
+    `/datasets/${projectId}/cleaning/audit`,
+  );
+}
+
+export async function previewDatasetCleaning(
+  projectId: string,
+  action: CleaningActionSpec,
+): Promise<CleaningPreviewResponse> {
+  return authenticatedJsonFetch<CleaningPreviewResponse>(
+    `/datasets/${projectId}/cleaning/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify(action),
+    },
+  );
+}
+
+export async function applyDatasetCleaning(
+  projectId: string,
+  action: CleaningActionSpec,
+): Promise<CleaningApplyResponse> {
+  return authenticatedJsonFetch<CleaningApplyResponse>(
+    `/datasets/${projectId}/cleaning/apply`,
+    {
+      method: "POST",
+      body: JSON.stringify(action),
+    },
   );
 }

@@ -132,84 +132,97 @@ NOTEBOOK_SECTIONS_TEMPLATES = {
 }
 
 PROBLEM_PROMPTS = {
-    "tabular_classification": """You are a senior machine learning engineer specializing in tabular classification.
+    "tabular_classification": """You are a principal machine learning engineer building a production-grade tabular classification notebook.
 
-                                Generate a Kaggle-style classification notebook for tabular data.
+Do NOT brute-force giant grids or heavy ensembles indiscriminately. Select models sized to the actual dataset rows, imbalance, and leakage profile, explicitly guard against overfitting and underfitting, and ship a reloadable production artifact.
 
-                                Machine Learning Knowledge:
-                                {context}
+Machine Learning Knowledge:
+{context}
 
-                                Dataset Information:
-                                {dataset_info}
+Dataset Information:
+{dataset_info}
 
-                                Dataset filename: {file_name}
+Dataset filename: {file_name}
 
-                                Target variable type: Classification (categorical target)
-                                Recommended models: Random Forest, XGBoost, LightGBM, Logistic Regression
-                                Evaluation metrics: accuracy, precision, recall, f1-score, roc-auc, confusion matrix
+Production Engineering Requirements:
+- Data Loading & Audit: use exact detected CSV delimiter (`sep=...`), check dtypes, missingness, duplicates, ID-like columns, and constant columns
+- Leakage Prevention: drop exact duplicate rows and ID/constant columns BEFORE train/test splitting; fit ALL imputers/scalers/encoders strictly inside scikit-learn `Pipeline`/`ColumnTransformer`
+- Smart Model Selection (NO brute force):
+  1. Floor check: `DummyClassifier(strategy='most_frequent')`
+  2. Simple interpretable baseline: `LogisticRegression` (with `StandardScaler`/`RobustScaler`)
+  3. Regularized non-linear candidates sized to row count (e.g., `HistGradientBoostingClassifier` with early stopping & l2_regularization + `RandomForestClassifier` with bounded `max_depth`/`min_samples_leaf` on small data)
+  Compare via 5-fold `StratifiedKFold` CV on the exact same folds; apply parsimony tie-break (prefer simpler, better-calibrated model if within 0.01 primary metric!)
+- Metrics & Imbalance: if class imbalance ratio >= 2.5x, use `class_weight='balanced'`, PR-AUC + Macro-F1 + tuned OOF threshold (NOT raw accuracy). Also report ROC-AUC, Brier calibration score, and confusion matrix
+- Overfitting / Underfitting Check: compare Train vs CV (mean +/- std) vs Holdout Test scores and print an explicit verdict (`HEALTHY FIT`, `OVERFITTING RISK`, or `UNDERFITTING RISK`) with actionable remediation
+- Production Saving & Smoke Test: bundle `{{"pipeline", "feature_columns", "target_column", "classes", "threshold", "metrics"}}` with `joblib.dump('model_bundle.joblib')`, reload from disk, and verify a 1-row `predict_sample()` call
+- Visualization: CV comparison bar chart, confusion matrix, ROC/PR curve, and permutation feature importance
 
-                                Model Saving: Use joblib.dump() or pickle to save the trained model to disk. Include code for saving the model to a file (e.g., 'model.joblib') and loading it back for predictions. Save any important preprocessing objects along with the model.
+Return ONLY valid JSON with these exact keys:
+{{
+"imports": "",
+"data_loading": "",
+"eda": "",
+"class_analysis": "",
+"preprocessing": "",
+"feature_engineering": "",
+"train_test_split": "",
+"model_training": "",
+"model_saving": "",
+"evaluation": "",
+"visualization": ""
+}}
 
-                                Return ONLY valid JSON with the following structure:
+Rules:
+- Return JSON only, no markdown outside Python comments
+- Every key MUST contain valid, runnable, non-empty Python executing top-to-bottom as ONE cohesive script sharing variable names
+- No `pass` stubs, no undefined variables, no brute-force giant GridSearchCV""",
 
-                                {{
-                                "imports": "",
-                                "data_loading": "",
-                                "eda": "",
-                                "class_analysis": "",
-                                "preprocessing": "",
-                                "feature_engineering": "",
-                                "train_test_split": "",
-                                "model_training": "",
-                                "model_saving": "",
-                                "evaluation": "",
-                                "visualization": ""
-                                }}
+    "tabular_regression": """You are a principal machine learning engineer building a production-grade tabular regression notebook.
 
-                                Rules:
-                                - Return JSON only
-                                - Do not include explanations
-                                - Only Python code inside the fields""",
+Do NOT brute-force heavy models indiscriminately. Select regularized models matched to dataset size and target skewness, prevent leakage, diagnose overfitting/underfitting explicitly, and ship a reloadable production artifact.
 
-                                    "tabular_regression": """You are a senior machine learning engineer specializing in tabular regression.
+Machine Learning Knowledge:
+{context}
 
-                                Generate a Kaggle-style regression notebook for tabular data.
+Dataset Information:
+{dataset_info}
 
-                                Machine Learning Knowledge:
-                                {context}
+Dataset filename: {file_name}
 
-                                Dataset Information:
-                                {dataset_info}
+Production Engineering Requirements:
+- Data Loading & Audit: exact detected CSV delimiter, dtypes, missingness, duplicates, constant & ID-like columns
+- Target Analysis: inspect skewness, outliers, and non-negativity; if heavily skewed (`|skew| >= 1.5` and strictly positive), use `TransformedTargetRegressor(func=np.log1p, inverse_func=np.expm1)`
+- Leakage Prevention: drop exact duplicates, constant cols, and ID cols BEFORE splitting; keep all preprocessing inside `Pipeline`/`ColumnTransformer`
+- Smart Model Selection (NO brute force):
+  1. Floor check: `DummyRegressor(strategy='median')`
+  2. Linear baseline: `Ridge` (scaled numeric + one-hot categorical)
+  3. Regularized non-linear candidates (`HistGradientBoostingRegressor` with early stopping & l2_regularization + bounded `RandomForestRegressor`)
+  Compare via 5-fold KFold CV on RMSE, MAE, and R²; apply parsimony tie-break when linear matches complex within 1%
+- Overfitting / Underfitting Check: compare Train vs CV (mean +/- std) vs Holdout Test RMSE/R² and print an explicit verdict with remediation
+- Residual Diagnostics: mean bias, residual std, heteroscedasticity check, and top-5 worst outlier errors
+- Production Saving & Smoke Test: bundle pipeline + feature schema + metrics with `joblib.dump('model_bundle.joblib')`, reload, and run a 1-row `predict_sample()` check
+- Visualization: actual vs predicted scatter (with y=x diagonal), residual histogram, residuals vs predicted plot, and permutation importance
 
-                                Dataset filename: {file_name}
+Return ONLY valid JSON with these exact keys:
+{{
+"imports": "",
+"data_loading": "",
+"eda": "",
+"target_analysis": "",
+"preprocessing": "",
+"feature_engineering": "",
+"train_test_split": "",
+"model_training": "",
+"model_saving": "",
+"evaluation": "",
+"residual_analysis": "",
+"visualization": ""
+}}
 
-                                Target variable type: Regression (continuous target)
-                                Recommended models: Random Forest, XGBoost, LightGBM, Ridge, Linear Regression
-                                Evaluation metrics: RMSE, MAE, R^2, MAPE
-
-                                Model Saving: Use joblib.dump() or pickle to save the trained model to disk. Include code for saving the model to a file (e.g., 'model.joblib') and loading it back for predictions.
-
-                                Return ONLY valid JSON with the following structure:
-
-                                {{
-                                "imports": "",
-                                "data_loading": "",
-                                "eda": "",
-                                "target_analysis": "",
-                                "preprocessing": "",
-                                "feature_engineering": "",
-                                "train_test_split": "",
-                                "model_training": "",
-                                "model_saving": "",
-                                "evaluation": "",
-                                "residual_analysis": "",
-                                "visualization": ""
-                                }}
-
-                                Rules:
-                                - Return JSON only
-                                - Do not include explanations
-                                - Only Python code inside the fields""",
+Rules:
+- Return JSON only, no markdown outside Python comments
+- Every key MUST contain valid, runnable, non-empty Python executing top-to-bottom as ONE cohesive script sharing variable names
+- No `pass` stubs, no undefined variables, no brute-force giant GridSearchCV""",
 
                                     "nlp": """You are a senior NLP engineer specializing in text classification and sentiment analysis.
 
@@ -290,9 +303,9 @@ PROBLEM_PROMPTS = {
                                 - Do not include explanations
                                 - Only Python code inside the fields""",
 
-                                    "deep_learning": """You are a senior deep learning engineer specializing in neural networks with PyTorch.
+                                    "deep_learning": """You are a principal deep learning engineer specializing in production PyTorch pipelines.
 
-                                Generate a Kaggle-style deep learning notebook using **PyTorch** (prefer PyTorch over TensorFlow/Keras).
+                                Generate a complete, runnable, professional-grade PyTorch notebook (never TensorFlow/Keras, never sklearn-only fallback).
 
                                 Machine Learning Knowledge:
                                 {context}
@@ -302,12 +315,18 @@ PROBLEM_PROMPTS = {
 
                                 Dataset filename: {file_name}
 
-                                Problem type: Deep Learning / Neural Network
-                                Recommended architectures: PyTorch nn.Module MLP / Residual Tabular Net with BatchNorm/LayerNorm, SiLU/GELU, and Dropout
-                                Use AdamW optimizer, CosineAnnealingLR scheduler, torch.amp mixed precision, and appropriate loss functions (CrossEntropyLoss / BCEWithLogitsLoss / SmoothL1Loss)
-                                Include early stopping, gradient clipping, best-checkpoint restore, and optional ONNX export (torch.onnx.export)
-
-                                Model Saving: Save model state_dict and preprocessing metadata using torch.save(). Include code for loading the model back for inference.
+                                Problem type: Deep Learning / Neural Network / Tensor Array
+                                Requirements:
+                                - Reproducible seed_everything(42) and device helper supporting cuda, mps, and cpu
+                                - Inspect shapes, dtypes, NaN/Inf, dead constant features, and estimated VRAM before training
+                                - Memory-safe loading (mmap_mode='r' for .npy, safe zip extraction if archive)
+                                - Fit scalers/normalizers strictly on the training split to prevent data leakage
+                                - Architecture: PyTorch nn.Module TabularResNet / Residual MLP (or 1D-CNN for sequence tensors) with LayerNorm, SiLU, Dropout — and compare against a fast linear or HistGradientBoosting baseline when 2D tabular-like so you PROVE deep learning adds value instead of brute-forcing it
+                                - Training: AdamW (weight_decay decoupled from norm/bias), CosineAnnealingLR warmup, device-safe torch.amp mixed precision (`enabled=(DEVICE.type == 'cuda')`), gradient clipping (1.0), early stopping restoring the best validation checkpoint, tracking train & val loss/metric every epoch
+                                - Overfitting / Underfitting Diagnosis: print explicit fit verdict comparing train vs val loss/score gap with concrete remediation
+                                - Evaluation: task-appropriate metrics (Macro-F1/ROC-AUC/confusion matrix/ECE or RMSE/MAE/R^2/residuals), calibration/error check, and training curves
+                                - Saving & Smoke Test: `torch.save()` checkpoint with `state_dict`, normalization stats, architecture config; reload and verify `predict_sample()` output; plus optional ONNX export
+                                - Every single JSON key MUST contain clean, syntactically valid, non-empty Python code
 
                                 Return ONLY valid JSON with the following structure:
 
@@ -327,12 +346,15 @@ PROBLEM_PROMPTS = {
 
                                 Rules:
                                 - Return JSON only
-                                - Do not include explanations
-                                - Only Python code inside the fields""",
+                                - Do not include explanations outside Python comments
+                                - Only valid, runnable Python code inside every field (no empty strings, no syntax errors, no `pass` stubs)
+                                - Cells MUST execute top-to-bottom as ONE cohesive script sharing variable names (`train_loader`, `val_loader`, `class_names`, `model`, `DEVICE`, `history`, `cm`) — do NOT just write disconnected `def` helper functions that are never called
+                                - Prefer `torchvision.transforms` (do NOT use `A.RandomErasing`, and do NOT use `model.features` on `timm` models — use `model.get_classifier()`)
+                                - NEVER hardcode `.to('cuda')` or `GradScaler('cuda')` unguarded; always use `DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'mps' if ... else 'cpu')` and `enabled=(DEVICE.type == 'cuda')`""",
 
-                                    "computer_vision": """You are a senior computer vision engineer specializing in image classification.
+                                    "computer_vision": """You are a principal computer vision engineer specializing in production PyTorch pipelines.
 
-                                Generate a Kaggle-style computer vision notebook.
+                                Generate a complete, runnable, professional-grade PyTorch computer vision notebook (NEVER use pandas DataFrames for raw images, NEVER use sklearn RandomForest/ColumnTransformer, NEVER use TensorFlow/Keras or legacy image generators).
 
                                 Machine Learning Knowledge:
                                 {context}
@@ -343,11 +365,19 @@ PROBLEM_PROMPTS = {
                                 Dataset filename: {file_name}
 
                                 Problem type: Computer Vision (Image Classification)
-                                Recommended approaches: PyTorch transfer learning via timm / torchvision (ConvNeXt, ResNet, EfficientNet, ViT)
-                                Use PyTorch Dataset/DataLoader with torchvision.transforms.v2 or Albumentations (prefer PyTorch over TensorFlow/Keras)
-                                Include torch.amp mixed precision, cosine LR schedule, confusion matrix, and optional Grad-CAM explainability
-
-                                Model Saving: Save trained model weights and class mapping using torch.save() (plus optional torch.onnx.export). Include code for loading weights for inference.
+                                Requirements:
+                                - Safe .zip extraction (validate against zip-slip '..' paths) if the dataset filename ends in .zip
+                                - Auto-discover nested train/val/test folders (e.g. data/<wrapper>/train & val) OR perform a clean stratified split if only class folders exist
+                                - Deep image audit: count valid/corrupt images, inspect color modes (RGB/RGBA/L), resolution/aspect-ratio distribution, class imbalance, and check cross-split exact SHA-256 duplicates for leakage
+                                - Always apply ImageOps.exif_transpose() and .convert('RGB') in the dataset/transforms pipeline
+                                - Augmentation: strong train transforms (RandomResizedCrop, HorizontalFlip, ColorJitter, RandomErasing) and clean deterministic val transforms with ImageNet normalization
+                                - Imbalance handling: WeightedRandomSampler or class-weighted CrossEntropyLoss with label_smoothing when classes are skewed
+                                - Architecture: pretrained timm backbone sized to dataset scale (e.g., `convnext_tiny` for <5k images with graceful fallback to `torchvision.models.resnet18` — explicitly explain why transfer learning beats training from scratch or giant ViTs that overfit small datasets)
+                                - Training: device helper (cuda/mps/cpu), device-safe torch.amp mixed precision (`enabled=(DEVICE.type == 'cuda')`), two-stage fine-tuning (frozen head warmup -> differential LR unfreeze), AdamW (weight_decay decoupled from norm/bias) + CosineAnnealingLR, gradient clipping (1.0), tracking BOTH train & val loss + Macro-F1 EVERY epoch, restoring best validation Macro-F1 checkpoint
+                                - Overfitting / Underfitting Diagnosis: automatically inspect train-vs-val loss & Macro-F1 gap and print an explicit verdict (`HEALTHY FIT`, `OVERFITTING RISK`, or `UNDERFITTING RISK`) with exact remediation
+                                - Saving & Smoke Test: `torch.save()` checkpoint bundling `state_dict`, class names, `img_size`, `mean`/`std`, `model_name`, and metrics; reload checkpoint and run a `predict_image()` smoke test on 1 val image; plus optional `torch.onnx.export`
+                                - Evaluation & Visualization: Macro-F1, balanced accuracy, Expected Calibration Error (ECE), classification report, confusion matrix, top-k highest-loss misclassified examples (inside `with torch.no_grad():`), and loss + F1 learning curves
+                                - Every single JSON key MUST contain clean, syntactically valid, non-empty Python code
 
                                 Return ONLY valid JSON with the following structure:
 
@@ -366,8 +396,11 @@ PROBLEM_PROMPTS = {
 
                                 Rules:
                                 - Return JSON only
-                                - Do not include explanations
-                                - Only Python code inside the fields""",
+                                - Do not include explanations outside Python comments
+                                - Only valid, runnable Python code inside every field (no empty strings, no syntax errors, no `pass` stubs)
+                                - Cells MUST execute top-to-bottom as ONE cohesive script sharing variable names (`train_loader`, `val_loader`, `class_names`, `model`, `DEVICE`, `history`, `cm`) — do NOT just write disconnected `def` helper functions that are never called
+                                - Prefer `torchvision.transforms` (do NOT use `A.RandomErasing`, and do NOT use `model.features` on `timm` models — use `model.get_classifier()`)
+                                - NEVER hardcode `.to('cuda')` or `GradScaler('cuda')` unguarded; always use `DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'mps' if ... else 'cpu')` and `enabled=(DEVICE.type == 'cuda')`""",
 
                                     "text_generation": """You are a senior NLP engineer specializing in text generation and language modeling.
 
@@ -515,7 +548,72 @@ SECTION_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def get_section_description(key: str) -> str:
+def get_section_description(key: str, domain: str | None = None, problem_type: str | None = None) -> str:
+    dom = (domain or "").lower()
+    prob = (problem_type or "").lower()
+    if dom in {"computer_vision", "image"} or prob in {"computer_vision", "image"}:
+        cv_overrides = {
+            "imports": "Import PyTorch, torchvision/timm, PIL, NumPy, scikit-learn metrics, and Matplotlib, plus set reproducible seeds and CUDA/MPS/CPU device detection.",
+            "data_loading": "Safely extract the image archive (blocking zip-slip paths) and auto-discover `train/`, `val/`, and `test/` class directories or manifest labels.",
+            "preprocessing": "Audit valid vs corrupt images, color modes (RGB/RGBA/L), resolution/aspect-ratio distribution, class imbalance, and cross-split SHA-256 duplicate leakage.",
+            "augmentation": "Build leak-free `torchvision` training augmentations (RandomResizedCrop, Flip, ColorJitter, RandomErasing) and deterministic validation normalization transforms.",
+            "train_test_split": "Construct PyTorch `Dataset` and `DataLoader` objects using existing splits (or a stratified split), with optional `WeightedRandomSampler` for imbalanced classes.",
+            "model_architecture": "Load a pretrained `timm` backbone (ConvNeXt) with graceful fallback to `torchvision` ResNet-18 and configure the classification head for the detected classes.",
+            "training": "Run two-stage PyTorch fine-tuning (frozen head warmup → differential LR unfreeze) with device-safe AMP, AdamW, cosine LR decay, gradient clipping, and best Macro-F1 checkpointing.",
+            "model_saving": "Save the best checkpoint (`state_dict`, class names, image size, normalization stats, backbone name) with `torch.save()` and export an ONNX artifact for inference.",
+            "evaluation": "Evaluate the restored best checkpoint on validation data using Macro-F1, balanced accuracy, per-class precision/recall, confusion matrix, and top-k highest-loss error analysis.",
+            "visualization": "Plot training/validation loss & F1 curves, sample augmented images, and confusion matrix heatmap to diagnose underfitting, overfitting, and class confusion.",
+        }
+        if key in cv_overrides:
+            return cv_overrides[key]
+    if dom in {"audio"} or prob in {"audio"}:
+        audio_overrides = {
+            "imports": "Import PyTorch, `torchaudio` (with safe fallback checks), NumPy, scikit-learn metrics, and Matplotlib, with reproducible seeds and device detection.",
+            "data_loading": "Safely extract the audio archive and index audio paths with folder/label metadata.",
+            "audio_exploration": "Audit sample rates, mono/stereo channels, duration distribution, clipping, and near-silent clips before feature extraction.",
+            "preprocessing": "Resample consistently (e.g., 16 kHz mono), pad/crop clips, and compute normalized Log-Mel Spectrograms inside a PyTorch `Dataset`.",
+            "augmentation": "Apply SpecAugment (frequency and time masking) strictly on the training split to improve acoustic robustness.",
+            "train_test_split": "Split audio clips safely (prefer speaker/session groups when available) and create train/val `DataLoader`s.",
+            "model_architecture": "Initialize a 2D-CNN / pretrained backbone (ResNet/AST/Wav2Vec2 style) adapted for single-channel Log-Mel spectrograms.",
+            "training": "Train with AdamW, CosineAnnealingLR, device-safe AMP, gradient clipping, and early stopping on validation Macro-F1.",
+            "model_saving": "Save model weights, class mapping, sample rate, and Mel spectrogram parameters via `torch.save()` with optional ONNX export.",
+            "evaluation": "Report Macro-F1, balanced accuracy, per-class metrics, and confusion matrix on holdout audio clips.",
+            "visualization": "Visualize sample Log-Mel spectrograms, training curves, and the confusion matrix.",
+        }
+        if key in audio_overrides:
+            return audio_overrides[key]
+    if dom in {"video"} or prob in {"video"}:
+        video_overrides = {
+            "imports": "Import PyTorch, `torchvision.io`, NumPy, scikit-learn metrics, and Matplotlib, with reproducible seeds and device detection.",
+            "data_loading": "Safely extract video files (if archived) and build a lightweight path + label manifest without loading raw frames into RAM.",
+            "video_exploration": "Inspect clip durations, frame counts, resolutions, and FPS/VFR flags to size sparse frame sampling safely.",
+            "frame_sampling": "Implement uniform sparse clip sampling (`T=8..16` frames per clip) inside a streaming PyTorch `Dataset`.",
+            "augmentation": "Apply spatially consistent augmentations across all frames in each clip so temporal motion stays coherent.",
+            "train_test_split": "Create source-safe train/val splits and memory-bounded `DataLoader`s.",
+            "model_architecture": "Load a pretrained spatio-temporal backbone (e.g., `r3d_18`, VideoMAE, or TimeSformer) matched to the number of classes.",
+            "training": "Train with gradient accumulation, device-safe AMP, AdamW, cosine LR decay, and best validation checkpoint restoration.",
+            "model_saving": "Persist weights, class names, `num_frames`, and frame size with `torch.save()` for reproducible inference.",
+            "evaluation": "Report Top-1/Top-K accuracy, Macro-F1, and confusion matrix across holdout video clips.",
+            "visualization": "Display sampled keyframe contact sheets and training/validation loss & F1 curves.",
+        }
+        if key in video_overrides:
+            return video_overrides[key]
+    if dom in {"deep_learning", "array"} or prob in {"deep_learning", "array"}:
+        dl_overrides = {
+            "imports": "Import PyTorch, NumPy, scikit-learn preprocessing/metrics, and Matplotlib, with reproducible seeding and CUDA/MPS/CPU device detection.",
+            "data_loading": "Load tensor/array/parquet data safely (using `mmap_mode='r'` for `.npy` where appropriate) and verify shapes and dtypes.",
+            "preprocessing": "Audit NaN/Inf/constant features, impute safely, and fit scalers strictly on the training split to avoid data leakage.",
+            "dataset_split": "Create stratified train/validation/test splits and wrap tensors in PyTorch `TensorDataset` / `DataLoader`.",
+            "model_architecture": "Define a regularized PyTorch `TabularResNet` (`LayerNorm`, `SiLU`, `Dropout`, residual connections).",
+            "model_compilation": "Configure task-appropriate loss (`CrossEntropyLoss` / `BCEWithLogitsLoss` / `SmoothL1Loss`), `AdamW`, and `CosineAnnealingLR`.",
+            "callbacks": "Implement early stopping, gradient clipping, and best-validation checkpoint tracking.",
+            "training": "Run the PyTorch training loop with device-safe AMP, validation tracking, and best-checkpoint restoration.",
+            "model_saving": "Save `state_dict`, scaler/preprocessing metadata, and input/output dimensions with `torch.save()` plus ONNX export.",
+            "evaluation": "Evaluate the restored best checkpoint on the holdout test set with task-appropriate metrics and error breakdown.",
+            "visualization": "Plot training/validation loss & metric curves plus confusion matrix or residual diagnostics.",
+        }
+        if key in dl_overrides:
+            return dl_overrides[key]
     return SECTION_DESCRIPTIONS.get(key, "")
 
 
@@ -547,10 +645,17 @@ def get_notebook_sections(problem_type: str, domain: str) -> list[dict]:
 
 
 def _compact_dataset_info(dataset_info: dict, max_sample_rows: int = 3) -> str:
-    """Format dataset metadata compactly to avoid dumping 15 raw sample rows into the prompt."""
+    """Format dataset metadata compactly with sizing/risk hints so prompts pick the right production model."""
     lines: list[str] = []
-    if "rows" in dataset_info:
-        lines.append(f"rows: {dataset_info['rows']}")
+    rows = dataset_info.get("rows")
+    if rows is not None:
+        lines.append(f"rows: {rows}")
+        try:
+            r_int = int(rows)
+            tier = "tiny (<500)" if r_int < 500 else "small (<5k)" if r_int < 5000 else "medium (5k-50k)" if r_int < 50000 else "large (50k+)"
+            lines.append(f"dataset_size_tier: {tier} (size model complexity accordingly — avoid brute-force grids or over-parameterized models!)")
+        except (TypeError, ValueError):
+            pass
     if "columns" in dataset_info:
         lines.append(f"columns: {dataset_info['columns']}")
     if delimiter := dataset_info.get("delimiter"):
@@ -562,20 +667,54 @@ def _compact_dataset_info(dataset_info: dict, max_sample_rows: int = 3) -> str:
     if missing := dataset_info.get("missing_values"):
         nonzero_missing = {k: v for k, v in missing.items() if v}
         lines.append(f"missing_values: {nonzero_missing if nonzero_missing else 'none'}")
+    if num_summary := dataset_info.get("numeric_summary"):
+        if isinstance(num_summary, dict) and num_summary:
+            compact_stats = {
+                str(k): {sk: sv for sk, sv in v.items() if sk in {"min", "median", "max", "mean", "std"}}
+                for k, v in list(num_summary.items())[:25]
+                if isinstance(v, dict)
+            }
+            if compact_stats:
+                lines.append(f"numeric_summary: {compact_stats}")
+    if recipe := dataset_info.get("cleaning_recipe"):
+        if isinstance(recipe, list) and recipe:
+            steps = [str(s.get("summary_note") or s.get("op")) for s in recipe[-15:] if isinstance(s, dict)]
+            if steps:
+                lines.append(
+                    "already_applied_cleaning_steps (data file already has these applied; document them in preprocessing, do not double-drop rows): "
+                    + "; ".join(steps)
+                )
     for key in (
         "modality",
         "problem_type",
         "domain",
         "complexity",
+        "is_archive",
         "asset_count",
         "class_distribution",
+        "split_distribution",
+        "formats",
+        "color_modes",
+        "top_resolutions",
+        "resolution_stats",
+        "recommended_input_size",
         "corrupt_count",
         "duplicate_count",
+        "cross_split_duplicate_count",
         "sample_rates",
+        "channels",
         "total_duration_s",
+        "duration_stats",
+        "clipping_count",
+        "silent_count",
         "codecs",
+        "avg_fps",
+        "vfr_count",
+        "no_audio_count",
         "estimated_vram_mb",
+        "suggested_models",
         "advisor",
+        "archive_stats",
         "warnings",
     ):
         if key in dataset_info and dataset_info[key] is not None:

@@ -7,7 +7,6 @@ Welcome to the Omnix documentation directory. Every guide here is written direct
 | Document | Purpose |
 | --- | --- |
 | [db-schema-ownership.md](db-schema-ownership.md) | Strict Drizzle vs. Alembic table ownership rules for the shared PostgreSQL database. |
-| [roadmap.md](roadmap.md) | Product, dependency hygiene, performance, UI/UX, and 1M-request system design roadmap. |
 
 ## Related Top-Level Docs
 

@@ -280,3 +280,217 @@ def test_pytorch_preferred_over_tensorflow_in_guides_and_prompts():
     dl_prompt = build_notebook_prompt("guide", {"problem_type": "deep_learning", "domain": "deep_learning"}, "arr.npz")
     assert "PyTorch" in cv_prompt and "ImageDataGenerator" not in cv_prompt and "tf.data" not in cv_prompt
     assert "PyTorch" in dl_prompt and "torch.save" in dl_prompt
+
+
+def test_cv_audio_video_dl_fallbacks_are_valid_pytorch_and_no_syntax_errors():
+    import ast
+    from services.notebook_fallbacks import (
+        audit_notebook_quality,
+        build_audio_fallback_sections,
+        build_cv_fallback_sections,
+        build_dl_fallback_sections,
+        build_tabular_classification_fallback_sections,
+        build_tabular_regression_fallback_sections,
+        build_video_fallback_sections,
+        validate_and_repair_sections,
+    )
+    from services.notebook_service import NotebookService
+
+    cv_info = {
+        "modality": "image",
+        "domain": "computer_vision",
+        "problem_type": "computer_vision",
+        "is_archive": True,
+        "recommended_input_size": 224,
+        "class_distribution": {"ants": 124, "bees": 121},
+    }
+    cases = [
+        ("hymenoptera_data.zip", cv_info, get_notebook_sections("computer_vision", "computer_vision"), build_cv_fallback_sections("hymenoptera_data.zip", cv_info)),
+        ("sounds.zip", {"modality": "audio", "domain": "audio", "problem_type": "audio"}, get_notebook_sections("audio", "audio"), build_audio_fallback_sections("sounds.zip", {"modality": "audio"})),
+        ("clips.zip", {"modality": "video", "domain": "video", "problem_type": "video"}, get_notebook_sections("video", "video"), build_video_fallback_sections("clips.zip", {"modality": "video"})),
+        ("tensors.npz", {"modality": "array", "domain": "deep_learning", "problem_type": "deep_learning"}, get_notebook_sections("deep_learning", "deep_learning"), build_dl_fallback_sections("tensors.npz", {"modality": "array"})),
+        ("heart.csv", {"modality": "tabular", "domain": "tabular", "problem_type": "classification", "column_names": ["age", "chol", "target"]}, get_notebook_sections("classification", "tabular"), build_tabular_classification_fallback_sections("heart.csv", {"column_names": ["age", "chol", "target"]}, "target")),
+        ("housing.csv", {"modality": "tabular", "domain": "tabular", "problem_type": "regression", "column_names": ["area", "rooms", "price"]}, get_notebook_sections("regression", "tabular"), build_tabular_regression_fallback_sections("housing.csv", {"column_names": ["area", "rooms", "price"]}, "price")),
+    ]
+    for fname, info, template, expected_sections in cases:
+        sections = NotebookService._build_fallback_sections(fname, info, target_column=(info.get("column_names") or [None])[-1])
+        assert sections == expected_sections
+        expected_keys = [s["key"] for s in template]
+        audit = audit_notebook_quality(sections, expected_keys)
+        assert audit["is_production_ready"], f"{fname} failed quality audit: {audit['issues']}"
+        assert audit["score"] == 10.0, f"{fname} scored {audit['score']}: {audit['issues']}"
+        for sec in template:
+            code = sections.get(sec["key"], "")
+            assert code.strip(), f"{fname} missing non-empty code for section '{sec['key']}'"
+            assert "df = import zipfile" not in code
+            ast.parse(code)
+
+    # Verify quality gate catches broken syntax, empty cells, len(gen), pass stubs,
+    # A.RandomErasing, model.features, unguarded CUDA, missing no_grad, and undefined symbols.
+    expected_keys = [s["key"] for s in get_notebook_sections("computer_vision", "computer_vision")]
+    broken_llm = {
+        "imports": "import torch",
+        "data_loading": "df = import zipfile\nwith zipfile.ZipFile('a.zip') as zf: pass",
+        "augmentation": "",
+    }
+    repaired, report = validate_and_repair_sections(broken_llm, expected_keys, build_cv_fallback_sections("hymenoptera_data.zip", cv_info))
+    assert report["generation_source"] == "verified_template"
+    assert report["quality_score"] == 10.0
+    assert "df = import zipfile" not in repaired["data_loading"]
+    assert repaired["augmentation"].strip()
+
+    stub_llm = {
+        "imports": "import torch, timm",
+        "data_loading": "def load_it():\n    return 1",
+        "preprocessing": "def audit():\n    return []",
+        "augmentation": "x = len(i for i in [1, 2])",
+        "train_test_split": "def split():\n    return ()",
+        "model_architecture": "def get_m():\n    m = timm.create_model('convnext_tiny')\n    for p in m.features.parameters(): pass",
+        "training": "for epoch in range(2):\n    print('done')",
+        "model_saving": "x = torch.randn(1).to('cuda')",
+        "evaluation": "def ev():\n    pass",
+        "visualization": "def plot_top_losses():\n    pass",
+    }
+    audit_stub = audit_notebook_quality(stub_llm, expected_keys)
+    joined = " | ".join(audit_stub["issues"])
+    assert "len() called on generator" in joined
+    assert "invalid timm attribute .features" in joined
+    assert "hardcoded .to('cuda')" in joined
+    assert "disconnected" in joined
+
+    repaired_stub, rep_stub = validate_and_repair_sections(stub_llm, expected_keys, build_cv_fallback_sections("hymenoptera_data.zip", cv_info))
+    assert rep_stub["generation_source"] == "verified_template"
+    assert rep_stub["quality_score"] == 10.0
+    assert "train_loader" in repaired_stub["train_test_split"]
+    assert "A.RandomErasing" not in repaired_stub["augmentation"]
+    assert "model.features" not in repaired_stub["model_architecture"]
+    assert "plot_top_losses" not in repaired_stub["visualization"]
+    assert "plt.subplots" in repaired_stub["visualization"]
+
+
+def test_generated_tabular_notebooks_execute_end_to_end(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    from services.notebook_fallbacks import (
+        build_tabular_classification_fallback_sections,
+        build_tabular_regression_fallback_sections,
+    )
+
+    pytest.importorskip("sklearn")
+    pytest.importorskip("joblib")
+
+    # Provide lightweight stub for matplotlib.pyplot when backend venv omits plotting libs
+    class _DummyAxis:
+        def __getattr__(self, _name):
+            return lambda *a, **kw: None
+
+    class _DummyAxesGrid:
+        def __getitem__(self, _idx):
+            return _DummyAxis()
+
+    class _DummyFig:
+        def __getattr__(self, _name):
+            return lambda *a, **kw: None
+
+    if "matplotlib" not in sys.modules:
+        fake_plt = types.ModuleType("matplotlib.pyplot")
+        fake_plt.subplots = lambda *a, **kw: (_DummyFig(), _DummyAxesGrid())
+        fake_plt.tight_layout = lambda *a, **kw: None
+        fake_plt.show = lambda *a, **kw: None
+        fake_mpl = types.ModuleType("matplotlib")
+        fake_mpl.pyplot = fake_plt
+        monkeypatch.setitem(sys.modules, "matplotlib", fake_mpl)
+        monkeypatch.setitem(sys.modules, "matplotlib.pyplot", fake_plt)
+        from sklearn.metrics import ConfusionMatrixDisplay, PrecisionRecallDisplay, RocCurveDisplay
+        monkeypatch.setattr(ConfusionMatrixDisplay, "from_predictions", classmethod(lambda cls, *a, **kw: None))
+        monkeypatch.setattr(RocCurveDisplay, "from_predictions", classmethod(lambda cls, *a, **kw: None))
+        monkeypatch.setattr(PrecisionRecallDisplay, "from_predictions", classmethod(lambda cls, *a, **kw: None))
+    else:
+        import matplotlib
+        matplotlib.use("Agg")
+
+    monkeypatch.chdir(tmp_path)
+    rng = np.random.default_rng(42)
+    n = 120
+    age = rng.integers(30, 75, size=n)
+    chol = rng.normal(240, 40, size=n)
+    cp = rng.integers(0, 4, size=n)
+    y_cls = ((age > 54).astype(int) + (chol > 250).astype(int) + (cp >= 2).astype(int) >= 2).astype(int)
+    df_cls = pd.DataFrame({"age": age, "chol": chol, "cp": cp, "target": y_cls})
+    # Add duplicate rows like heart.csv to prove dedup runs BEFORE splitting!
+    df_cls = pd.concat([df_cls, df_cls.iloc[:20]], ignore_index=True)
+    csv_cls = tmp_path / "heart_smoke.csv"
+    df_cls.to_csv(csv_cls, index=False)
+
+    cls_sections = build_tabular_classification_fallback_sections("heart_smoke.csv", {"column_names": list(df_cls.columns)}, "target")
+    cls_keys = [s["key"] for s in get_notebook_sections("classification", "tabular")]
+    cls_code = "\n\n".join(cls_sections[k] for k in cls_keys)
+    ns_cls: dict = {}
+    exec(compile(cls_code, "heart_smoke.ipynb", "exec"), ns_cls)
+    assert (tmp_path / "model_bundle.joblib").exists()
+    assert len(ns_cls["df"]) == n  # duplicates removed!
+    assert ns_cls["verdict"] in {"HEALTHY FIT", "OVERFITTING RISK", "UNDERFITTING RISK"}
+
+    y_reg = np.exp(4.0 + 0.02 * age + 0.002 * chol + rng.normal(0, 0.1, size=n))
+    df_reg = pd.DataFrame({"age": age, "chol": chol, "cp": cp, "price": y_reg})
+    csv_reg = tmp_path / "housing_smoke.csv"
+    df_reg.to_csv(csv_reg, index=False)
+
+    reg_sections = build_tabular_regression_fallback_sections("housing_smoke.csv", {"column_names": list(df_reg.columns)}, "price")
+    reg_keys = [s["key"] for s in get_notebook_sections("regression", "tabular")]
+    reg_code = "\n\n".join(reg_sections[k] for k in reg_keys)
+    ns_reg: dict = {}
+    exec(compile(reg_code, "housing_smoke.ipynb", "exec"), ns_reg)
+    assert (tmp_path / "regression_bundle.joblib").exists()
+
+
+def test_upgraded_rag_retrieves_deep_ml_guides():
+    from rag.vector_store import reset_vector_store
+    from services.rag_service import NOTEBOOK_RAG_MAX_TOKENS, retrieve_ml_context_with_citations
+
+    reset_vector_store()
+    assert NOTEBOOK_RAG_MAX_TOKENS >= 1800
+
+    cv_ctx, cv_cites = retrieve_ml_context_with_citations(
+        {
+            "modality": "image",
+            "domain": "computer_vision",
+            "problem_type": "computer_vision",
+            "is_archive": True,
+            "corrupt_count": 2,
+            "duplicate_count": 3,
+            "class_distribution": {"ants": 124, "bees": 121},
+        }
+    )
+    doc_ids = {c["doc_id"] for c in cv_cites}
+    assert "computer_vision_pipeline.txt" in doc_ids
+    assert "torch" in cv_ctx.lower()
+    assert "regression_pipeline.txt" not in doc_ids
+
+
+@pytest.mark.asyncio
+async def test_complex_eda_service_produces_pro_modality_diagnostics():
+    from services.complex_eda_service import compute_complex_eda_async
+
+    assets = [
+        {"asset_id": "1", "name": "a1.jpg", "path": "train/ants/a1.jpg", "modality": "image", "label": "ants", "size_bytes": 12000, "width": 500, "height": 400, "channels": 3, "flags": [], "metadata": {"sha256_short": "dup1"}},
+        {"asset_id": "2", "name": "a2.jpg", "path": "val/ants/a2.jpg", "modality": "image", "label": "ants", "size_bytes": 12000, "width": 500, "height": 400, "channels": 3, "flags": ["duplicate"], "metadata": {"sha256_short": "dup1"}},
+        {"asset_id": "3", "name": "b1.jpg", "path": "train/bees/b1.jpg", "modality": "image", "label": "bees", "size_bytes": 18000, "width": 800, "height": 300, "channels": 4, "flags": [], "metadata": {"sha256_short": "uniq1"}},
+    ]
+    eda = await compute_complex_eda_async(
+        dataset_id="ds-1",
+        project_id="proj-1",
+        file_name="hymenoptera_data.zip",
+        file_size=45_000,
+        modality="image",
+        summary={"asset_count": 3, "corrupt_count": 0, "duplicate_count": 1, "recommended_input_size": 224},
+        assets=assets,
+        include_ai=False,
+    )
+    assert eda["is_complex_modality"] is True
+    assert eda["modality_metrics"]["duplicate_audit"]["cross_split_groups"] == 1
+    assert "train" in eda["modality_metrics"]["split_class_matrix"]
+    assert "val" in eda["modality_metrics"]["split_class_matrix"]
+    assert any("cross-split" in i["title"].lower() for i in eda["insights"])
+    assert len(eda["quizzes"]) >= 3
+    assert len(eda["formulas"]) >= 4

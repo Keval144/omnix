@@ -64,6 +64,7 @@ export function ChatArea({
   historyError,
   onRetryHistory,
   hasMore,
+  onLoadMore,
   messages,
   hasDataset,
   scrollContainerRef,
@@ -75,6 +76,7 @@ export function ChatArea({
   onRetry,
   onEditMessage,
   onGenerateNotebookAction,
+  onInspectDatasetColumn,
   columns,
   columnTypes,
   queuedPrompts,
@@ -90,6 +92,7 @@ export function ChatArea({
   historyError?: string | null;
   onRetryHistory?: () => void;
   hasMore: boolean;
+  onLoadMore?: (count: number) => void;
   messages: Message[];
   hasDataset: boolean;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
@@ -101,6 +104,7 @@ export function ChatArea({
   onRetry?: (messageId: string) => void;
   onEditMessage?: (content: string) => void;
   onGenerateNotebookAction?: (action: NotebookAction) => void;
+  onInspectDatasetColumn?: (column?: string | null) => void;
   columns?: string[];
   columnTypes?: Record<string, string>;
   queuedPrompts?: string[];
@@ -326,8 +330,7 @@ export function ChatArea({
       >
         <div
           role="log"
-          aria-live="polite"
-          aria-relevant="additions"
+          aria-live="off"
           aria-label="AI conversation messages"
           className="mx-auto flex w-full max-w-3xl flex-col gap-7 pb-4"
         >
@@ -360,8 +363,33 @@ export function ChatArea({
             />
           ) : (
             <>
-              {isLoadingHistory && hasMore && (
-                <LoadingSpinner size="sm" text="Loading older messages..." />
+              {hasMore && onLoadMore && (
+                <div className="flex flex-wrap items-center justify-center gap-2 py-1">
+                  {isLoadingHistory ? (
+                    <LoadingSpinner
+                      size="sm"
+                      text="Loading older messages..."
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onLoadMore(10)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-[11px] font-medium text-foreground shadow-2xs transition-colors hover:bg-muted"
+                      >
+                        <ChevronUp className="h-3 w-3" />
+                        Load previous 10
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onLoadMore(25)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        Load 25
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
               {visibleMessages.map((message) => (
                 <ChatMessage
@@ -370,6 +398,8 @@ export function ChatArea({
                   onRetry={onRetry}
                   onEditMessage={onEditMessage}
                   onGenerateNotebookAction={onGenerateNotebookAction}
+                  onInspectDatasetColumn={onInspectDatasetColumn}
+                  onFollowUpClick={onSuggestionClick}
                   userImage={userImage}
                   userLabel={userLabel}
                   isSearchMatch={matchedIdSet.has(message.message_id)}

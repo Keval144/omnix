@@ -85,8 +85,11 @@ function SharedCodeCell({ code, index }: { code: string; index: number }) {
           )}
         </button>
       </div>
-      <div className="px-3 py-2 text-xs [&_pre]:my-0 [&_div.relative]:my-0 [&_div.relative]:border-0 [&_div.relative]:bg-transparent [&_div.relative]:p-0 [&_button]:hidden [&_div.absolute.left-2]:hidden [&_pre.pt-6]:pt-0">
-        <MarkdownContent content={`\`\`\`python\n${code}\n\`\`\``} />
+      <div className="px-3 py-2 text-xs">
+        <MarkdownContent
+          hideCodeHeader
+          content={`\`\`\`python\n${code}\n\`\`\``}
+        />
       </div>
     </div>
   );
@@ -143,13 +146,12 @@ export function ShareViewClient() {
     };
   }, [token]);
 
-  // 5-second health check: if the owner turns off sharing / makes the workspace private,
-  // revoke access immediately on open viewer tabs.
+  // Health check on tab visibility change + 60s interval (avoids 12 req/min polling storm).
   useEffect(() => {
     if (!token || !data || error) return;
     let cancelled = false;
 
-    const intervalId = window.setInterval(async () => {
+    const checkAccess = async () => {
       if (document.hidden || cancelled) return;
       try {
         await getSharedProject(token);
@@ -165,11 +167,15 @@ export function ShareViewClient() {
           );
         }
       }
-    }, 5000);
+    };
+
+    const intervalId = window.setInterval(checkAccess, 60_000);
+    document.addEventListener("visibilitychange", checkAccess);
 
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", checkAccess);
     };
   }, [token, data, error]);
 

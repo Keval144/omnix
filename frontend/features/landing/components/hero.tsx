@@ -221,7 +221,7 @@ export function Hero() {
               <Laurel className="h-8 w-3.5 shrink-0 text-[var(--stage-fg)]/75" />
               <div className="leading-tight">
                 <p className="text-xs font-semibold tracking-tight text-[var(--stage-fg)] sm:text-[13px]">
-                  20 ML &amp; DL Guides
+                  22 ML &amp; DL Guides
                 </p>
                 <p className="mt-0.5 text-[10px] font-medium text-[var(--stage-dim)]">
                   BM25 Grounded · PyTorch · Pyodide WASM · Free

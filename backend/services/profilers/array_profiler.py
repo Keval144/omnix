@@ -7,7 +7,10 @@ import math
 from pathlib import Path
 from typing import Any
 
-import duckdb
+try:
+    import duckdb
+except Exception:  # pragma: no cover - optional dependency
+    duckdb = None
 import numpy as np
 
 
@@ -171,37 +174,50 @@ def profile_array_file(path: str | Path, display_name: str | None = None) -> tup
                     warnings.append(f"Array '{key}' contains Inf values.")
 
     elif ext == ".parquet":
-        con = duckdb.connect(":memory:")
-        try:
-            escaped = str(p).replace("'", "''")
-            schema_rows = con.execute(f"DESCRIBE SELECT * FROM read_parquet('{escaped}')").fetchall()
-            num_samples = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{escaped}')").fetchone()[0])
-            columns = [str(r[0]) for r in schema_rows]
-            num_features = len(columns)
-            for col_name, col_type, *_ in schema_rows:
-                c_str = str(col_name)
-                t_str = str(col_type)
-                data_types[c_str] = t_str
-                dtype_summary[t_str] = dtype_summary.get(t_str, 0) + 1
-                q_col = '"' + c_str.replace('"', '""') + '"'
-                null_cnt = int(
-                    con.execute(f"SELECT COUNT(*) FROM read_parquet('{escaped}') WHERE {q_col} IS NULL").fetchone()[0]
-                )
-                missing_values[c_str] = null_cnt
-                assets.append(
-                    {
-                        "asset_id": c_str,
-                        "name": c_str,
-                        "path": c_str,
-                        "modality": "array",
-                        "label": t_str,
-                        "size_bytes": 0,
-                        "flags": ["has_missing"] if null_cnt > 0 else [],
-                        "metadata": {"dtype": t_str, "missing_count": null_cnt, "total_rows": num_samples},
-                    }
-                )
-        finally:
-            con.close()
+        if duckdb is None:
+            warnings.append("DuckDB is unavailable; skipping deep Parquet column stats.")
+        else:
+            con = duckdb.connect(":memory:")
+            try:
+                escaped = str(p).replace("'", "''")
+                schema_rows = con.execute(f"DESCRIBE SELECT * FROM read_parquet('{escaped}')").fetchall()
+                columns = [str(r[0]) for r in schema_rows]
+                num_features = len(columns)
+                if columns:
+                    # Single aggregate scan instead of N+1 COUNT(*) queries per column.
+                    null_exprs = [
+                        f"COUNT(*) FILTER (WHERE \"{str(c).replace('\"', '\"\"')}\" IS NULL)"
+                        for c in columns
+                    ]
+                    agg_row = con.execute(
+                        f"SELECT COUNT(*), {', '.join(null_exprs)} FROM read_parquet('{escaped}')"
+                    ).fetchone()
+                    num_samples = int(agg_row[0])
+                    null_counts = [int(agg_row[i + 1]) for i in range(len(columns))]
+                else:
+                    num_samples = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{escaped}')").fetchone()[0])
+                    null_counts = []
+                for idx, (col_name, col_type, *_) in enumerate(schema_rows):
+                    c_str = str(col_name)
+                    t_str = str(col_type)
+                    data_types[c_str] = t_str
+                    dtype_summary[t_str] = dtype_summary.get(t_str, 0) + 1
+                    null_cnt = null_counts[idx]
+                    missing_values[c_str] = null_cnt
+                    assets.append(
+                        {
+                            "asset_id": c_str,
+                            "name": c_str,
+                            "path": c_str,
+                            "modality": "array",
+                            "label": t_str,
+                            "size_bytes": 0,
+                            "flags": ["has_missing"] if null_cnt > 0 else [],
+                            "metadata": {"dtype": t_str, "missing_count": null_cnt, "total_rows": num_samples},
+                        }
+                    )
+            finally:
+                con.close()
 
     elif ext == ".jsonl":
         sample_keys: dict[str, str] = {}

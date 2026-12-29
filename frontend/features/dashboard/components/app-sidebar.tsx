@@ -246,14 +246,10 @@ function UserSidebarContent() {
             <SidebarMenuItem key={item.title}>
               <SidebarMenuButton
                 isActive={pathname === item.url && !currentProjectId}
+                render={<Link href={item.url} className="cursor-pointer" />}
               >
-                <Link
-                  href={item.url}
-                  className="flex cursor-pointer items-center gap-2"
-                >
-                  <item.icon className="h-4 w-4" />
-                  <span>{item.title}</span>
-                </Link>
+                <item.icon className="h-4 w-4" />
+                <span>{item.title}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
@@ -363,32 +359,32 @@ function UserSidebarContent() {
                     <SidebarMenuButton
                       isActive={isActive}
                       className="h-7.5 px-2 pr-14"
+                      render={
+                        <Link
+                          href={`/dashboard/chat?project_id=${project.project_id}`}
+                          onPointerEnter={() =>
+                            prefetchProjectWorkspace(
+                              project.project_id,
+                              Boolean(project.dataset_path),
+                            )
+                          }
+                          onFocus={() =>
+                            prefetchProjectWorkspace(
+                              project.project_id,
+                              Boolean(project.dataset_path),
+                            )
+                          }
+                          onTouchStart={() =>
+                            prefetchProjectWorkspace(
+                              project.project_id,
+                              Boolean(project.dataset_path),
+                            )
+                          }
+                        />
+                      }
                     >
-                      <Link
-                        href={`/dashboard/chat?project_id=${project.project_id}`}
-                        onPointerEnter={() =>
-                          prefetchProjectWorkspace(
-                            project.project_id,
-                            Boolean(project.dataset_path),
-                          )
-                        }
-                        onFocus={() =>
-                          prefetchProjectWorkspace(
-                            project.project_id,
-                            Boolean(project.dataset_path),
-                          )
-                        }
-                        onTouchStart={() =>
-                          prefetchProjectWorkspace(
-                            project.project_id,
-                            Boolean(project.dataset_path),
-                          )
-                        }
-                        className="flex w-full min-w-0 items-center gap-2"
-                      >
-                        <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{itemName}</span>
-                      </Link>
+                      <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{itemName}</span>
                     </SidebarMenuButton>
                     <div className="pointer-events-auto absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-100 transition-opacity lg:pointer-events-none lg:opacity-0 lg:group-hover/item:pointer-events-auto lg:group-hover/item:opacity-100 lg:group-focus-within/item:pointer-events-auto lg:group-focus-within/item:opacity-100">
                       <button
@@ -493,17 +489,20 @@ function AdminSidebarContent({ pathname }: { pathname: string }) {
             : pathname === item.url || pathname.startsWith(`${item.url}/`);
           return (
             <SidebarMenuItem key={item.title} className="mb-0.5">
-              <SidebarMenuButton isActive={isActive}>
-                <Link
-                  href={item.url}
-                  prefetch={true}
-                  onPointerEnter={() => router.prefetch(item.url)}
-                  onFocus={() => router.prefetch(item.url)}
-                  className="flex w-full cursor-pointer items-center gap-2"
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{item.title}</span>
-                </Link>
+              <SidebarMenuButton
+                isActive={isActive}
+                render={
+                  <Link
+                    href={item.url}
+                    prefetch={true}
+                    onPointerEnter={() => router.prefetch(item.url)}
+                    onFocus={() => router.prefetch(item.url)}
+                    className="cursor-pointer"
+                  />
+                }
+              >
+                <item.icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.title}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           );

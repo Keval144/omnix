@@ -191,7 +191,7 @@ export function HowItWorksView() {
             </h2>
             <p className="mt-4 text-sm leading-relaxed text-[var(--stage-muted)] sm:text-base">
               We skipped heavyweight PyTorch containers on purpose. At boot,
-              FastAPI reads 18 curated{" "}
+              FastAPI reads 22 curated{" "}
               <code className="rounded bg-[var(--stage-card-muted)] px-1.5 py-0.5 font-mono text-xs text-[var(--stage-fg)]">
                 .txt
               </code>{" "}

@@ -485,13 +485,6 @@ function ProjectDetails({
               )}
               Upload Data / .zip (400 MB)
             </Button>
-            {uploadProgress && (
-              <UploadProgressBar
-                progress={uploadProgress}
-                onCancel={onCancelUpload}
-                compact
-              />
-            )}
 
             {sampleDatasets.length > 0 && (
               <div className="space-y-1.5 border-t pt-2.5">

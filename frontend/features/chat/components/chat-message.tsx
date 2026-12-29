@@ -22,6 +22,10 @@ import {
 } from "@/components/shadcn-ui/avatar";
 import { Button } from "@/components/shadcn-ui/button";
 import { MarkdownContent } from "@/features/chat/components/markdown-content";
+import {
+  ExperimentBadge,
+  VerifiedAnswerCard,
+} from "@/features/chat/components/verified-answer-card";
 import type { Message, NotebookAction } from "@/lib/hooks";
 
 const ML_SUGGESTIONS = [
@@ -77,6 +81,8 @@ export const ChatMessage = memo(function ChatMessage({
   onRetry,
   onEditMessage,
   onGenerateNotebookAction,
+  onInspectDatasetColumn,
+  onFollowUpClick,
   userImage,
   userLabel = "",
   isSearchMatch = false,
@@ -86,6 +92,8 @@ export const ChatMessage = memo(function ChatMessage({
   onRetry?: (messageId: string) => void;
   onEditMessage?: (content: string) => void;
   onGenerateNotebookAction?: (action: NotebookAction) => void;
+  onInspectDatasetColumn?: (column?: string | null) => void;
+  onFollowUpClick?: (prompt: string) => void;
   userImage?: string;
   userLabel?: string;
   isSearchMatch?: boolean;
@@ -192,6 +200,20 @@ export const ChatMessage = memo(function ChatMessage({
       </Avatar>
 
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        {message.datasetQueries && message.datasetQueries.length > 0 && (
+          <div className="flex flex-col">
+            {message.datasetQueries.map((q, idx) => (
+              <VerifiedAnswerCard
+                key={`${message.message_id}-q-${idx}`}
+                query={q}
+                onInspectColumn={onInspectDatasetColumn}
+              />
+            ))}
+          </div>
+        )}
+        {message.experimentResults && (
+          <ExperimentBadge payload={message.experimentResults} />
+        )}
         <div
           className={`min-w-0 max-w-none text-[14.5px] leading-7 text-foreground wrap-break-word ${
             isFailed
@@ -316,6 +338,29 @@ export const ChatMessage = memo(function ChatMessage({
             )}
           </div>
         )}
+
+        {!isStreaming &&
+          !isFailed &&
+          onFollowUpClick &&
+          message.datasetQueries &&
+          message.datasetQueries.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {[
+                "Add this validation check to the next notebook",
+                "How should I clean these rows without introducing leakage?",
+              ].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => onFollowUpClick(chip)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-muted/40 px-2.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
+                >
+                  <Sparkles className="h-2.5 w-2.5 text-primary" />
+                  {chip}
+                </button>
+              ))}
+            </div>
+          )}
 
         <div
           className={`flex items-center gap-2 pt-0.5 text-[10.5px] text-muted-foreground/75 transition-opacity ${

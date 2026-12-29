@@ -83,7 +83,7 @@ export function OmnixMachineSvg() {
               BM25 RAG
             </p>
             <p className="mt-0.5 font-mono text-[10px] text-primary">
-              18 ML guides
+              22 ML &amp; DL guides
             </p>
             <div className="mt-2.5 flex justify-center gap-1">
               <span className="h-1 w-6 rounded-full bg-primary" />

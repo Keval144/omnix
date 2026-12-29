@@ -110,14 +110,49 @@ def _table_name_for_key(cache_key: str) -> str:
     return f"omnix_ds_{digest}"
 
 
+def _sidecar_meta_path(sidecar: str) -> str:
+    return f"{sidecar}.meta"
+
+
+def _read_sidecar_meta(sidecar: str) -> dict[str, Any] | None:
+    meta_path = _sidecar_meta_path(sidecar)
+    try:
+        import json
+
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _write_sidecar_meta(sidecar: str, src_mtime_ns: int, src_size: int, max_rows: int | None) -> None:
+    import json
+
+    meta_path = _sidecar_meta_path(sidecar)
+    try:
+        with open(meta_path, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "src_mtime_ns": src_mtime_ns,
+                    "src_size": src_size,
+                    "max_rows": int(max_rows) if max_rows and max_rows > 0 else 0,
+                },
+                fh,
+            )
+    except OSError:
+        pass
+
+
 def invalidate_parquet_sidecar(path: str) -> None:
     """Remove disk Parquet sidecar and evict any warm table/metadata cache for ``path``."""
     sidecar = _parquet_sidecar_path(path)
-    if os.path.exists(sidecar):
-        try:
-            os.remove(sidecar)
-        except OSError:
-            pass
+    for target in (sidecar, _sidecar_meta_path(sidecar)):
+        if os.path.exists(target):
+            try:
+                os.remove(target)
+            except OSError:
+                pass
 
     resolved = os.path.abspath(path)
     with _engine_lock:
@@ -141,7 +176,8 @@ def ensure_parquet_sidecar(
 ) -> str | None:
     """Ensure a fresh Parquet sidecar exists for a local CSV file; return its path or None.
 
-    Callers with Excel files should first resolve ``get_fast_readable_path(path)`` to a CSV sidecar.
+    Tracks ``(src_mtime_ns, src_size, max_rows)`` in a companion ``.meta`` file so an
+    exact query (``max_rows=None``) never silently reuses a truncated 50K-row sidecar.
     """
     if not is_duckdb_available():
         return None
@@ -152,14 +188,25 @@ def ensure_parquet_sidecar(
     src_sig = _file_signature(csv_or_source_path)
     if src_sig is None:
         return None
-    src_mtime_ns, _ = src_sig
+    src_mtime_ns, src_size = src_sig
+    requested_limit = int(max_rows) if max_rows and max_rows > 0 else 0
     sidecar = _parquet_sidecar_path(csv_or_source_path)
 
     build_lock = _get_build_lock(os.path.abspath(csv_or_source_path))
     with build_lock:
         sc_sig = _file_signature(sidecar)
         if sc_sig is not None and sc_sig[0] >= src_mtime_ns and sc_sig[1] > 0:
-            return sidecar
+            meta = _read_sidecar_meta(sidecar)
+            # Reuse only when sidecar covers at least as many rows as requested:
+            # - meta["max_rows"] == 0 means full untruncated sidecar (covers everything).
+            # - Otherwise reuse only if caller also asked for a bounded limit <= cached limit.
+            if meta is not None and meta.get("src_mtime_ns") == src_mtime_ns and meta.get("src_size") == src_size:
+                cached_limit = int(meta.get("max_rows") or 0)
+                if cached_limit == 0 or (requested_limit > 0 and cached_limit >= requested_limit):
+                    return sidecar
+            elif requested_limit > 0 and meta is None:
+                # Legacy sidecar without .meta: safe only for bounded grid reads, never full exact queries.
+                return sidecar
 
         fd, tmp_pq = tempfile.mkstemp(dir=str(Path(csv_or_source_path).parent), suffix=".tmp.parquet")
         os.close(fd)
@@ -167,7 +214,7 @@ def ensure_parquet_sidecar(
             conn = _duckdb.connect(":memory:")
             try:
                 delim_opt = f", delim='{delimiter}'" if delimiter in {",", ";", "\t", "|"} else ""
-                limit_sql = f" LIMIT {int(max_rows)}" if max_rows and max_rows > 0 else ""
+                limit_sql = f" LIMIT {requested_limit}" if requested_limit > 0 else ""
                 safe_src = csv_or_source_path.replace("'", "''")
                 safe_tmp = tmp_pq.replace("'", "''")
                 conn.execute(
@@ -182,6 +229,7 @@ def ensure_parquet_sidecar(
             finally:
                 conn.close()
             os.replace(tmp_pq, sidecar)
+            _write_sidecar_meta(sidecar, src_mtime_ns, src_size, max_rows)
             return sidecar
         except Exception as exc:
             logger.debug(f"Parquet sidecar build failed for {csv_or_source_path}: {exc}")
@@ -718,12 +766,28 @@ def run_dataset_query_duckdb(
             if raw_op not in op_map:
                 return {"error": f"Unsupported filter operator '{raw_op}'."}
             val = flt.get("value")
-            # For eq/neq on text columns match exact string like dataset_query_service.
+            # For eq/neq on text columns match exact string like dataset_query_service,
+            # and exclude NULLs on neq so counts reflect rows with non-null differing values.
             mapped_op = "equals" if (raw_op == "eq" and _is_text_duckdb_type(raw_types[col])) else (
                 "not_equals" if (raw_op == "neq" and _is_text_duckdb_type(raw_types[col])) else op_map[raw_op]
             )
             try:
-                clause, c_params = _build_filter_clause(col, raw_types[col], mapped_op, value=val)
+                if raw_op == "neq":
+                    q_col = _quote_ident(col)
+                    if _is_text_duckdb_type(raw_types[col]):
+                        needle = "" if val is None else str(val).strip().lower()
+                        clause, c_params = (
+                            f"({q_col} IS NOT NULL AND trim({q_col}) <> '' AND lower(trim({q_col})) <> ?)",
+                            [needle],
+                        )
+                    else:
+                        bound = _parse_numeric_bound(val, "value")
+                        clause, c_params = (
+                            f"(TRY_CAST({q_col} AS DOUBLE) IS NOT NULL AND TRY_CAST({q_col} AS DOUBLE) <> ?)",
+                            [bound],
+                        )
+                else:
+                    clause, c_params = _build_filter_clause(col, raw_types[col], mapped_op, value=val)
             except ValueError as exc:
                 return {"error": str(exc)}
             if clause:
@@ -776,11 +840,21 @@ def run_dataset_query_duckdb(
         elif op_name == "missing":
             if resolved_col:
                 q = _quote_ident(resolved_col)
-                miss = int(conn.execute(f"SELECT COUNT(*) FILTER (WHERE {q} IS NULL) FROM {from_sql}{where_sql}", params).fetchone()[0])
+                miss_expr = (
+                    f"({q} IS NULL OR trim({q}) = '')"
+                    if _is_text_duckdb_type(raw_types[resolved_col])
+                    else f"({q} IS NULL)"
+                )
+                miss = int(conn.execute(f"SELECT COUNT(*) FILTER (WHERE {miss_expr}) FROM {from_sql}{where_sql}", params).fetchone()[0])
                 result["missing_count"] = miss
                 result["missing_pct"] = round((miss / matching_rows) * 100, 4) if matching_rows else 0.0
             else:
-                exprs = [f"COUNT(*) FILTER (WHERE {_quote_ident(c)} IS NULL)" for c in columns]
+                exprs = [
+                    f"COUNT(*) FILTER (WHERE {_quote_ident(c)} IS NULL OR trim({_quote_ident(c)}) = '')"
+                    if _is_text_duckdb_type(raw_types[c])
+                    else f"COUNT(*) FILTER (WHERE {_quote_ident(c)} IS NULL)"
+                    for c in columns
+                ]
                 row = conn.execute(f"SELECT {', '.join(exprs)} FROM {from_sql}{where_sql}", params).fetchone()
                 pairs = [(c, int(row[i])) for i, c in enumerate(columns) if int(row[i]) > 0]
                 pairs.sort(key=lambda x: x[1], reverse=True)

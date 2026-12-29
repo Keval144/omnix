@@ -315,6 +315,7 @@ export function ComplexDatasetInspector({
   const [viewMode, setViewMode] = useState<"tree" | "grid">("tree");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [previewMap, setPreviewMap] = useState<Record<string, string>>({});
   const previewMapRef = useRef<Record<string, string>>({});
   const [loadingBatchPreviews, setLoadingBatchPreviews] = useState(false);
@@ -347,7 +348,7 @@ export function ComplexDatasetInspector({
     setLoadingAssets(true);
     void getDatasetAssets(projectId, {
       page,
-      pageSize: 24,
+      pageSize,
       label: selectedLabel,
       flag: selectedFlag,
       prefix: selectedFolder,
@@ -365,7 +366,15 @@ export function ComplexDatasetInspector({
     return () => {
       active = false;
     };
-  }, [projectId, page, selectedLabel, selectedFlag, selectedFolder, search]);
+  }, [
+    projectId,
+    page,
+    pageSize,
+    selectedLabel,
+    selectedFlag,
+    selectedFolder,
+    search,
+  ]);
 
   const classEntries = useMemo(
     () =>
@@ -1019,39 +1028,52 @@ export function ComplexDatasetInspector({
                       />
                     ))}
                   </div>
-                  {assetsData.total_pages > 1 && (
-                    <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
-                      <span>
-                        Page {assetsData.page} of {assetsData.total_pages}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 cursor-pointer px-2"
-                          disabled={assetsData.page <= 1}
-                          onClick={() => setPage((p) => Math.max(1, p - 1))}
-                        >
-                          <ChevronLeft className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 cursor-pointer px-2"
-                          disabled={assetsData.page >= assetsData.total_pages}
-                          onClick={() =>
-                            setPage((p) =>
-                              Math.min(assetsData.total_pages, p + 1),
-                            )
-                          }
-                        >
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      Page {assetsData.page} of {assetsData.total_pages} (
+                      {assetsData.assets.length} shown · {pageSize} / page)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={pageSize}
+                        onChange={(e) => {
+                          setPageSize(Number(e.target.value));
+                          setPage(1);
+                        }}
+                        aria-label="Files per page"
+                        className="h-7 rounded border border-border bg-background px-1.5 text-[11px] text-foreground outline-none"
+                      >
+                        <option value={10}>10 / page</option>
+                        <option value={25}>25 / page</option>
+                        <option value={50}>50 / page</option>
+                      </select>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 cursor-pointer px-2"
+                        disabled={assetsData.page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 cursor-pointer gap-1 px-2.5 text-[11px]"
+                        disabled={assetsData.page >= assetsData.total_pages}
+                        onClick={() =>
+                          setPage((p) =>
+                            Math.min(assetsData.total_pages, p + 1),
+                          )
+                        }
+                      >
+                        Get next {pageSize}
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
-                  )}
+                  </div>
                 </>
               ) : (
                 <p className="py-6 text-center text-xs text-muted-foreground">

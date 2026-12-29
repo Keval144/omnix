@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -103,7 +104,7 @@ def _inspect_single_video(path: Path, name: str, member_path: str, label: str, s
         flags.append("unreadable")
 
     return {
-        "asset_id": f"vid_{abs(hash(member_path)) % 10_000_000}",
+        "asset_id": f"vid_{hashlib.sha256(member_path.encode('utf-8')).hexdigest()[:12]}",
         "name": name,
         "path": member_path,
         "modality": "video",
@@ -190,8 +191,12 @@ def profile_video_zip(zip_path: str | Path, display_name: str | None = None) -> 
         for member in entries[:MAX_PROFILED_VIDEOS]:
             ext = Path(member).suffix.lower()
             info = zf.getinfo(member)
+            if int(info.file_size) > 250 * 1024 * 1024:
+                warnings.append(f"Skipped probing oversized video entry '{member}' ({info.file_size // (1024 * 1024)} MiB).")
+                continue
             tmp_file = Path(tmp_dir) / f"clip{ext}"
-            tmp_file.write_bytes(zf.read(member))
+            with zf.open(member, "r") as src, open(tmp_file, "wb") as dst:
+                shutil.copyfileobj(src, dst)
             label = infer_label_from_archive_path(member) or "unlabeled"
             assets.append(_inspect_single_video(tmp_file, Path(member).name, member, label, int(info.file_size)))
 

@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     template: "%s | Omnix",
   },
   description:
-    "Upload CSV or Excel datasets, chat with an AI assistant grounded in curated ML guides, and generate structured Jupyter (.ipynb) notebooks with Omnix.",
+    "Upload CSV, Excel, Parquet, images, audio, video, or .zip bundles, chat with an AI assistant grounded in 22 curated ML & DL guides, and generate executable Jupyter (.ipynb) notebooks with Omnix.",
   keywords: [
     "AI",
     "machine learning",

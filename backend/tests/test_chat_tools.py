@@ -14,6 +14,7 @@ from services.chat_tools import (
 def test_chat_tools_schema_contains_expected_tools():
     names = {tool["function"]["name"] for tool in CHAT_TOOLS}
     assert names == {
+        "run_sql_query",
         "query_dataset",
         "run_dataset_experiment",
         "save_notebook_preference",

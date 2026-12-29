@@ -10,6 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db.session import get_db_session
 from schemas.dataset_schema import (
     DatasetAssetsResponse,
+    DatasetCleaningApplyResponse,
+    DatasetCleaningPreviewResponse,
+    DatasetCleaningRequest,
     DatasetConfirmRequest,
     DatasetDownloadUrlResponse,
     DatasetEditRequest,
@@ -242,6 +245,60 @@ async def edit_dataset_cells(
         add_rows=[r.model_dump() for r in payload.add_rows],
     )
     return DatasetEditResponse(**result)
+
+
+@router.get("/{project_id}/cleaning/audit")
+async def audit_dataset_cleaning(
+    project_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> dict:
+    return await DatasetService(session).audit_dataset_cleaning(
+        project_id=project_id,
+        user_id=current_user.user_id,
+    )
+
+
+@router.post(
+    "/{project_id}/cleaning/preview",
+    response_model=DatasetCleaningPreviewResponse,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
+async def preview_dataset_cleaning(
+    project_id: UUID,
+    payload: DatasetCleaningRequest,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetCleaningPreviewResponse:
+    result = await DatasetService(session).preview_dataset_cleaning(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        op=payload.op,
+        column=payload.column,
+        params=payload.params,
+    )
+    return DatasetCleaningPreviewResponse(**result)
+
+
+@router.post(
+    "/{project_id}/cleaning/apply",
+    response_model=DatasetCleaningApplyResponse,
+    dependencies=[Depends(_dataset_rate_limit)],
+)
+async def apply_dataset_cleaning(
+    project_id: UUID,
+    payload: DatasetCleaningRequest,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetCleaningApplyResponse:
+    result = await DatasetService(session).apply_dataset_cleaning(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        op=payload.op,
+        column=payload.column,
+        params=payload.params,
+    )
+    return DatasetCleaningApplyResponse(**result)
 
 
 @router.post(

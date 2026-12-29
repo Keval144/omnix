@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   EmptyState,
@@ -204,21 +204,18 @@ export function ChatPageView({
   const previousScrollHeightRef = useRef<number | null>(null);
   const lastMessageIdRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-
-    const handleScroll = () => {
+  // Chat history pagination is strictly explicit (button-driven); never auto-fetch on scroll.
+  const handleExplicitLoadMore = useCallback(
+    (count: number) => {
       if (!hasMore || isLoadingHistory) return;
-      if (container.scrollTop < 100) {
+      const container = scrollContainerRef.current;
+      if (container) {
         previousScrollHeightRef.current = container.scrollHeight;
-        loadMore();
       }
-    };
-
-    container.addEventListener("scroll", handleScroll, { passive: true });
-    return () => container.removeEventListener("scroll", handleScroll);
-  }, [hasMore, isLoadingHistory, loadMore]);
+      void loadMore(count);
+    },
+    [hasMore, isLoadingHistory, loadMore],
+  );
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -237,12 +234,26 @@ export function ChatPageView({
   }, [isLoadingHistory]);
 
   useEffect(() => {
-    const latestMessageId = messages[messages.length - 1]?.message_id ?? null;
+    const lastMsg = messages[messages.length - 1];
+    const latestMessageId = lastMsg?.message_id ?? null;
     if (latestMessageId && latestMessageId !== lastMessageIdRef.current) {
       scrollRef.current?.scrollIntoView({ behavior: "smooth" });
+    } else if (
+      lastMsg?.role === "assistant" &&
+      lastMsg.status === "STREAMING" &&
+      activeTab === "chat"
+    ) {
+      const container = scrollContainerRef.current;
+      if (container) {
+        const dist =
+          container.scrollHeight - container.scrollTop - container.clientHeight;
+        if (dist < 140) {
+          scrollRef.current?.scrollIntoView({ behavior: "auto" });
+        }
+      }
     }
     lastMessageIdRef.current = latestMessageId;
-  }, [messages]);
+  }, [messages, activeTab]);
 
   useEffect(() => {
     if (isLoading && activeTab === "chat") {
@@ -252,7 +263,8 @@ export function ChatPageView({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key?.toLowerCase() === "k") {
+      // Cmd/Ctrl+K belongs to CommandPalette globally; Cmd/Ctrl+/ jumps to chat composer.
+      if ((e.metaKey || e.ctrlKey) && e.key === "/") {
         e.preventDefault();
         setActiveTab("chat");
         requestAnimationFrame(() => inputRef.current?.focus());
@@ -892,6 +904,7 @@ export function ChatPageView({
                 historyError={historyError}
                 onRetryHistory={retryHistory}
                 hasMore={hasMore}
+                onLoadMore={handleExplicitLoadMore}
                 messages={messages}
                 hasDataset={hasDataset}
                 scrollContainerRef={scrollContainerRef}
@@ -921,6 +934,9 @@ export function ChatPageView({
                   });
                   setIsGenerateDialogOpen(true);
                 }}
+                onInspectDatasetColumn={
+                  hasDataset ? () => setActiveTab("dataset") : undefined
+                }
               />
             </div>
           )}
@@ -962,23 +978,27 @@ export function ChatPageView({
             </button>
           )}
 
-          {(activeTab === "dataset" || (splitView && activeTab === "chat")) && (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <DatasetInspector
-                projectId={projectId}
-                dataset={datasetSummary}
-                isLoading={isLoadingDataset}
-                hasDataset={hasDataset}
-                onAskChat={handleAskChatFromDataset}
-                onDatasetMutated={handleDatasetMutated}
-                onDownload={
-                  project?.dataset_path
-                    ? () => handleDownload(project.dataset_path as string)
-                    : undefined
-                }
-              />
-            </div>
-          )}
+          <div
+            className={
+              activeTab === "dataset" || (splitView && activeTab === "chat")
+                ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                : "hidden"
+            }
+          >
+            <DatasetInspector
+              projectId={projectId}
+              dataset={datasetSummary}
+              isLoading={isLoadingDataset}
+              hasDataset={hasDataset}
+              onAskChat={handleAskChatFromDataset}
+              onDatasetMutated={handleDatasetMutated}
+              onDownload={
+                project?.dataset_path
+                  ? () => handleDownload(project.dataset_path as string)
+                  : undefined
+              }
+            />
+          </div>
 
           {activeTab === "eda" && (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -997,21 +1017,25 @@ export function ChatPageView({
             </div>
           )}
 
-          {activeTab === "notebook" && (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <NotebookViewer
-                notebooks={notebooks}
-                isLoadingList={isLoadingNotebooks}
-                selectedNotebookId={selectedNotebookId}
-                onSelectNotebook={setSelectedNotebookId}
-                hasDataset={hasDataset}
-                datasetSummary={datasetSummary}
-                isGenerating={isGenerating}
-                onOpenGenerateDialog={openGenerateDialogWithPreferences}
-                onOpenEda={() => setActiveTab("eda")}
-              />
-            </div>
-          )}
+          <div
+            className={
+              activeTab === "notebook"
+                ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                : "hidden"
+            }
+          >
+            <NotebookViewer
+              notebooks={notebooks}
+              isLoadingList={isLoadingNotebooks}
+              selectedNotebookId={selectedNotebookId}
+              onSelectNotebook={setSelectedNotebookId}
+              hasDataset={hasDataset}
+              datasetSummary={datasetSummary}
+              isGenerating={isGenerating}
+              onOpenGenerateDialog={openGenerateDialogWithPreferences}
+              onOpenEda={() => setActiveTab("eda")}
+            />
+          </div>
         </div>
       </div>
 
