@@ -19,7 +19,6 @@ export default async function AdminUsersPage() {
         initialUsers={data.users}
         initialTotal={data.total}
         initialTotalPages={data.totalPages}
-        initialNextCursor={data.nextCursor}
         currentAdminId={admin.id}
         currentAdminIsSuperAdmin={admin.isSuperAdmin}
       />

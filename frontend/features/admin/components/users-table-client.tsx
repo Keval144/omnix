@@ -73,7 +73,6 @@ const usersQueryCache = new Map<
       total: number;
       totalPages: number;
       page: number;
-      nextCursor: string | null;
     };
   }
 >();
@@ -145,14 +144,12 @@ export function UsersTableClient({
   initialUsers,
   initialTotal,
   initialTotalPages,
-  initialNextCursor = null,
   currentAdminId,
   currentAdminIsSuperAdmin = false,
 }: {
   initialUsers: AdminUserListItem[];
   initialTotal: number;
   initialTotalPages: number;
-  initialNextCursor?: string | null;
   currentAdminId: string;
   currentAdminIsSuperAdmin?: boolean;
 }) {
@@ -160,12 +157,10 @@ export function UsersTableClient({
   const [total, setTotal] = useState(initialTotal);
   const [totalPages, setTotalPages] = useState(initialTotalPages);
   const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [pageSize, setPageSize] = useState(10);
   const [customMode, setCustomMode] = useState(false);
   const [customSizeInput, setCustomSizeInput] = useState("10");
-  const [nextCursor, setNextCursor] = useState<string | null>(
-    initialNextCursor,
-  );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<AdminUserFilter>("all");
   const [sort, setSort] = useState<AdminUserSort>("newest");
@@ -177,15 +172,12 @@ export function UsersTableClient({
   const [roleFilter, setRoleFilter] = useState<AdminUserRoleFilter>("all");
   const [showSmartFilters, setShowSmartFilters] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkBanOpen, setBulkBanOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState("");
-  const sentinelRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const appendAbortRef = useRef<AbortController | null>(null);
 
   const activeSmartFilterCount =
     (verifiedFilter !== "all" ? 1 : 0) +
@@ -199,19 +191,21 @@ export function UsersTableClient({
     sort !== "newest" ||
     sortDir !== "desc";
 
-  const hasMore =
-    sort === "newest" && sortDir === "desc"
-      ? Boolean(nextCursor) || (page < totalPages && users.length < total)
-      : page < totalPages && users.length < total;
   const allLoadedSelected =
     users.length > 0 && users.every((u) => selectedIds.has(u.id));
+
+  const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(total, rangeStart + Math.max(0, users.length - 1));
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
-      appendAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    setPageInput(String(page));
+  }, [page]);
 
   const fetchUsers = useCallback(
     async (opts: {
@@ -224,8 +218,6 @@ export function UsersTableClient({
       role: AdminUserRoleFilter;
       page: number;
       pageSize: number;
-      cursor?: string | null;
-      append: boolean;
     }) => {
       const qs = new URLSearchParams({
         search: opts.search,
@@ -238,46 +230,25 @@ export function UsersTableClient({
         page: String(opts.page),
         pageSize: String(opts.pageSize),
       });
-      if (
-        opts.append &&
-        opts.sort === "newest" &&
-        opts.sortDir === "desc" &&
-        opts.cursor
-      ) {
-        qs.set("cursor", opts.cursor);
-      }
       const cacheKey = qs.toString();
 
-      if (!opts.append) {
-        appendAbortRef.current?.abort();
-        const cached = usersQueryCache.get(cacheKey);
-        if (cached && cached.expiresAt > Date.now()) {
-          abortRef.current?.abort();
-          setLoading(false);
-          setTotal(cached.data.total);
-          setTotalPages(cached.data.totalPages);
-          setPage(cached.data.page);
-          setNextCursor(cached.data.nextCursor);
-          setUsers(cached.data.users);
-          setSelectedIds(new Set());
-          return;
-        }
+      const cached = usersQueryCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        abortRef.current?.abort();
+        setLoading(false);
+        setTotal(cached.data.total);
+        setTotalPages(cached.data.totalPages);
+        setPage(cached.data.page);
+        setUsers(cached.data.users);
+        setSelectedIds(new Set());
+        return;
       }
 
-      let signal: AbortSignal;
-      if (opts.append) {
-        appendAbortRef.current?.abort();
-        const controller = new AbortController();
-        appendAbortRef.current = controller;
-        signal = controller.signal;
-        setLoadingMore(true);
-      } else {
-        abortRef.current?.abort();
-        const controller = new AbortController();
-        abortRef.current = controller;
-        signal = controller.signal;
-        setLoading(true);
-      }
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const signal = controller.signal;
+      setLoading(true);
 
       try {
         const res = await fetch(`/api/admin/users?${cacheKey}`, {
@@ -289,42 +260,30 @@ export function UsersTableClient({
           total: number;
           totalPages: number;
           page: number;
-          nextCursor?: string | null;
         };
-        const resolvedCursor = data.nextCursor ?? null;
-        if (!opts.append) {
-          if (usersQueryCache.size > 40) {
-            const firstKey = usersQueryCache.keys().next().value;
-            if (firstKey) usersQueryCache.delete(firstKey);
-          }
-          usersQueryCache.set(cacheKey, {
-            expiresAt: Date.now() + USERS_CACHE_TTL_MS,
-            data: { ...data, nextCursor: resolvedCursor },
-          });
+        if (usersQueryCache.size > 40) {
+          const firstKey = usersQueryCache.keys().next().value;
+          if (firstKey) usersQueryCache.delete(firstKey);
         }
+        usersQueryCache.set(cacheKey, {
+          expiresAt: Date.now() + USERS_CACHE_TTL_MS,
+          data: {
+            users: data.users,
+            total: data.total,
+            totalPages: data.totalPages,
+            page: data.page,
+          },
+        });
         setTotal(data.total);
         setTotalPages(data.totalPages);
         setPage(data.page);
-        setNextCursor(resolvedCursor);
-        if (opts.append) {
-          setUsers((prev) => {
-            const seen = new Set(prev.map((item) => item.id));
-            const next = data.users.filter((item) => !seen.has(item.id));
-            return [...prev, ...next];
-          });
-        } else {
-          setUsers(data.users);
-          setSelectedIds(new Set());
-        }
+        setUsers(data.users);
+        setSelectedIds(new Set());
       } catch (err) {
         if ((err as { name?: string }).name === "AbortError") return;
       } finally {
         if (!signal.aborted) {
-          if (opts.append) {
-            setLoadingMore(false);
-          } else {
-            setLoading(false);
-          }
+          setLoading(false);
         }
       }
     },
@@ -332,10 +291,10 @@ export function UsersTableClient({
   );
 
   // Debounced search/filter/sort refetch (skip initial mount).
-  const [mounted, setMounted] = useState(false);
+  const hasMountedRef = useRef(false);
   useEffect(() => {
-    if (!mounted) {
-      setMounted(true);
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
       return;
     }
     const timer = setTimeout(() => {
@@ -349,7 +308,6 @@ export function UsersTableClient({
         role: roleFilter,
         page: 1,
         pageSize,
-        append: false,
       });
     }, 250);
     return () => clearTimeout(timer);
@@ -363,7 +321,6 @@ export function UsersTableClient({
     roleFilter,
     pageSize,
     fetchUsers,
-    mounted,
   ]);
 
   const applyPageSize = (nextSize: number) => {
@@ -371,7 +328,6 @@ export function UsersTableClient({
     setPageSize(clamped);
     setCustomSizeInput(String(clamped));
     setPage(1);
-    setNextCursor(null);
     usersQueryCache.clear();
   };
 
@@ -387,6 +343,7 @@ export function UsersTableClient({
 
   const goToPage = (targetPage: number) => {
     const clamped = Math.max(1, Math.min(totalPages, targetPage));
+    setPageInput(String(clamped));
     if (clamped === page && !loading) return;
     void fetchUsers({
       search,
@@ -398,41 +355,19 @@ export function UsersTableClient({
       role: roleFilter,
       page: clamped,
       pageSize,
-      append: false,
     });
   };
 
-  const loadMore = useCallback(() => {
-    if (loading || loadingMore || !hasMore) return;
-    void fetchUsers({
-      search,
-      filter,
-      sort,
-      sortDir,
-      verified: verifiedFilter,
-      hasProjects: projectsFilter,
-      role: roleFilter,
-      page: page + 1,
-      pageSize,
-      cursor: sort === "newest" && sortDir === "desc" ? nextCursor : null,
-      append: true,
-    });
-  }, [
-    loading,
-    loadingMore,
-    hasMore,
-    fetchUsers,
-    search,
-    filter,
-    sort,
-    sortDir,
-    verifiedFilter,
-    projectsFilter,
-    roleFilter,
-    page,
-    pageSize,
-    nextCursor,
-  ]);
+  const handlePageInputSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number.parseInt(pageInput, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > totalPages) {
+      toast.error(`Enter a page number between 1 and ${totalPages}`);
+      setPageInput(String(page));
+      return;
+    }
+    goToPage(parsed);
+  };
 
   const handleSortColumn = (col: AdminUserSort) => {
     if (sort === col) {
@@ -463,21 +398,6 @@ export function UsersTableClient({
       <ArrowDown className="h-3 w-3 text-foreground" />
     );
   };
-
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el || !hasMore) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          loadMore();
-        }
-      },
-      { rootMargin: "240px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [hasMore, loadMore]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -643,7 +563,6 @@ export function UsersTableClient({
         role: roleFilter,
         page: 1,
         pageSize,
-        append: false,
       });
     } catch {
       toast.error("Network error running bulk action");
@@ -1321,21 +1240,24 @@ export function UsersTableClient({
         </table>
       </div>
 
-      <div
-        ref={sentinelRef}
-        className="flex flex-col gap-3 rounded-xl border bg-card/60 px-3.5 py-2.5 text-xs text-muted-foreground lg:flex-row lg:items-center lg:justify-between"
-      >
+      <div className="flex flex-col gap-3 rounded-xl border bg-card/60 px-3.5 py-2.5 text-xs text-muted-foreground lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-3">
           <span>
-            Showing{" "}
-            <span className="font-medium text-foreground">
-              {users.length.toLocaleString()}
-            </span>{" "}
-            of{" "}
-            <span className="font-medium text-foreground">
-              {total.toLocaleString()}
-            </span>{" "}
-            user{total === 1 ? "" : "s"}
+            {total === 0 ? (
+              "No users to show"
+            ) : (
+              <>
+                Showing{" "}
+                <span className="font-medium text-foreground">
+                  {rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()}
+                </span>{" "}
+                of{" "}
+                <span className="font-medium text-foreground">
+                  {total.toLocaleString()}
+                </span>{" "}
+                user{total === 1 ? "" : "s"}
+              </>
+            )}
             {loading ? " · Updating..." : ""}
           </span>
 
@@ -1409,49 +1331,60 @@ export function UsersTableClient({
 
         <div className="flex flex-wrap items-center gap-2">
           {totalPages > 1 && (
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={page <= 1 || loading}
-                onClick={() => goToPage(page - 1)}
-                aria-label="Previous page"
-                className="h-8 w-8 cursor-pointer p-0"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </Button>
-              <span className="px-2 text-[11px] font-medium tabular-nums text-foreground">
-                Page {page} / {totalPages}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={page >= totalPages || loading}
-                onClick={() => goToPage(page + 1)}
-                aria-label="Next page"
-                className="h-8 w-8 cursor-pointer p-0"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          )}
+            <>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1 || loading}
+                  onClick={() => goToPage(page - 1)}
+                  aria-label="Previous page"
+                  className="h-8 w-8 cursor-pointer p-0"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+                <span className="px-2 text-[11px] font-medium tabular-nums text-foreground">
+                  Page {page} / {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => goToPage(page + 1)}
+                  aria-label="Next page"
+                  className="h-8 w-8 cursor-pointer p-0"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
 
-          {hasMore ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={loadingMore || loading}
-              onClick={loadMore}
-              className="h-8 cursor-pointer gap-1.5 px-3"
-            >
-              {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {loadingMore ? "Loading more..." : "Load more"}
-            </Button>
-          ) : total > 0 ? (
-            <span className="text-[11px]">All users loaded</span>
-          ) : null}
+              <form
+                onSubmit={handlePageInputSubmit}
+                className="flex items-center gap-1"
+              >
+                <Input
+                  type="number"
+                  min={1}
+                  max={totalPages}
+                  aria-label="Go to page"
+                  value={pageInput}
+                  onChange={(e) => setPageInput(e.target.value)}
+                  className="h-8 w-16 px-2 text-xs tabular-nums"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  disabled={loading}
+                  className="h-8 cursor-pointer px-2.5 text-[11px]"
+                >
+                  Go
+                </Button>
+              </form>
+            </>
+          )}
         </div>
       </div>
 
