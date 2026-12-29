@@ -1,11 +1,16 @@
 "use client";
 
 import {
+  AudioLines,
+  Brain,
   Database,
   Download,
   Eye,
+  FileArchive,
   FileCode,
   FileSpreadsheet,
+  Film,
+  Image as ImageIcon,
   Loader2,
   Sparkles,
   Upload,
@@ -24,7 +29,6 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
 } from "@/components/shadcn-ui/select";
 import {
   Sheet,
@@ -41,6 +45,11 @@ import {
   type SampleDatasetInfo,
   type UploadProgressInfo,
 } from "@/lib/api";
+import {
+  MODALITY_TASK_OPTIONS,
+  MODALITY_UI_COPY,
+  resolveEffectiveModality,
+} from "@/lib/modality";
 
 type ProjectSidebarProps = {
   project?: Project | null;
@@ -212,18 +221,44 @@ function ProjectDetails({
   fileInputRef,
 }: Omit<ProjectSidebarProps, "isLoading" | "project"> & { project: Project }) {
   const summary = datasetSummary?.summary;
+  const modality = resolveEffectiveModality(
+    datasetSummary,
+    project.dataset_file_name,
+  );
+  const isComplex = modality !== "tabular";
+  const uiCopy = MODALITY_UI_COPY[modality];
+  const taskOptions = MODALITY_TASK_OPTIONS[modality];
   const availableColumns = summary?.column_names ?? [];
+  const classDistribution = Object.entries(summary?.class_distribution || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
   const activeTarget =
     project.metadata?.target_column ?? summary?.suggested_target_column ?? "";
   const activeProblemType =
     project.metadata?.problem_type ?? summary?.problem_type ?? "";
+  const resolvedProblemValue = activeProblemType || AUTO_SELECT_VALUE;
   const activeProblemTypeLabel =
-    PROBLEM_TYPE_OPTIONS.find(
-      (opt) => opt.value === (activeProblemType || AUTO_SELECT_VALUE),
-    )?.label ?? activeProblemType;
+    resolvedProblemValue === AUTO_SELECT_VALUE
+      ? "Auto-detect"
+      : (taskOptions.find((opt) => opt.value === resolvedProblemValue)?.label ??
+        PROBLEM_TYPE_OPTIONS.find((opt) => opt.value === resolvedProblemValue)
+          ?.label ??
+        resolvedProblemValue.replace(/_/g, " "));
   const activeTargetLabel =
     activeTarget ||
     (availableColumns.length === 0 ? "Upload dataset first" : "Auto-detect");
+  const ModalityIcon =
+    modality === "image"
+      ? ImageIcon
+      : modality === "audio"
+        ? AudioLines
+        : modality === "video"
+          ? Film
+          : modality === "array"
+            ? Brain
+            : modality === "archive"
+              ? FileArchive
+              : FileSpreadsheet;
 
   return (
     <>
@@ -251,19 +286,26 @@ function ProjectDetails({
       </div>
 
       <div className="space-y-2.5 border-t pt-3.5">
-        <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-          Task &amp; Target
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+            {isComplex ? "Task & Classes" : "Task & Target"}
+          </h3>
+          {isComplex && (
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase text-primary">
+              {uiCopy.badge}
+            </span>
+          )}
+        </div>
         <div className="space-y-2.5 rounded-lg border bg-muted/30 p-2.5 text-xs">
           <div className="space-y-1">
             <label
               htmlFor="sidebar-problem-type"
               className="block text-[11px] font-medium text-muted-foreground"
             >
-              Problem Type
+              {uiCopy.taskLabel}
             </label>
             <Select
-              value={activeProblemType || AUTO_SELECT_VALUE}
+              value={resolvedProblemValue}
               onValueChange={(value) => {
                 if (typeof value !== "string") return;
                 onUpdateProjectTask?.({
@@ -277,57 +319,87 @@ function ProjectDetails({
                 size="sm"
                 className="w-full cursor-pointer bg-background text-xs text-foreground"
               >
-                <SelectValue>{activeProblemTypeLabel}</SelectValue>
+                <span className="truncate">{activeProblemTypeLabel}</span>
               </SelectTrigger>
               <SelectContent align="start">
-                {PROBLEM_TYPE_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
+                <SelectItem value={AUTO_SELECT_VALUE}>Auto-detect</SelectItem>
+                {(isComplex ? taskOptions : PROBLEM_TYPE_OPTIONS.slice(1)).map(
+                  (opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ),
+                )}
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1">
-            <label
-              htmlFor="sidebar-target-col"
-              className="block text-[11px] font-medium text-muted-foreground"
-            >
-              Target Column
-            </label>
-            <Select
-              value={activeTarget || AUTO_SELECT_VALUE}
-              onValueChange={(value) => {
-                if (typeof value !== "string") return;
-                onUpdateProjectTask?.({
-                  target_column: value === AUTO_SELECT_VALUE ? null : value,
-                });
-              }}
-              disabled={!onUpdateProjectTask || availableColumns.length === 0}
-            >
-              <SelectTrigger
-                id="sidebar-target-col"
-                size="sm"
-                className="w-full cursor-pointer bg-background font-mono text-xs text-foreground"
+          {isComplex ? (
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                {uiCopy.targetLabel}
+              </p>
+              {classDistribution.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {classDistribution.map(([label, count]) => (
+                    <span
+                      key={label}
+                      className="rounded border bg-background px-1.5 py-0.5 font-mono text-[10px]"
+                    >
+                      {label}{" "}
+                      <span className="text-muted-foreground">({count})</span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  {datasetSummary?.asset_count
+                    ? `${datasetSummary.asset_count} assets detected`
+                    : "Auto-detected from bundle"}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <label
+                htmlFor="sidebar-target-col"
+                className="block text-[11px] font-medium text-muted-foreground"
               >
-                <SelectValue>{activeTargetLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectContent align="start">
-                <SelectItem value={AUTO_SELECT_VALUE} className="font-sans">
-                  {availableColumns.length === 0
-                    ? "Upload dataset first"
-                    : "Auto-detect"}
-                </SelectItem>
-                {availableColumns.map((col) => (
-                  <SelectItem key={col} value={col} className="font-mono">
-                    {col}
+                Target Column
+              </label>
+              <Select
+                value={activeTarget || AUTO_SELECT_VALUE}
+                onValueChange={(value) => {
+                  if (typeof value !== "string") return;
+                  onUpdateProjectTask?.({
+                    target_column: value === AUTO_SELECT_VALUE ? null : value,
+                  });
+                }}
+                disabled={!onUpdateProjectTask || availableColumns.length === 0}
+              >
+                <SelectTrigger
+                  id="sidebar-target-col"
+                  size="sm"
+                  className="w-full cursor-pointer bg-background font-mono text-xs text-foreground"
+                >
+                  <span className="truncate">{activeTargetLabel}</span>
+                </SelectTrigger>
+                <SelectContent align="start">
+                  <SelectItem value={AUTO_SELECT_VALUE} className="font-sans">
+                    {availableColumns.length === 0
+                      ? "Upload dataset first"
+                      : "Auto-detect"}
                   </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+                  {availableColumns.map((col) => (
+                    <SelectItem key={col} value={col} className="font-mono">
+                      {col}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <p className="text-[11px] leading-snug text-muted-foreground">
-            Or tell chat: &ldquo;switch to regression&rdquo;
+            {uiCopy.chatHint}
           </p>
         </div>
       </div>
@@ -336,12 +408,21 @@ function ProjectDetails({
         <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
           Dataset
         </h3>
+        {uploadProgress && (
+          <UploadProgressBar
+            progress={uploadProgress}
+            onCancel={onCancelUpload}
+            compact
+          />
+        )}
         {project.dataset_path ? (
           <div className="space-y-2">
             <div className="flex flex-col gap-1 rounded-md border bg-muted/30 p-2.5 text-xs">
               <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
-                <span className="font-semibold">Ready</span>
+                <ModalityIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-semibold">
+                  {isComplex ? `${uiCopy.badge} Ready` : "Ready"}
+                </span>
               </div>
               {project.dataset_file_name && (
                 <span
@@ -353,7 +434,21 @@ function ProjectDetails({
               )}
               {summary && (
                 <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                  {summary.rows.toLocaleString()} rows · {summary.columns} cols
+                  {isComplex
+                    ? `${(datasetSummary?.asset_count ?? summary.asset_count ?? summary.rows ?? 0).toLocaleString()} ${
+                        modality === "image"
+                          ? "images"
+                          : modality === "audio"
+                            ? "clips"
+                            : modality === "video"
+                              ? "videos"
+                              : "assets"
+                      }${
+                        classDistribution.length > 0
+                          ? ` · ${classDistribution.length} classes`
+                          : ""
+                      }`
+                    : `${summary.rows.toLocaleString()} rows · ${summary.columns} cols`}
                 </span>
               )}
             </div>

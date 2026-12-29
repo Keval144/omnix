@@ -1,7 +1,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
-import { cacheLife, cacheTag } from "next/cache";
+import { cachedAdminFetch } from "@/lib/admin/redis-cache";
 import { db } from "@/lib/db";
 
 // Estimated blended cost per 1M tokens (USD) for rough abuse/spend tracking.
@@ -246,7 +246,7 @@ export async function getAdminUsers(params: {
   const search = (params.search ?? "").trim();
   const filter = params.filter ?? "all";
   const sort = params.sort ?? "newest";
-  const pageSize = Math.min(100, Math.max(10, params.pageSize ?? 25));
+  const pageSize = Math.min(100, Math.max(1, params.pageSize ?? 10));
   const page = Math.max(1, params.page ?? 1);
 
   // Keyset cursor format: "<isoCreatedAt>|<userId>" (used when sort === "newest").
@@ -593,26 +593,22 @@ export interface AdminTokenAnalytics {
 }
 
 export async function getCachedAdminOverview(): Promise<AdminOverviewData> {
-  "use cache";
-  cacheTag("admin-overview");
-  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
-  return getAdminOverview();
+  return cachedAdminFetch("overview:v1", 120, () => getAdminOverview());
 }
 
 export async function getCachedAdminUsersFirstPage() {
-  "use cache";
-  cacheTag("admin-users");
-  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
-  return getAdminUsers({ page: 1, pageSize: 25 });
+  return cachedAdminFetch("users:p1:s10:v1", 60, () =>
+    getAdminUsers({ page: 1, pageSize: 10 }),
+  );
 }
 
 export async function getCachedAdminTokenAnalytics(
   daysInput = 30,
 ): Promise<AdminTokenAnalytics> {
-  "use cache";
-  cacheTag("admin-tokens");
-  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
-  return getAdminTokenAnalytics(daysInput);
+  const days = [1, 7, 30, 90].includes(daysInput) ? daysInput : 30;
+  return cachedAdminFetch(`tokens:d${days}:v1`, 120, () =>
+    getAdminTokenAnalytics(days),
+  );
 }
 
 export async function getAdminTokenAnalytics(

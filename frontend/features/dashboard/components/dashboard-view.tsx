@@ -1,14 +1,18 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { ProjectForm } from "@/features/dashboard/components/project-form";
 import { RecentChatsCard } from "@/features/dashboard/components/recent-chats";
 import { StatsGrid } from "@/features/dashboard/components/stats-grid";
 import { MAX_CHATS } from "@/features/dashboard/constants";
 import { trackEvent } from "@/lib/analytics";
-import { loadSampleDataset } from "@/lib/api";
+import {
+  loadSampleDataset,
+  MAX_COMPLEX_UPLOAD_BYTES,
+  type UploadProgressInfo,
+} from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import {
   createProject,
@@ -29,6 +33,9 @@ export function DashboardView() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] =
+    useState<UploadProgressInfo | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
 
@@ -49,10 +56,28 @@ export function DashboardView() {
       toast.error("Please select a file to upload");
       return;
     }
+    if (file.size > MAX_COMPLEX_UPLOAD_BYTES) {
+      toast.error("File exceeds the 400 MiB upload limit.");
+      return;
+    }
 
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     setIsSubmitting(true);
+    setUploadProgress({
+      phase: "preparing",
+      fileName: file.name,
+      loadedBytes: 0,
+      totalBytes: file.size,
+      percent: 0,
+      speedBytesPerSec: 0,
+      etaSeconds: null,
+    });
     try {
-      const project = await createProject(name, description, file);
+      const project = await createProject(name, description, file, {
+        onProgress: (info) => setUploadProgress(info),
+        signal: controller.signal,
+      });
       trackEvent("project_created", {
         source: "dashboard",
         has_initial_file: true,
@@ -61,9 +86,15 @@ export function DashboardView() {
       refresh();
       router.push(`/dashboard/chat?project_id=${project.project_id}`);
     } catch (error) {
-      handleApiError(error, "Failed to create project");
+      if (error instanceof DOMException && error.name === "AbortError") {
+        toast.info("Upload cancelled");
+      } else {
+        handleApiError(error, "Failed to create project");
+      }
     } finally {
+      uploadAbortRef.current = null;
       setIsSubmitting(false);
+      setUploadProgress(null);
     }
   };
 
@@ -153,7 +184,10 @@ export function DashboardView() {
         <ProjectForm
           name={name}
           description={description}
+          file={file}
           isSubmitting={isSubmitting}
+          uploadProgress={uploadProgress}
+          onCancelUpload={() => uploadAbortRef.current?.abort()}
           usedSlots={usedSlots}
           maxChats={MAX_CHATS}
           samples={samples}

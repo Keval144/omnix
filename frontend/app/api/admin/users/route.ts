@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
   const rawSort = (searchParams.get("sort") ?? "newest") as AdminUserSort;
   const page = Number.parseInt(searchParams.get("page") ?? "1", 10) || 1;
   const pageSize =
-    Number.parseInt(searchParams.get("pageSize") ?? "25", 10) || 25;
+    Number.parseInt(searchParams.get("pageSize") ?? "10", 10) || 10;
   const cursor = searchParams.get("cursor");
 
   const filter: AdminUserFilter = VALID_FILTERS.has(rawFilter)

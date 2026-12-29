@@ -1,16 +1,8 @@
 import "server-only";
 
-const CACHE_TTL_MS = 120_000;
-const MAX_CACHE_ENTRIES = 64;
+import { cachedAdminFetch } from "@/lib/admin/redis-cache";
+
 const RECORDING_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-
-interface CacheEntry<T> {
-  expiresAt: number;
-  value: T;
-}
-
-const cache = new Map<string, CacheEntry<unknown>>();
-const inFlight = new Map<string, Promise<unknown[][]>>();
 
 function stripQuotes(raw: string | undefined): string {
   if (!raw) return "";
@@ -22,24 +14,6 @@ function stripQuotes(raw: string | undefined): string {
     return trimmed.slice(1, -1).trim();
   }
   return trimmed;
-}
-
-function getCached<T>(key: string): T | null {
-  const entry = cache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    cache.delete(key);
-    return null;
-  }
-  return entry.value as T;
-}
-
-function setCached<T>(key: string, value: T, ttlMs = CACHE_TTL_MS) {
-  if (cache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest) cache.delete(oldest);
-  }
-  cache.set(key, { expiresAt: Date.now() + ttlMs, value });
 }
 
 export function getPostHogAdminConfig() {
@@ -120,14 +94,8 @@ async function runHogQL(
       cfg.configError ?? "PostHog admin credentials are not configured",
     );
   }
-  if (cacheKey) {
-    const hit = getCached<unknown[][]>(cacheKey);
-    if (hit) return hit;
-    const pending = inFlight.get(cacheKey);
-    if (pending) return pending;
-  }
 
-  const exec = (async () => {
+  const exec = async (): Promise<unknown[][]> => {
     const res = await fetch(
       `${cfg.host}/api/projects/${cfg.projectId}/query/`,
       {
@@ -151,23 +119,13 @@ async function runHogQL(
     }
 
     const data = (await res.json()) as { results?: unknown[][] };
-    const rows = Array.isArray(data.results) ? data.results : [];
-    if (cacheKey) {
-      setCached(cacheKey, rows);
-    }
-    return rows;
-  })();
+    return Array.isArray(data.results) ? data.results : [];
+  };
 
   if (cacheKey) {
-    inFlight.set(cacheKey, exec);
+    return cachedAdminFetch(`posthog:${cacheKey}`, 180, exec);
   }
-  try {
-    return await exec;
-  } finally {
-    if (cacheKey) {
-      inFlight.delete(cacheKey);
-    }
-  }
+  return exec();
 }
 
 export interface PostHogAnalyticsResult {

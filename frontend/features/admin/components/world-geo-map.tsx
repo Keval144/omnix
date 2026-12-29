@@ -246,14 +246,22 @@ export function WorldGeoMap({ countries }: { countries: CountryDatum[] }) {
     pinned?: boolean;
   } | null>(null);
 
-  const { byCode, byName, maxUsers, totalUsers } = useMemo(() => {
+  const { byCode, byName, maxUsers, totalUsers, activeList } = useMemo(() => {
     const codeMap = new Map<string, number>();
     const nameMap = new Map<string, number>();
+    const activeEntries = new Map<string, number>();
     let total = 0;
 
     for (const c of countries) {
       if (!Number.isFinite(c.users) || c.users <= 0) continue;
       total += c.users;
+      const displayName = c.country?.trim() || c.countryCode || "Unknown";
+      if (displayName.toLowerCase() !== "unknown") {
+        activeEntries.set(
+          displayName,
+          (activeEntries.get(displayName) ?? 0) + c.users,
+        );
+      }
       if (c.countryCode) {
         const code = c.countryCode.trim().toUpperCase();
         codeMap.set(code, (codeMap.get(code) ?? 0) + c.users);
@@ -271,11 +279,15 @@ export function WorldGeoMap({ countries }: { countries: CountryDatum[] }) {
     let max = 0;
     for (const v of codeMap.values()) max = Math.max(max, v);
     for (const v of nameMap.values()) max = Math.max(max, v);
+    const list = Array.from(activeEntries.entries())
+      .map(([name, users]) => ({ name, users }))
+      .sort((a, b) => b.users - a.users);
     return {
       byCode: codeMap,
       byName: nameMap,
       maxUsers: Math.max(1, max),
       totalUsers: total,
+      activeList: list,
     };
   }, [countries]);
 
@@ -295,14 +307,69 @@ export function WorldGeoMap({ countries }: { countries: CountryDatum[] }) {
     return 0;
   };
 
-  const getFillOpacity = (users: number): number => {
-    if (users <= 0) return 0;
-    const ratio = Math.log1p(users) / Math.log1p(maxUsers);
-    return Math.min(0.95, Math.max(0.22, ratio));
+  const getFillColor = (users: number, active: boolean): string => {
+    if (users > 0) {
+      if (active) return "var(--primary)";
+      // High minimum mix (48%) so even 1-user countries pop vividly against inactive land.
+      const ratio = Math.log1p(users) / Math.log1p(maxUsers);
+      const pct = Math.round(Math.min(100, Math.max(48, 48 + ratio * 52)));
+      return `color-mix(in oklab, var(--primary) ${pct}%, var(--background))`;
+    }
+    if (active) return "var(--accent)";
+    return "color-mix(in oklab, var(--muted-foreground) 15%, var(--muted))";
   };
 
   return (
     <div className="space-y-3">
+      {activeList.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            Active countries:
+          </span>
+          {activeList.slice(0, 8).map((item) => {
+            const isSelected =
+              selected &&
+              (normalizeName(selected.name) === normalizeName(item.name) ||
+                NAME_ALIASES[normalizeName(item.name)] ===
+                  normalizeName(selected.name));
+            return (
+              <button
+                key={item.name}
+                type="button"
+                onClick={() =>
+                  setSelected(
+                    isSelected
+                      ? null
+                      : {
+                          name: item.name,
+                          users: item.users,
+                          x: 16,
+                          y: 16,
+                          pinned: true,
+                        },
+                  )
+                }
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  isSelected
+                    ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                    : "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/20"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isSelected ? "bg-primary-foreground" : "bg-primary"
+                  }`}
+                />
+                <span>{item.name}</span>
+                <span className="font-mono tabular-nums opacity-80">
+                  {item.users.toLocaleString()}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="relative w-full overflow-hidden rounded-lg border bg-muted/20">
         <svg
           viewBox="0 0 960 470"
@@ -320,8 +387,11 @@ export function WorldGeoMap({ countries }: { countries: CountryDatum[] }) {
         >
           {COUNTRY_PATHS.map((entry) => {
             const users = getUsersForCountry(entry);
-            const active = selected?.name === entry.name;
-            const opacity = getFillOpacity(users);
+            const normEntry = normalizeName(entry.name);
+            const normSel = selected ? normalizeName(selected.name) : "";
+            const active =
+              Boolean(selected) &&
+              (normSel === normEntry || NAME_ALIASES[normSel] === normEntry);
             return (
               /* biome-ignore lint/a11y/useSemanticElements: SVG path cannot be an HTML button */
               <path
@@ -330,16 +400,24 @@ export function WorldGeoMap({ countries }: { countries: CountryDatum[] }) {
                 role="button"
                 tabIndex={users > 0 ? 0 : -1}
                 aria-label={`${entry.name}: ${users} user${users === 1 ? "" : "s"}`}
-                className="cursor-pointer stroke-background transition-colors duration-150 focus:outline-none"
-                strokeWidth={active ? 1.4 : 0.6}
-                fill={
+                className="cursor-pointer transition-all duration-150 focus:outline-none"
+                stroke={
+                  active
+                    ? "var(--foreground)"
+                    : users > 0
+                      ? "var(--primary)"
+                      : "var(--background)"
+                }
+                strokeWidth={active ? 1.8 : users > 0 ? 1.0 : 0.55}
+                fill={getFillColor(users, active)}
+                style={
                   users > 0
-                    ? active
-                      ? "hsl(var(--primary))"
-                      : `color-mix(in oklab, hsl(var(--primary)) ${Math.round(opacity * 100)}%, hsl(var(--muted)))`
-                    : active
-                      ? "hsl(var(--accent))"
-                      : "hsl(var(--muted-foreground) / 0.18)"
+                    ? {
+                        filter: active
+                          ? "drop-shadow(0 0 8px color-mix(in oklab, var(--primary) 75%, transparent))"
+                          : "drop-shadow(0 0 4px color-mix(in oklab, var(--primary) 40%, transparent))",
+                      }
+                    : undefined
                 }
                 onPointerMove={(e) => {
                   const rect =
@@ -413,7 +491,7 @@ export function WorldGeoMap({ countries }: { countries: CountryDatum[] }) {
             className="h-2 w-24 rounded-full border border-border/50"
             style={{
               background:
-                "linear-gradient(90deg, hsl(var(--muted-foreground) / 0.18), hsl(var(--primary) / 0.35), hsl(var(--primary) / 0.95))",
+                "linear-gradient(90deg, color-mix(in oklab, var(--muted-foreground) 15%, var(--muted)), color-mix(in oklab, var(--primary) 48%, var(--background)), var(--primary))",
             }}
           />
           <span className="font-mono tabular-nums">

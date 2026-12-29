@@ -2,8 +2,9 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { desc, eq, ilike, or, type SQL } from "drizzle-orm";
-import { cacheLife, cacheTag, revalidateTag } from "next/cache";
+import { revalidateTag } from "next/cache";
 import { adminAuditLogs } from "@/drizzle/schema";
+import { cachedAdminFetch } from "@/lib/admin/redis-cache";
 import { db } from "@/lib/db";
 
 export interface AuditEntryInput {
@@ -66,10 +67,8 @@ export async function getCachedAdminAuditLogs(params?: {
   search?: string;
   limit?: number;
 }) {
-  "use cache";
-  cacheTag("admin-audit");
-  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
-  return getAdminAuditLogs(params);
+  const key = `audit:${params?.action ?? "all"}:${params?.search ?? ""}:${params?.limit ?? 100}`;
+  return cachedAdminFetch(key, 60, () => getAdminAuditLogs(params));
 }
 
 export async function getAdminAuditLogs(params?: {

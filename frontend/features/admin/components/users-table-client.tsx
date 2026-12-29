@@ -2,6 +2,8 @@
 
 import {
   Ban,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Loader2,
   LogOut,
@@ -49,6 +51,8 @@ const FILTER_OPTIONS: Array<{ value: AdminUserFilter; label: string }> = [
   { value: "credential", label: "Email" },
 ];
 
+const PAGE_SIZE_PRESETS = [10, 15, 20] as const;
+
 const USERS_CACHE_TTL_MS = 30_000;
 const usersQueryCache = new Map<
   string,
@@ -91,6 +95,9 @@ export function UsersTableClient({
   const [total, setTotal] = useState(initialTotal);
   const [totalPages, setTotalPages] = useState(initialTotalPages);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [customMode, setCustomMode] = useState(false);
+  const [customSizeInput, setCustomSizeInput] = useState("10");
   const [nextCursor, setNextCursor] = useState<string | null>(
     initialNextCursor,
   );
@@ -120,6 +127,7 @@ export function UsersTableClient({
       filter: AdminUserFilter;
       sort: AdminUserSort;
       page: number;
+      pageSize: number;
       cursor?: string | null;
       append: boolean;
     }) => {
@@ -128,7 +136,7 @@ export function UsersTableClient({
         filter: opts.filter,
         sort: opts.sort,
         page: String(opts.page),
-        pageSize: "25",
+        pageSize: String(opts.pageSize),
       });
       if (opts.append && opts.sort === "newest" && opts.cursor) {
         qs.set("cursor", opts.cursor);
@@ -218,10 +226,49 @@ export function UsersTableClient({
       return;
     }
     const timer = setTimeout(() => {
-      void fetchUsers({ search, filter, sort, page: 1, append: false });
+      void fetchUsers({
+        search,
+        filter,
+        sort,
+        page: 1,
+        pageSize,
+        append: false,
+      });
     }, 250);
     return () => clearTimeout(timer);
-  }, [search, filter, sort, fetchUsers, mounted]);
+  }, [search, filter, sort, pageSize, fetchUsers, mounted]);
+
+  const applyPageSize = (nextSize: number) => {
+    const clamped = Math.min(100, Math.max(1, Math.floor(nextSize)));
+    setPageSize(clamped);
+    setCustomSizeInput(String(clamped));
+    setPage(1);
+    setNextCursor(null);
+    usersQueryCache.clear();
+  };
+
+  const handleCustomSizeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number.parseInt(customSizeInput, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 100) {
+      toast.error("Enter a custom amount between 1 and 100");
+      return;
+    }
+    applyPageSize(parsed);
+  };
+
+  const goToPage = (targetPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, targetPage));
+    if (clamped === page && !loading) return;
+    void fetchUsers({
+      search,
+      filter,
+      sort,
+      page: clamped,
+      pageSize,
+      append: false,
+    });
+  };
 
   const loadMore = useCallback(() => {
     if (loading || loadingMore || !hasMore) return;
@@ -230,6 +277,7 @@ export function UsersTableClient({
       filter,
       sort,
       page: page + 1,
+      pageSize,
       cursor: sort === "newest" ? nextCursor : null,
       append: true,
     });
@@ -242,6 +290,7 @@ export function UsersTableClient({
     filter,
     sort,
     page,
+    pageSize,
     nextCursor,
   ]);
 
@@ -362,7 +411,14 @@ export function UsersTableClient({
       setBulkReason("");
       setSelectedIds(new Set());
       usersQueryCache.clear();
-      void fetchUsers({ search, filter, sort, page: 1, append: false });
+      void fetchUsers({
+        search,
+        filter,
+        sort,
+        page: 1,
+        pageSize,
+        append: false,
+      });
     } catch {
       toast.error("Network error running bulk action");
     } finally {
@@ -872,27 +928,136 @@ export function UsersTableClient({
 
       <div
         ref={sentinelRef}
-        className="flex flex-col items-center justify-between gap-2 text-xs text-muted-foreground sm:flex-row"
+        className="flex flex-col gap-3 rounded-xl border bg-card/60 px-3.5 py-2.5 text-xs text-muted-foreground lg:flex-row lg:items-center lg:justify-between"
       >
-        <span>
-          Showing {users.length.toLocaleString()} of {total.toLocaleString()}{" "}
-          user{total === 1 ? "" : "s"}
-          {loading ? " · Updating..." : ""}
-        </span>
-        {hasMore ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={loadingMore || loading}
-            onClick={loadMore}
-            className="h-8 cursor-pointer gap-1.5 px-3"
-          >
-            {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {loadingMore ? "Loading more..." : "Load more users"}
-          </Button>
-        ) : total > 0 ? (
-          <span className="text-[11px]">All users loaded</span>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <span>
+            Showing{" "}
+            <span className="font-medium text-foreground">
+              {users.length.toLocaleString()}
+            </span>{" "}
+            of{" "}
+            <span className="font-medium text-foreground">
+              {total.toLocaleString()}
+            </span>{" "}
+            user{total === 1 ? "" : "s"}
+            {loading ? " · Updating..." : ""}
+          </span>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">Per page:</span>
+            <div className="flex items-center gap-0.5 rounded-lg border bg-muted/40 p-0.5">
+              {PAGE_SIZE_PRESETS.map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => {
+                    setCustomMode(false);
+                    applyPageSize(size);
+                  }}
+                  className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                    !customMode && pageSize === size
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {size}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomMode(true);
+                  setCustomSizeInput(String(pageSize));
+                }}
+                className={`cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                  customMode ||
+                  !PAGE_SIZE_PRESETS.includes(
+                    pageSize as (typeof PAGE_SIZE_PRESETS)[number],
+                  )
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Custom
+              </button>
+            </div>
+            {(customMode ||
+              !PAGE_SIZE_PRESETS.includes(
+                pageSize as (typeof PAGE_SIZE_PRESETS)[number],
+              )) && (
+              <form
+                onSubmit={handleCustomSizeSubmit}
+                className="flex items-center gap-1"
+              >
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  aria-label="Custom users per page"
+                  value={customSizeInput}
+                  onChange={(e) => setCustomSizeInput(e.target.value)}
+                  className="h-7 w-16 px-2 text-xs tabular-nums"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 cursor-pointer px-2 text-[11px]"
+                >
+                  Apply
+                </Button>
+              </form>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => goToPage(page - 1)}
+                aria-label="Previous page"
+                className="h-8 w-8 cursor-pointer p-0"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+              <span className="px-2 text-[11px] font-medium tabular-nums text-foreground">
+                Page {page} / {totalPages}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => goToPage(page + 1)}
+                aria-label="Next page"
+                className="h-8 w-8 cursor-pointer p-0"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          )}
+
+          {hasMore ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loadingMore || loading}
+              onClick={loadMore}
+              className="h-8 cursor-pointer gap-1.5 px-3"
+            >
+              {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {loadingMore ? "Loading more..." : "Load more"}
+            </Button>
+          ) : total > 0 ? (
+            <span className="text-[11px]">All users loaded</span>
+          ) : null}
+        </div>
       </div>
 
       <Dialog

@@ -17,14 +17,11 @@ import type {
   DatasetSummaryResponse,
   NotebookGenerateOptions,
 } from "@/lib/api";
-
-const PROBLEM_TYPE_OPTIONS = [
-  { value: "", label: "Auto-detect" },
-  { value: "classification", label: "Classification" },
-  { value: "regression", label: "Regression" },
-  { value: "time_series_forecasting", label: "Time Series Forecasting" },
-  { value: "nlp", label: "NLP / Text" },
-];
+import {
+  MODALITY_TASK_OPTIONS,
+  MODALITY_UI_COPY,
+  resolveEffectiveModality,
+} from "@/lib/modality";
 
 function resolveDisplayColumns(columnNames: string[]): {
   columns: string[];
@@ -62,14 +59,24 @@ export function GenerateNotebookDialog({
   onGenerate: (options: NotebookGenerateOptions) => Promise<void>;
   initialOptions?: NotebookGenerateOptions | null;
 }) {
+  const modality = resolveEffectiveModality(dataset);
+  const isComplex = modality !== "tabular";
+  const uiCopy = MODALITY_UI_COPY[modality];
+  const taskOptions = MODALITY_TASK_OPTIONS[modality];
+  const summary = dataset?.summary;
+
   const { columns, wasUnsplit } = resolveDisplayColumns(
-    dataset?.summary?.column_names || [],
+    summary?.column_names || [],
   );
-  const aiSuggestedTarget = dataset?.summary?.suggested_target_column || "";
-  const aiSuggestedReason = dataset?.summary?.suggested_target_reason || "";
+  const aiSuggestedTarget = summary?.suggested_target_column || "";
+  const aiSuggestedReason = summary?.suggested_target_reason || "";
   const autoTarget =
     aiSuggestedTarget ||
     (columns.length > 0 ? columns[columns.length - 1] : "");
+
+  const detectedClasses = Object.entries(summary?.class_distribution || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
 
   const [targetColumn, setTargetColumn] = useState("");
   const [problemType, setProblemType] = useState("");
@@ -86,7 +93,7 @@ export function GenerateNotebookDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await onGenerate({
-      target_column: targetColumn || null,
+      target_column: isComplex ? null : targetColumn || null,
       problem_type: problemType || null,
       instructions: instructions.trim() || null,
     });
@@ -97,55 +104,97 @@ export function GenerateNotebookDialog({
       <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
         <form onSubmit={handleSubmit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
+            <DialogTitle className="flex flex-wrap items-center gap-2">
               <Sparkles className="h-4 w-4 text-primary" />
-              Generate Notebook
+              <span>{uiCopy.dialogTitle}</span>
+              {isComplex && (
+                <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-primary">
+                  {uiCopy.badge}
+                </span>
+              )}
             </DialogTitle>
-            <DialogDescription>
-              Choose your target column, task type, and optional instructions
-              before generating a new `.ipynb` version.
-            </DialogDescription>
+            <DialogDescription>{uiCopy.dialogDesc}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="target-column" className="text-xs">
-                Target Column
-              </Label>
-              <select
-                id="target-column"
-                value={targetColumn}
-                onChange={(e) => setTargetColumn(e.target.value)}
-                disabled={isGenerating}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <option value="">
-                  {autoTarget
-                    ? aiSuggestedTarget
-                      ? `AI suggested: ${autoTarget}`
-                      : `Auto-detect (${autoTarget})`
-                    : "Auto-detect (last column)"}
-                </option>
-                {columns.map((col) => (
-                  <option key={col} value={col}>
-                    {col}
-                    {col === aiSuggestedTarget ? " ★" : ""}
-                    {!wasUnsplit && dataset?.summary?.column_types?.[col]
-                      ? ` (${dataset.summary.column_types[col]})`
-                      : ""}
-                  </option>
-                ))}
-              </select>
-              {!targetColumn && aiSuggestedReason && (
-                <p className="text-[11px] text-muted-foreground">
-                  {aiSuggestedReason}
+            {isComplex ? (
+              <div className="space-y-1.5 rounded-lg border bg-muted/35 p-3 text-xs">
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  {uiCopy.targetLabel}
                 </p>
-              )}
-            </div>
+                {detectedClasses.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {detectedClasses.map(([label, count]) => (
+                      <span
+                        key={label}
+                        className="rounded-md border bg-background px-2 py-0.5 font-mono text-[11px]"
+                      >
+                        {label}{" "}
+                        <span className="text-muted-foreground">({count})</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-foreground">
+                    Auto-detected from{" "}
+                    <span className="font-mono">
+                      {dataset?.file_name || "uploaded bundle"}
+                    </span>
+                    {dataset?.asset_count
+                      ? ` (${dataset.asset_count} assets)`
+                      : ""}
+                  </p>
+                )}
+                {summary?.suggested_models &&
+                  summary.suggested_models.length > 0 && (
+                    <p className="pt-1 text-[11px] text-muted-foreground">
+                      Suggested PyTorch stack:{" "}
+                      <span className="font-mono text-foreground">
+                        {summary.suggested_models.join(", ")}
+                      </span>
+                    </p>
+                  )}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="target-column" className="text-xs">
+                  {uiCopy.targetLabel}
+                </Label>
+                <select
+                  id="target-column"
+                  value={targetColumn}
+                  onChange={(e) => setTargetColumn(e.target.value)}
+                  disabled={isGenerating}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <option value="">
+                    {autoTarget
+                      ? aiSuggestedTarget
+                        ? `AI suggested: ${autoTarget}`
+                        : `Auto-detect (${autoTarget})`
+                      : "Auto-detect (last column)"}
+                  </option>
+                  {columns.map((col) => (
+                    <option key={col} value={col}>
+                      {col}
+                      {col === aiSuggestedTarget ? " ★" : ""}
+                      {!wasUnsplit && summary?.column_types?.[col]
+                        ? ` (${summary.column_types[col]})`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+                {!targetColumn && aiSuggestedReason && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {aiSuggestedReason}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="problem-type" className="text-xs">
-                Problem Type
+                {uiCopy.taskLabel}
               </Label>
               <select
                 id="problem-type"
@@ -154,8 +203,11 @@ export function GenerateNotebookDialog({
                 disabled={isGenerating}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {PROBLEM_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value || "auto"} value={opt.value}>
+                <option value="">
+                  Auto-detect ({taskOptions[0]?.label || "PyTorch"})
+                </option>
+                {taskOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
@@ -170,7 +222,7 @@ export function GenerateNotebookDialog({
                 id="nb-instructions"
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
-                placeholder="e.g., Compare Logistic Regression vs Random Forest, handle class imbalance with SMOTE, include SHAP feature importance..."
+                placeholder={uiCopy.placeholder}
                 rows={3}
                 disabled={isGenerating}
                 className="resize-none text-xs"

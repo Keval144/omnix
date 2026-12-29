@@ -692,8 +692,54 @@ class DatasetService:
                 return rechecked
 
             summary = dataset.summary
-            # Self-heal legacy semicolon/tab/pipe CSV summaries that were saved with 1 unsplit column.
-            if summary_looks_unsplit(summary):
+            effective_modality = getattr(dataset, "modality", None) or resolve_modality_for_extension(
+                Path(dataset.file_name or "").suffix.lower()
+            )
+            # Self-heal legacy complex datasets (.zip/image/audio/video/array) that were never profiled
+            # or were erroneously labeled tabular before modality columns existed.
+            needs_complex_reprofile = effective_modality != "tabular" and (
+                not isinstance(summary, dict) or summary.get("modality") in {None, "tabular"}
+            )
+            if needs_complex_reprofile:
+                try:
+                    from services.profilers import profile_complex_dataset
+
+                    if is_s3_path(dataset.file_path):
+                        if is_s3_configured():
+                            ext = Path(dataset.file_name or "").suffix.lower() or ".bin"
+                            with download_s3_to_tempfile(dataset.file_path, suffix=ext) as tmp:
+                                eff_mod, c_summary, c_assets = await asyncio.to_thread(
+                                    profile_complex_dataset, tmp, dataset.file_name
+                                )
+                            effective_modality = eff_mod
+                            summary = c_summary
+                            dataset.modality = eff_mod
+                            dataset.asset_count = len(c_assets)
+                            dataset.summary = c_summary
+                            dataset.status = DatasetStatus.READY
+                            await self.session.commit()
+                    else:
+                        resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+                        if Path(resolved).exists():
+                            eff_mod, c_summary, c_assets = await asyncio.to_thread(
+                                profile_complex_dataset, resolved, dataset.file_name
+                            )
+                            effective_modality = eff_mod
+                            summary = c_summary
+                            dataset.modality = eff_mod
+                            dataset.asset_count = len(c_assets)
+                            dataset.summary = c_summary
+                            dataset.status = DatasetStatus.READY
+                            manifest_file = Path(resolved).parent / f"{dataset.dataset_id}_manifest.json"
+                            await asyncio.to_thread(
+                                manifest_file.write_bytes,
+                                json.dumps({"modality": eff_mod, "assets": c_assets}, ensure_ascii=False).encode("utf-8"),
+                            )
+                            dataset.manifest_path = str(manifest_file)
+                            await self.session.commit()
+                except Exception as exc:
+                    logger.warning(f"Failed to re-profile complex dataset {project_id}: {exc}")
+            elif effective_modality == "tabular" and summary_looks_unsplit(summary):
                 try:
                     if is_s3_path(dataset.file_path):
                         if is_s3_configured():
@@ -709,12 +755,18 @@ class DatasetService:
                 except Exception as exc:
                     logger.warning(f"Failed to re-analyze unsplit dataset summary for {project_id}: {exc}")
 
+            if isinstance(summary, dict) and summary.get("modality") in {"image", "audio", "video", "array", "archive"}:
+                effective_modality = str(summary["modality"])
+
             payload = {
                 "dataset_id": dataset.dataset_id,
                 "project_id": dataset.project_id,
                 "file_name": dataset.file_name,
                 "file_size": dataset.file_size,
                 "file_type": dataset.file_type,
+                "modality": effective_modality,
+                "asset_count": dataset.asset_count,
+                "manifest_path": dataset.manifest_path,
                 "status": dataset.status.value if hasattr(dataset.status, "value") else str(dataset.status),
                 "uploaded_at": dataset.uploaded_at,
                 "summary": summary,
@@ -734,6 +786,21 @@ class DatasetService:
         include_ai: bool = True,
     ) -> dict:
         dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        ext = Path(dataset.file_name or "").suffix.lower()
+        modality = dataset.modality if dataset.modality and dataset.modality != "tabular" else resolve_modality_for_extension(ext)
+        if modality != "tabular":
+            summary = dataset.summary if isinstance(dataset.summary, dict) else {}
+            return {
+                "modality": modality,
+                "file_name": dataset.file_name,
+                "asset_count": dataset.asset_count or summary.get("asset_count") or 0,
+                "summary": summary,
+                "is_complex_modality": True,
+                "message": (
+                    f"This is a {modality} dataset ({dataset.file_name}). "
+                    "Use the Dataset tab to inspect assets, class distribution, quality flags, and PyTorch pipeline advice."
+                ),
+            }
         variant_raw = f"{dataset.dataset_id}|{target_column or ''}|{int(include_ai)}"
         variant = hashlib.sha256(variant_raw.encode("utf-8")).hexdigest()[:16]
 
@@ -839,6 +906,28 @@ class DatasetService:
         sort_dir: str = "asc",
     ) -> dict:
         dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        ext = Path(dataset.file_name or "").suffix.lower()
+        modality = dataset.modality if dataset.modality and dataset.modality != "tabular" else resolve_modality_for_extension(ext)
+        if modality != "tabular":
+            return {
+                "dataset_id": dataset.dataset_id,
+                "project_id": dataset.project_id,
+                "file_name": dataset.file_name,
+                "file_type": dataset.file_type,
+                "columns": [],
+                "column_types": {},
+                "missing_counts": {},
+                "column_values": {},
+                "total_rows": dataset.asset_count or 0,
+                "filtered_rows": 0,
+                "total_missing_rows": 0,
+                "page": 1,
+                "page_size": page_size,
+                "total_pages": 1,
+                "rows": [],
+                "truncated": False,
+                "can_revert": False,
+            }
 
         query_descriptor = json.dumps(
             {

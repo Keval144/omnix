@@ -324,10 +324,15 @@ class DatasetAnalyzer:
                 missing_values = {str(k): int(v) for k, v in dataframe.isnull().sum().to_dict().items()}
         elif suffix in {".xlsx", ".xlsm"}:
             dataframe, total_rows, missing_values = _analyze_xlsx_streaming(path)
-        else:
+        elif suffix == ".xls":
             dataframe = pd.read_excel(path, nrows=MAX_SAMPLE_ROWS)
             total_rows = int(dataframe.shape[0])
             missing_values = {str(k): int(v) for k, v in dataframe.isnull().sum().to_dict().items()}
+        else:
+            from services.profilers import profile_complex_dataset
+
+            _, summary, _ = profile_complex_dataset(path, Path(path).name)
+            return summary
 
         return DatasetAnalyzer._build_summary_from_dataframe(
             dataframe, total_rows, missing_values, detected_delimiter=detected_delimiter
@@ -589,17 +594,13 @@ def _load_dataframe_for_grid(path: str, max_rows: int = MAX_EDITABLE_ROWS) -> tu
         truncated = total_rows > max_rows
         df = pd.read_csv(path, sep=delimiter, nrows=max_rows, low_memory=False)
         return df, truncated
-    if suffix in {".xlsx", ".xlsm"}:
+    if suffix in {".xlsx", ".xlsm", ".xls"}:
         df = pd.read_excel(path, nrows=max_rows + 1)
         truncated = len(df) > max_rows
         if truncated:
             df = df.iloc[:max_rows].copy()
         return df, truncated
-    df = pd.read_excel(path, nrows=max_rows + 1)
-    truncated = len(df) > max_rows
-    if truncated:
-        df = df.iloc[:max_rows].copy()
-    return df, truncated
+    raise ValueError(f"Unsupported tabular grid file extension: {suffix or 'unknown'}")
 
 
 def _missing_mask_for_dataframe(df: pd.DataFrame) -> pd.DataFrame:

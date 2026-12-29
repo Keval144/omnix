@@ -1,4 +1,5 @@
 import { FolderPlus, Loader2, Sparkles, UploadCloud } from "lucide-react";
+import { UploadProgressBar } from "@/components/common/upload-progress-bar";
 import { Button } from "@/components/shadcn-ui/button";
 import {
   Card,
@@ -10,12 +11,19 @@ import {
 import { Input } from "@/components/shadcn-ui/input";
 import { Label } from "@/components/shadcn-ui/label";
 import { Textarea } from "@/components/shadcn-ui/textarea";
-import type { SampleDatasetInfo } from "@/lib/api";
+import {
+  DATASET_FILE_ACCEPT,
+  type SampleDatasetInfo,
+  type UploadProgressInfo,
+} from "@/lib/api";
 
 export function ProjectForm({
   name,
   description,
+  file,
   isSubmitting,
+  uploadProgress,
+  onCancelUpload,
   usedSlots,
   maxChats,
   samples = [],
@@ -28,7 +36,10 @@ export function ProjectForm({
 }: {
   name: string;
   description: string;
+  file?: File | null;
   isSubmitting: boolean;
+  uploadProgress?: UploadProgressInfo | null;
+  onCancelUpload?: () => void;
   usedSlots: number;
   maxChats: number;
   samples?: SampleDatasetInfo[];
@@ -49,7 +60,10 @@ export function ProjectForm({
           <FolderPlus className="h-4 w-4 shrink-0 text-primary" />
           <span>New Project</span>
         </CardTitle>
-        <CardDescription>Upload a dataset to start a new chat.</CardDescription>
+        <CardDescription>
+          Upload CSV, Excel, Parquet, image/audio/video, or a .zip bundle (up to
+          400 MB).
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} className="space-y-4">
@@ -57,7 +71,7 @@ export function ProjectForm({
             <Label htmlFor="name">Project Name (Optional)</Label>
             <Input
               id="name"
-              placeholder="e.g. Sales Data 2024"
+              placeholder="e.g. Sales Data 2024 or Hymenoptera CV"
               value={name}
               onChange={(e) => onNameChange(e.target.value)}
               disabled={isDisabled}
@@ -81,16 +95,32 @@ export function ProjectForm({
             <Input
               id="file"
               type="file"
+              accept={DATASET_FILE_ACCEPT}
               onChange={onFileChange}
               disabled={isDisabled}
               className="cursor-pointer file:mr-3 file:font-medium file:text-primary"
             />
+            {file && !uploadProgress && (
+              <p className="truncate text-xs text-muted-foreground">
+                Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)}{" "}
+                MB)
+              </p>
+            )}
+            {uploadProgress && (
+              <UploadProgressBar
+                progress={uploadProgress}
+                onCancel={onCancelUpload}
+                compact
+              />
+            )}
           </div>
           <Button type="submit" className="w-full" disabled={isDisabled}>
             {isSubmitting ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Creating...
+                {uploadProgress?.phase === "uploading"
+                  ? `Uploading ${Math.round(uploadProgress.percent)}%...`
+                  : "Creating..."}
               </>
             ) : (
               <>

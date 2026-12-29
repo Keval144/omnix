@@ -25,6 +25,7 @@ import {
   getSuggestionsForColumn,
 } from "@/features/chat/components/missing-data-suggestions";
 import type { DatasetEditResponse, DatasetSummaryResponse } from "@/lib/api";
+import { resolveEffectiveModality } from "@/lib/modality";
 
 type DatasetViewMode = "spreadsheet" | "schema";
 
@@ -109,8 +110,7 @@ export function DatasetInspector({
     );
   }
 
-  const datasetModality =
-    dataset.modality || dataset.summary?.modality || "tabular";
+  const datasetModality = resolveEffectiveModality(dataset);
   if (datasetModality !== "tabular") {
     return (
       <ComplexDatasetInspector

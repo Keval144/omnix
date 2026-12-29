@@ -727,7 +727,11 @@ class NotebookService:
         previous_version_context: str | None = None,
         usage_tokens_out: dict[str, int] | None = None,
     ) -> tuple[nbformat.NotebookNode, str | None, str]:
-        if (
+        is_complex_cached = bool(
+            isinstance(cached_summary, dict)
+            and cached_summary.get("modality") in {"image", "audio", "video", "array", "archive"}
+        )
+        if is_complex_cached or (
             cached_summary
             and cached_summary.get("column_names")
             and not NotebookService._summary_looks_unsplit(cached_summary)
@@ -886,13 +890,31 @@ class NotebookService:
             dataset_info["column_names"][-1] if dataset_info.get("column_names") else None
         )
         extension = Path(file_name).suffix.lower()
-        reader = "pd.read_csv" if extension == ".csv" else "pd.read_excel"
-        delimiter = dataset_info.get("delimiter")
-        read_call = (
-            f"{reader}(dataset_path, sep={delimiter!r})"
-            if extension == ".csv" and isinstance(delimiter, str) and delimiter != ","
-            else f"{reader}(dataset_path)"
-        )
+        from constants import resolve_modality_for_extension
+
+        modality = dataset_info.get("modality") or resolve_modality_for_extension(extension)
+        if modality in {"image", "audio", "video", "archive"} or extension == ".zip":
+            reader = "zipfile.ZipFile"
+            read_call = (
+                f"import zipfile\n"
+                f"with zipfile.ZipFile({file_name!r}, 'r') as zf:\n"
+                f"    zf.extractall('data')\n"
+                f"print('Extracted archive to ./data')"
+            )
+        elif extension in {".npy", ".npz"}:
+            reader = "np.load"
+            read_call = f"np.load({file_name!r}, allow_pickle=False)"
+        elif extension == ".parquet":
+            reader = "pd.read_parquet"
+            read_call = f"pd.read_parquet({file_name!r})"
+        else:
+            reader = "pd.read_csv" if extension == ".csv" else "pd.read_excel"
+            delimiter = dataset_info.get("delimiter")
+            read_call = (
+                f"{reader}(dataset_path, sep={delimiter!r})"
+                if extension == ".csv" and isinstance(delimiter, str) and delimiter != ","
+                else f"{reader}(dataset_path)"
+            )
 
         numeric_columns = [
             column
