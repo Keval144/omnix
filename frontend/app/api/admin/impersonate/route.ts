@@ -85,7 +85,15 @@ export async function POST(request: Request) {
       ok: true,
       user: { id: target.id, email: target.email, name: target.name },
     });
-  } catch {
-    return adminJson({ error: "Failed to impersonate user" }, { status: 500 });
+  } catch (err) {
+    const status =
+      typeof (err as { statusCode?: unknown })?.statusCode === "number"
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : "Failed to impersonate user";
+    return adminJson({ error: message }, { status });
   }
 }
