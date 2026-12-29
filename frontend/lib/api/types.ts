@@ -184,6 +184,7 @@ export type DatasetAssetsResponse = {
   page_size: number;
   total_pages: number;
   labels: Record<string, number>;
+  folders?: Record<string, number>;
   assets: DatasetAssetItem[];
 };
 

@@ -1038,6 +1038,17 @@ class DatasetService:
             )
 
         dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        ext = Path(dataset.file_name or "").suffix.lower()
+        effective_mod = (
+            dataset.modality
+            if dataset.modality and dataset.modality != "tabular"
+            else resolve_modality_for_extension(ext)
+        )
+        if effective_mod != "tabular":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Inline cell editing is only supported for tabular CSV/Excel datasets.",
+            )
         if is_s3_path(dataset.file_path):
             if not is_s3_configured():
                 raise HTTPException(
@@ -1199,6 +1210,7 @@ class DatasetService:
         label: str | None = None,
         flag: str | None = None,
         search: str | None = None,
+        prefix: str | None = None,
     ) -> dict:
         dataset = await self.get_latest_dataset_for_download(project_id, user_id)
         assets: list[dict] = []
@@ -1220,11 +1232,30 @@ class DatasetService:
                 logger.warning(f"Failed to read manifest for dataset {dataset.dataset_id}: {exc}")
 
         label_counts: dict[str, int] = {}
+        folder_counts: dict[str, int] = {}
         for item in assets:
             lbl = str(item.get("label") or "unlabeled")
             label_counts[lbl] = label_counts.get(lbl, 0) + 1
+            raw_path = str(item.get("path") or "").replace("\\", "/").strip("/")
+            if "/" in raw_path:
+                folder = raw_path.rsplit("/", 1)[0]
+                folder_counts[folder] = folder_counts.get(folder, 0) + 1
+            else:
+                folder_counts["/"] = folder_counts.get("/", 0) + 1
 
         filtered = assets
+        if prefix and prefix.strip():
+            norm_prefix = prefix.strip().replace("\\", "/").strip("/")
+            if norm_prefix == "":
+                filtered = [
+                    a for a in filtered
+                    if "/" not in str(a.get("path") or "").replace("\\", "/").strip("/")
+                ]
+            else:
+                filtered = [
+                    a for a in filtered
+                    if str(a.get("path") or "").replace("\\", "/").strip("/").startswith(f"{norm_prefix}/")
+                ]
         if label and label.strip():
             target_lbl = label.strip().lower()
             filtered = [a for a in filtered if str(a.get("label") or "").lower() == target_lbl]
@@ -1256,6 +1287,7 @@ class DatasetService:
             "page_size": safe_page_size,
             "total_pages": total_pages,
             "labels": dict(sorted(label_counts.items(), key=lambda x: -x[1])[:50]),
+            "folders": dict(sorted(folder_counts.items(), key=lambda x: x[0])[:200]),
             "assets": page_items,
         }
 
@@ -1283,6 +1315,11 @@ class DatasetService:
                     info = zf.getinfo(member_path)
                     if info.file_size > max_preview_bytes:
                         raise HTTPException(status_code=413, detail="Preview file exceeds 25 MiB inline limit.")
+                    member_ext = Path(member_path).suffix.lower()
+                    if member_ext in {".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".xml"}:
+                        content_type = "text/plain; charset=utf-8"
+                        raw_member = zf.read(member_path)[: 64 * 1024]
+                        return raw_member, content_type
                     content_type = _resolve_dataset_content_type(member_path)
                     return zf.read(member_path), content_type
             p = Path(local_path)

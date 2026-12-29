@@ -96,6 +96,7 @@ class DatasetAssetsResponse(BaseModel):
     page_size: int
     total_pages: int
     labels: dict[str, int] = Field(default_factory=dict)
+    folders: dict[str, int] = Field(default_factory=dict)
     assets: list[DatasetAssetItem] = Field(default_factory=list)
 
 

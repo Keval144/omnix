@@ -45,7 +45,7 @@ function Laurel({ className }: { className?: string }) {
 
 const FLOATING_MARKS = [
   {
-    label: "CSV / XLSX",
+    label: "CSV / ZIP",
     icon: FileSpreadsheet,
     className: "left-[6%] top-[6%] size-20 sm:size-24 lg:left-[2%] lg:top-[3%]",
     iconClass: "size-8 text-primary sm:size-10",
@@ -56,7 +56,7 @@ const FLOATING_MARKS = [
     mr: "-26deg",
   },
   {
-    label: "AI Chat",
+    label: "PyTorch / DL",
     icon: Sparkles,
     className:
       "left-[29%] top-[19%] size-16 sm:size-20 lg:left-[24%] lg:top-[18%]",
@@ -68,7 +68,7 @@ const FLOATING_MARKS = [
     mr: "28deg",
   },
   {
-    label: "18 Guides",
+    label: "20 Guides",
     icon: BookOpen,
     className:
       "right-[6%] top-[2%] size-14 sm:size-16 lg:right-[2%] lg:top-[1%]",
@@ -107,22 +107,22 @@ const FLOATING_MARKS = [
 
 const HERO_THREADS = [
   {
-    file: "customer_churn.csv",
-    title: "Random Forest baseline pipeline",
-    status: "Done",
+    file: "hymenoptera_data.zip",
+    title: "PyTorch ResNet50 + Grad-CAM",
+    status: "GPU",
     statusClass: "text-primary",
     time: "2m",
   },
   {
-    file: "housing_prices.csv",
-    title: "Log-transform SalePrice + Ridge",
-    status: "Ready",
+    file: "customer_churn.csv",
+    title: "Random Forest baseline pipeline",
+    status: "Done",
     statusClass: "text-[var(--stage-muted)]",
     time: "14m",
   },
   {
-    file: "titanic.csv",
-    title: "Impute Age by Pclass & Sex",
+    file: "speech_commands.zip",
+    title: "torchaudio SpecAugment + AST",
     status: "v2",
     statusClass: "text-amber-500",
     time: "28m",
@@ -155,12 +155,16 @@ export function Hero() {
           </h1>
 
           <p
-            className="animate-rise mt-7 max-w-[440px] text-[1.05rem] leading-relaxed text-[var(--stage-muted)] sm:text-[1.125rem]"
+            className="animate-rise mt-7 max-w-[460px] text-[1.05rem] leading-relaxed text-[var(--stage-muted)] sm:text-[1.125rem]"
             style={{ animationDelay: "70ms" }}
           >
-            Upload CSV or Excel datasets, chat with grounded ML context, and{" "}
+            Upload CSV, Excel, image, audio, video, or{" "}
+            <span className="font-mono text-[0.95em] text-[var(--stage-fg)]">
+              .zip
+            </span>{" "}
+            datasets—then ship grounded{" "}
             <strong className="font-semibold text-[var(--stage-fg)]">
-              export runnable notebooks
+              PyTorch &amp; ML notebooks
             </strong>{" "}
             in minutes.
           </p>
@@ -210,29 +214,31 @@ export function Hero() {
           </div>
 
           <div
-            className="animate-rise mt-10 max-w-[420px] pt-2"
+            className="animate-rise mt-8 max-w-[420px] pt-1"
             style={{ animationDelay: "190ms" }}
           >
-            <div className="flex items-center justify-center gap-4 text-center sm:justify-start sm:pl-6">
-              <Laurel className="h-[68px] w-7 shrink-0 text-[var(--stage-fg)]/85" />
-              <div>
-                <p className="text-[1.45rem] font-semibold tracking-tight text-[var(--stage-fg)] sm:text-[1.6rem]">
-                  18 ML Guides
+            <div className="inline-flex items-center justify-center gap-2.5 rounded-full border border-[var(--stage-border)] bg-[var(--stage-card)]/70 px-3.5 py-1.5 text-center sm:justify-start">
+              <Laurel className="h-8 w-3.5 shrink-0 text-[var(--stage-fg)]/75" />
+              <div className="leading-tight">
+                <p className="text-xs font-semibold tracking-tight text-[var(--stage-fg)] sm:text-[13px]">
+                  20 ML &amp; DL Guides
                 </p>
-                <p className="mt-0.5 text-xs font-medium text-[var(--stage-dim)]">
-                  BM25 Grounded · Pyodide WASM · Free
+                <p className="mt-0.5 text-[10px] font-medium text-[var(--stage-dim)]">
+                  BM25 Grounded · PyTorch · Pyodide WASM · Free
                 </p>
               </div>
-              <Laurel className="h-[68px] w-7 shrink-0 -scale-x-100 text-[var(--stage-fg)]/85" />
+              <Laurel className="h-8 w-3.5 shrink-0 -scale-x-100 text-[var(--stage-fg)]/75" />
             </div>
 
-            <p className="mt-5 text-center text-sm leading-relaxed text-[var(--stage-muted)] sm:text-left sm:pl-2">
+            <p className="mt-4 text-center text-sm leading-relaxed text-[var(--stage-muted)] sm:text-left sm:pl-1">
               <span className="text-[var(--stage-fg)]">
                 Up to 10 free projects.
               </span>{" "}
-              50 MiB uploads, versioned{" "}
+              400 MiB multimodal{" "}
+              <span className="font-mono text-xs text-primary">.zip</span>{" "}
+              bundles, 50 MiB tabular uploads, versioned{" "}
               <span className="font-mono text-xs text-primary">.ipynb</span>{" "}
-              history, and zero credit card required.
+              history, and 1-click Colab GPU export.
             </p>
           </div>
         </div>

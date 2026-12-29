@@ -78,8 +78,11 @@ export function CTASection() {
         </h2>
 
         <p className="mx-auto mt-6 max-w-xl text-base text-[var(--stage-muted)] sm:text-lg">
-          Upload a dataset, ask real ML questions, and export a clean Jupyter
-          notebook in minutes.
+          Upload tabular CSV/Excel, images, audio, video, or{" "}
+          <span className="font-mono text-[0.95em] text-[var(--stage-fg)]">
+            .zip
+          </span>{" "}
+          bundles, and ship PyTorch or scikit-learn notebooks in minutes.
         </p>
 
         <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">

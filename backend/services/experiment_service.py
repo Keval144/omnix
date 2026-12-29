@@ -204,6 +204,11 @@ def _load_dataframe(file_path: str, file_type: str | None = None) -> pd.DataFram
     ext = (file_type or Path(file_path).suffix).lower().lstrip(".")
     if ext in {"xlsx", "xls"}:
         return pd.read_excel(file_path)
+    if ext != "csv":
+        raise ValueError(
+            f"Tabular experiment runner only supports CSV/Excel datasets (got '.{ext}'). "
+            "Use the generated PyTorch notebook / Colab GPU export for multimodal datasets."
+        )
     delimiter = _sniff_csv_delimiter(file_path)
     return pd.read_csv(file_path, sep=delimiter, low_memory=False)
 

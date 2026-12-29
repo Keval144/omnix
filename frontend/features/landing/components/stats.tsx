@@ -13,9 +13,9 @@ import { ScrollParallax, ScrollReveal } from "./scroll-choreography";
 
 const GUIDES = [
   {
-    name: "EDA",
-    file: "exploratory_data_analysis.txt",
-    icon: BarChart3,
+    name: "Deep Learning",
+    file: "deep_learning_pipeline.txt",
+    icon: Layers,
     rot: "-7deg",
     offset: "lg:mt-4",
     accent: "text-primary",
@@ -23,8 +23,8 @@ const GUIDES = [
     pr: "-10deg",
   },
   {
-    name: "Cleaning",
-    file: "data_cleaning.txt",
+    name: "Vision",
+    file: "computer_vision_pipeline.txt",
     icon: Sparkles,
     rot: "5deg",
     offset: "lg:mt-16",
@@ -33,29 +33,29 @@ const GUIDES = [
     pr: "8deg",
   },
   {
-    name: "Features",
-    file: "feature_engineering.txt",
-    icon: Layers,
+    name: "Audio",
+    file: "audio_pipeline.txt",
+    icon: Activity,
     rot: "-11deg",
     offset: "lg:mt-0",
-    accent: "text-[var(--stage-fg)]",
+    accent: "text-primary",
     py: "30px",
     pr: "12deg",
   },
   {
-    name: "Training",
-    file: "model_training.txt",
-    icon: Cpu,
+    name: "Video",
+    file: "video_pipeline.txt",
+    icon: Clock,
     rot: "8deg",
     offset: "lg:mt-12",
-    accent: "text-primary",
+    accent: "text-[var(--stage-fg)]",
     py: "-28px",
     pr: "-9deg",
   },
   {
-    name: "Evaluation",
-    file: "model_evaluation.txt",
-    icon: Activity,
+    name: "EDA",
+    file: "exploratory_data_analysis.txt",
+    icon: BarChart3,
     rot: "-4deg",
     offset: "lg:mt-2",
     accent: "text-[var(--stage-fg)]",
@@ -63,12 +63,12 @@ const GUIDES = [
     pr: "10deg",
   },
   {
-    name: "Time Series",
-    file: "time_series_pipeline.txt",
-    icon: Clock,
+    name: "Training",
+    file: "model_training.txt",
+    icon: Cpu,
     rot: "10deg",
     offset: "lg:mt-14",
-    accent: "text-[var(--stage-fg)]",
+    accent: "text-primary",
     py: "-18px",
     pr: "-8deg",
   },
@@ -84,7 +84,7 @@ export function StatsSection() {
         <ScrollReveal>
           <h2 className="landing-display text-center text-[clamp(3rem,9.2vw,8.2rem)] font-semibold text-[var(--stage-fg)]">
             <span className="block">Grounded in</span>
-            <span className="block">real ML guides.</span>
+            <span className="block">ML &amp; DL guides.</span>
           </h2>
         </ScrollReveal>
 
@@ -130,10 +130,10 @@ export function StatsSection() {
 
         <ScrollReveal delay={180}>
           <p className="mx-auto mt-12 max-w-2xl text-center text-xs leading-relaxed text-[var(--stage-dim)] sm:text-sm">
-            6 of <span className="font-mono text-[var(--stage-fg)]">18</span>{" "}
-            curated guides indexed with BM25 — including classification,
-            regression, clustering, NLP, computer vision, deep learning,
-            hyperparameter tuning, and deployment.{" "}
+            6 of <span className="font-mono text-[var(--stage-fg)]">20</span>{" "}
+            curated guides indexed with BM25 — covering PyTorch deep learning,
+            computer vision (timm/Grad-CAM), audio (torchaudio/Whisper), video,
+            classification, regression, NLP, time series, and deployment.{" "}
             <Link
               href="/how-it-works#rag"
               className="font-medium text-primary underline-offset-4 hover:underline"

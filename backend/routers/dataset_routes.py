@@ -311,6 +311,7 @@ async def get_dataset_assets(
     label: str | None = Query(default=None, max_length=120),
     flag: str | None = Query(default=None, max_length=64),
     search: str | None = Query(default=None, max_length=200),
+    prefix: str | None = Query(default=None, max_length=512),
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> DatasetAssetsResponse:
@@ -322,6 +323,7 @@ async def get_dataset_assets(
         label=label,
         flag=flag,
         search=search,
+        prefix=prefix,
     )
     return DatasetAssetsResponse(**result)
 
@@ -341,5 +343,8 @@ async def get_dataset_media_preview(
     return Response(
         content=content,
         media_type=content_type,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

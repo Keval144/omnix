@@ -167,6 +167,8 @@ export function EdaView({
   notebook,
   hasDataset = true,
   onShareEda,
+  onAskChat,
+  onDownload,
 }: {
   projectId?: string;
   shareToken?: string;
@@ -174,6 +176,8 @@ export function EdaView({
   notebook?: NotebookDetailResponse | null;
   hasDataset?: boolean;
   onShareEda?: () => Promise<void> | void;
+  onAskChat?: (prompt: string, autoSend?: boolean) => void;
+  onDownload?: () => void;
 }) {
   const rawTarget =
     typeof notebook?.notebook_metadata?.target_column === "string"
@@ -249,7 +253,8 @@ export function EdaView({
       <ComplexDatasetInspector
         projectId={projectId}
         dataset={dataset}
-        onAskChat={() => {}}
+        onAskChat={onAskChat ?? (() => {})}
+        onDownload={onDownload}
       />
     );
   }

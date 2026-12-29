@@ -206,9 +206,9 @@ export function FeaturesSection() {
       <div className="mx-auto max-w-[1320px]">
         <ScrollReveal>
           <h2 className="landing-display text-center text-[clamp(2.4rem,5.6vw,4.7rem)] font-semibold text-[var(--stage-fg)]">
-            <span className="block">One workspace from raw CSV</span>
+            <span className="block">One workspace from raw data</span>
             <span className="block text-[var(--stage-dim)]">
-              to shipped notebook
+              to PyTorch &amp; ML notebooks
             </span>
           </h2>
         </ScrollReveal>

@@ -64,6 +64,7 @@ import {
   useSampleDatasets,
   useUploadDataset,
 } from "@/lib/hooks";
+import { resolveEffectiveModality } from "@/lib/modality";
 
 const TabLoadingFallback = () => (
   <div className="flex h-full min-h-48 items-center justify-center">
@@ -664,7 +665,16 @@ export function ChatPageView({
     );
   }
 
-  const colCount = datasetSummary?.summary?.columns;
+  const datasetModality = resolveEffectiveModality(
+    datasetSummary,
+    project?.dataset_file_name,
+  );
+  const colCount =
+    datasetModality === "tabular"
+      ? datasetSummary?.summary?.columns
+      : (datasetSummary?.asset_count ??
+        datasetSummary?.summary?.asset_count ??
+        undefined);
 
   const openGenerateDialogWithPreferences = () => {
     const projectPrefs = Array.isArray(project?.metadata?.notebook_preferences)
@@ -977,6 +987,12 @@ export function ChatPageView({
                 dataset={datasetSummary}
                 hasDataset={hasDataset}
                 onShareEda={handleShareEda}
+                onAskChat={handleAskChatFromDataset}
+                onDownload={
+                  project?.dataset_path
+                    ? () => handleDownload(project.dataset_path as string)
+                    : undefined
+                }
               />
             </div>
           )}

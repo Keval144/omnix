@@ -61,6 +61,7 @@ import {
 } from "@/lib/command-actions";
 import { handleApiError } from "@/lib/errors";
 import { downloadNotebookVersion } from "@/lib/hooks";
+import { resolveEffectiveModality } from "@/lib/modality";
 import {
   type CellExecutionResult,
   type CellTable,
@@ -917,6 +918,9 @@ export function NotebookViewer({
     }
   };
 
+  const datasetModality = resolveEffectiveModality(datasetSummary);
+  const isComplexModality = datasetModality !== "tabular";
+
   const executeSingleCell = async (
     cellIdx: number,
     code: string,
@@ -925,7 +929,11 @@ export function NotebookViewer({
     setRunningCellIdx(cellIdx);
     setLiveAnnouncement(`Running cell ${cellIdx}`);
     try {
-      if (datasetSummary?.project_id && datasetSummary?.file_name) {
+      if (
+        !isComplexModality &&
+        datasetSummary?.project_id &&
+        datasetSummary?.file_name
+      ) {
         const datasetKey = `${datasetSummary.dataset_id}:${datasetSummary.file_name}`;
         await mountDatasetInPyodide(
           datasetKey,
@@ -935,6 +943,10 @@ export function NotebookViewer({
             return new Uint8Array(await blob.arrayBuffer());
           },
           setSandboxStatus,
+        );
+      } else if (isComplexModality) {
+        setSandboxStatus(
+          "Running without mounting large multimodal archive (use Colab GPU for PyTorch training)...",
         );
       }
 
@@ -1566,6 +1578,27 @@ export function NotebookViewer({
         <output aria-live="polite" className="sr-only">
           {liveAnnouncement}
         </output>
+
+        {isComplexModality && detail && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+            <span>
+              PyTorch / {datasetModality} notebook detected — large archives are
+              not auto-downloaded into browser Pyodide WASM. Run on a free T4
+              GPU in Google Colab.
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 cursor-pointer gap-1 border-amber-500/40 bg-background/80 px-2 text-[10.5px] text-foreground hover:bg-background"
+              disabled={isDownloading}
+              onClick={handleOpenInColab}
+            >
+              <ExternalLink className="h-3 w-3" />
+              Open in Colab (GPU)
+            </Button>
+          </div>
+        )}
 
         {(sandboxStatus || (isRunningAll && runAllProgress)) && (
           <div className="space-y-1.5 border-b bg-primary/5 px-4 py-2 text-[11px]">

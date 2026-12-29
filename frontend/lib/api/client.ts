@@ -337,6 +337,7 @@ export async function getDatasetAssets(
     label?: string | null;
     flag?: string | null;
     search?: string | null;
+    prefix?: string | null;
   },
 ): Promise<DatasetAssetsResponse> {
   const qs = new URLSearchParams();
@@ -345,6 +346,7 @@ export async function getDatasetAssets(
   if (params?.label) qs.set("label", params.label);
   if (params?.flag) qs.set("flag", params.flag);
   if (params?.search) qs.set("search", params.search);
+  if (params?.prefix) qs.set("prefix", params.prefix);
   const query = qs.toString();
   return authenticatedJsonFetch<DatasetAssetsResponse>(
     `/datasets/${projectId}/assets${query ? `?${query}` : ""}`,

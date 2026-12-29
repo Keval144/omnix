@@ -6,10 +6,10 @@ import { ScrollReveal } from "./scroll-choreography";
 
 const INCLUDED = [
   "Up to 10 free projects per account",
-  "50 MiB CSV, XLS & XLSX uploads",
-  "18 curated ML guides indexed via BM25",
+  "400 MiB .zip multimodal & 50 MiB CSV/Excel uploads",
+  "20 curated ML & PyTorch DL guides via BM25",
   "Versioned .ipynb history (up to 10)",
-  "In-browser Pyodide v0.27.4 WASM runner",
+  "In-browser Pyodide WASM + 1-click Colab GPU export",
   "Revocable public share links (/share)",
 ];
 

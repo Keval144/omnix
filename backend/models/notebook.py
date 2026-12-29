@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -12,6 +12,7 @@ class Notebook(Base):
     __tablename__ = "notebooks"
     __table_args__ = (
         Index("ix_notebooks_project_id", "project_id"),
+        Index("ix_notebooks_project_version", "project_id", text("version DESC")),
         Index("ix_notebooks_created_at", "created_at"),
         Index("ix_notebooks_share_token", "share_token", unique=True),
     )
