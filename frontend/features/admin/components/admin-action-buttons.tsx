@@ -2,15 +2,23 @@
 
 import { Bell, Loader2, RefreshCw, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/shadcn-ui/button";
+
+const ACTION_COOLDOWN_MS = 3_000;
 
 export function AdminRefreshButton() {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const lastRunRef = useRef(0);
 
   const handleRefresh = async () => {
+    const now = Date.now();
+    if (busy || now - lastRunRef.current < ACTION_COOLDOWN_MS) {
+      return;
+    }
+    lastRunRef.current = now;
     setBusy(true);
     try {
       const res = await fetch("/api/admin/cache/refresh", { method: "POST" });
@@ -50,8 +58,14 @@ export function DiscordAlertControls({
   valid: boolean;
 }) {
   const [busy, setBusy] = useState<"test" | "check_spikes" | null>(null);
+  const lastTriggerRef = useRef(0);
 
   const trigger = async (action: "test" | "check_spikes") => {
+    const now = Date.now();
+    if (busy || now - lastTriggerRef.current < ACTION_COOLDOWN_MS) {
+      return;
+    }
+    lastTriggerRef.current = now;
     setBusy(action);
     try {
       const res = await fetch("/api/admin/alerts/discord", {

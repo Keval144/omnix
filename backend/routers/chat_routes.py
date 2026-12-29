@@ -1,7 +1,7 @@
 import asyncio
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,18 +35,35 @@ _chat_rate_limit = rate_limit_dependency("chat", rate=30, per=60)
 _SSE_HEARTBEAT_SECONDS = 15.0
 
 
-async def _with_sse_heartbeat(source_gen, interval: float = _SSE_HEARTBEAT_SECONDS):
-    """Emit ': ping' SSE comments during idle gaps so mobile/proxy links stay alive."""
+async def _with_sse_heartbeat(
+    source_gen,
+    request: Request | None = None,
+    interval: float = _SSE_HEARTBEAT_SECONDS,
+):
+    """Emit ': ping' SSE comments during idle gaps and abort promptly on client disconnect."""
     iterator = source_gen.__aiter__()
     pending: asyncio.Task | None = None
+    poll_timeout = min(interval, 2.0) if request is not None else interval
+    idle_elapsed = 0.0
     try:
         while True:
+            if request is not None:
+                try:
+                    if await request.is_disconnected():
+                        break
+                except Exception:
+                    # Fallback safely if request transport doesn't expose disconnect state.
+                    pass
             if pending is None:
                 pending = asyncio.create_task(iterator.__anext__())
-            done, _ = await asyncio.wait({pending}, timeout=interval)
+            done, _ = await asyncio.wait({pending}, timeout=poll_timeout)
             if not done:
-                yield ": ping\n\n"
+                idle_elapsed += poll_timeout
+                if idle_elapsed >= interval:
+                    idle_elapsed = 0.0
+                    yield ": ping\n\n"
                 continue
+            idle_elapsed = 0.0
             try:
                 chunk = pending.result()
             except StopAsyncIteration:
@@ -99,6 +116,7 @@ async def post_message(
     dependencies=[Depends(_chat_rate_limit)],
 )
 async def post_message_stream(
+    request: Request,
     payload: ChatMessageCreate,
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
@@ -115,7 +133,8 @@ async def post_message_stream(
                 payload.content,
                 payload.session_id,
                 payload.client_message_id,
-            )
+            ),
+            request=request,
         ),
         media_type="text/event-stream",
         headers={

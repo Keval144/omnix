@@ -32,7 +32,7 @@ export function isAdminRole(
   return role === "admin" || role === "superadmin";
 }
 
-function isBanActive(
+export function isBanActive(
   banned: boolean | null | undefined,
   banExpires: string | null | undefined,
 ): boolean {
@@ -41,6 +41,41 @@ function isBanActive(
   const exp = new Date(banExpires);
   return Number.isNaN(exp.getTime()) || exp.getTime() > Date.now();
 }
+
+export interface UserBanState {
+  banned: boolean;
+  reason: string | null;
+  expiresAt: string | null;
+}
+
+export const getUserBanState = cache(
+  async (userId: string): Promise<UserBanState> => {
+    if (!userId) return { banned: false, reason: null, expiresAt: null };
+    try {
+      const [row] = await db
+        .select({
+          banned: userTable.banned,
+          banReason: userTable.banReason,
+          banExpires: userTable.banExpires,
+        })
+        .from(userTable)
+        .where(eq(userTable.id, userId))
+        .limit(1);
+
+      if (!row || !isBanActive(row.banned, row.banExpires)) {
+        return { banned: false, reason: null, expiresAt: null };
+      }
+
+      return {
+        banned: true,
+        reason: row.banReason ?? null,
+        expiresAt: row.banExpires ?? null,
+      };
+    } catch {
+      return { banned: false, reason: null, expiresAt: null };
+    }
+  },
+);
 
 export const getUserAdminRoleInDb = cache(
   async (userId: string): Promise<AdminRole | null> => {

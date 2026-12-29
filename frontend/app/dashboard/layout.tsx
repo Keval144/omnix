@@ -12,6 +12,7 @@ import { ImpersonationBanner } from "@/features/dashboard/components/impersonati
 import {
   getImpersonationStateFromSession,
   getSessionImpersonatedBy,
+  getUserBanState,
   isUserAdminInDb,
 } from "@/lib/admin/auth";
 import { getSession } from "@/lib/get-session";
@@ -59,6 +60,10 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
   }
 
   const user = session.user;
+  const banState = await getUserBanState(user.id);
+  if (banState.banned) {
+    redirect("/banned");
+  }
   const impersonation = await getImpersonationStateFromSession(
     getSessionImpersonatedBy(
       session.session as { impersonatedBy?: string | null },

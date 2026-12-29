@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { getAdminAuditLogs } from "@/lib/admin/audit";
+import { type AdminAuditSortDir, getAdminAuditLogs } from "@/lib/admin/audit";
 import { adminJson, requireAdminApi } from "@/lib/admin/auth";
 import { buildCsv, csvResponse } from "@/lib/admin/csv";
 
@@ -7,13 +7,21 @@ export async function GET(request: NextRequest) {
   const guard = await requireAdminApi();
   if (!guard.ok) return guard.response;
 
-  const action = request.nextUrl.searchParams.get("action") ?? "all";
-  const search = request.nextUrl.searchParams.get("search") ?? "";
+  const sp = request.nextUrl.searchParams;
+  const action = sp.get("action") ?? "all";
+  const search = sp.get("search") ?? "";
+  const from = sp.get("from") ?? "";
+  const to = sp.get("to") ?? "";
+  const sortDir: AdminAuditSortDir =
+    sp.get("sortDir") === "asc" ? "asc" : "desc";
 
   try {
     const { logs, migrationNeeded } = await getAdminAuditLogs({
       action,
       search,
+      from,
+      to,
+      sortDir,
       limit: 500,
     });
     if (migrationNeeded) {
@@ -35,7 +43,10 @@ export async function GET(request: NextRequest) {
       ]),
     );
     const stamp = new Date().toISOString().slice(0, 10);
-    return csvResponse(csv, `omnix-audit-logs-${stamp}.csv`);
+    return csvResponse(
+      csv,
+      `omnix-audit-logs-${action}-${sortDir}-${stamp}.csv`,
+    );
   } catch {
     return adminJson({ error: "Failed to export audit logs" }, { status: 500 });
   }

@@ -1,13 +1,19 @@
 "use client";
 
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Ban,
   ChevronLeft,
   ChevronRight,
   Download,
+  FileJson,
   Loader2,
   LogOut,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   UserCheck,
   X,
 } from "lucide-react";
@@ -37,7 +43,11 @@ import {
 import type {
   AdminUserFilter,
   AdminUserListItem,
+  AdminUserProjectsFilter,
+  AdminUserRoleFilter,
   AdminUserSort,
+  AdminUserSortDir,
+  AdminUserVerifiedFilter,
 } from "@/lib/admin/queries";
 import { clearAuthTokenCache } from "@/lib/api";
 
@@ -76,6 +86,61 @@ function escapeCsvCell(val: unknown): string {
   return s;
 }
 
+function renderBanStatusBadge(u: AdminUserListItem) {
+  if (!u.banned) {
+    return (
+      <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+        Active
+      </span>
+    );
+  }
+  if (!u.banExpires) {
+    return (
+      <span
+        title={u.banReason ? `Permanent ban: ${u.banReason}` : "Permanent ban"}
+        className="rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
+      >
+        Banned
+      </span>
+    );
+  }
+  const exp = new Date(u.banExpires);
+  const valid = !Number.isNaN(exp.getTime());
+  const expired = valid && exp.getTime() <= Date.now();
+  const formatted = valid ? exp.toLocaleString() : u.banExpires;
+  const shortDate = valid
+    ? new Intl.DateTimeFormat("en-US", {
+        month: "short",
+        day: "numeric",
+      }).format(exp)
+    : u.banExpires;
+  const tip = [
+    expired ? "Ban expired" : `Banned until ${formatted}`,
+    u.banReason ? `Reason: ${u.banReason}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  if (expired) {
+    return (
+      <span
+        title={tip}
+        className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+      >
+        Ban expired
+      </span>
+    );
+  }
+  return (
+    <span
+      title={tip}
+      className="rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
+    >
+      Banned · {shortDate}
+    </span>
+  );
+}
+
 export function UsersTableClient({
   initialUsers,
   initialTotal,
@@ -104,6 +169,13 @@ export function UsersTableClient({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<AdminUserFilter>("all");
   const [sort, setSort] = useState<AdminUserSort>("newest");
+  const [sortDir, setSortDir] = useState<AdminUserSortDir>("desc");
+  const [verifiedFilter, setVerifiedFilter] =
+    useState<AdminUserVerifiedFilter>("all");
+  const [projectsFilter, setProjectsFilter] =
+    useState<AdminUserProjectsFilter>("all");
+  const [roleFilter, setRoleFilter] = useState<AdminUserRoleFilter>("all");
+  const [showSmartFilters, setShowSmartFilters] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
@@ -113,19 +185,43 @@ export function UsersTableClient({
   const [bulkReason, setBulkReason] = useState("");
   const sentinelRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const appendAbortRef = useRef<AbortController | null>(null);
+
+  const activeSmartFilterCount =
+    (verifiedFilter !== "all" ? 1 : 0) +
+    (projectsFilter !== "all" ? 1 : 0) +
+    (roleFilter !== "all" ? 1 : 0);
+
+  const hasAnyFilter =
+    Boolean(search.trim()) ||
+    filter !== "all" ||
+    activeSmartFilterCount > 0 ||
+    sort !== "newest" ||
+    sortDir !== "desc";
 
   const hasMore =
-    sort === "newest"
+    sort === "newest" && sortDir === "desc"
       ? Boolean(nextCursor) || (page < totalPages && users.length < total)
       : page < totalPages && users.length < total;
   const allLoadedSelected =
     users.length > 0 && users.every((u) => selectedIds.has(u.id));
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      appendAbortRef.current?.abort();
+    };
+  }, []);
 
   const fetchUsers = useCallback(
     async (opts: {
       search: string;
       filter: AdminUserFilter;
       sort: AdminUserSort;
+      sortDir: AdminUserSortDir;
+      verified: AdminUserVerifiedFilter;
+      hasProjects: AdminUserProjectsFilter;
+      role: AdminUserRoleFilter;
       page: number;
       pageSize: number;
       cursor?: string | null;
@@ -135,15 +231,25 @@ export function UsersTableClient({
         search: opts.search,
         filter: opts.filter,
         sort: opts.sort,
+        sortDir: opts.sortDir,
+        verified: opts.verified,
+        hasProjects: opts.hasProjects,
+        role: opts.role,
         page: String(opts.page),
         pageSize: String(opts.pageSize),
       });
-      if (opts.append && opts.sort === "newest" && opts.cursor) {
+      if (
+        opts.append &&
+        opts.sort === "newest" &&
+        opts.sortDir === "desc" &&
+        opts.cursor
+      ) {
         qs.set("cursor", opts.cursor);
       }
       const cacheKey = qs.toString();
 
       if (!opts.append) {
+        appendAbortRef.current?.abort();
         const cached = usersQueryCache.get(cacheKey);
         if (cached && cached.expiresAt > Date.now()) {
           abortRef.current?.abort();
@@ -158,15 +264,20 @@ export function UsersTableClient({
         }
       }
 
+      let signal: AbortSignal;
       if (opts.append) {
+        appendAbortRef.current?.abort();
+        const controller = new AbortController();
+        appendAbortRef.current = controller;
+        signal = controller.signal;
         setLoadingMore(true);
       } else {
         abortRef.current?.abort();
         const controller = new AbortController();
         abortRef.current = controller;
+        signal = controller.signal;
         setLoading(true);
       }
-      const signal = opts.append ? undefined : abortRef.current?.signal;
 
       try {
         const res = await fetch(`/api/admin/users?${cacheKey}`, {
@@ -208,10 +319,12 @@ export function UsersTableClient({
       } catch (err) {
         if ((err as { name?: string }).name === "AbortError") return;
       } finally {
-        if (opts.append) {
-          setLoadingMore(false);
-        } else {
-          setLoading(false);
+        if (!signal.aborted) {
+          if (opts.append) {
+            setLoadingMore(false);
+          } else {
+            setLoading(false);
+          }
         }
       }
     },
@@ -230,13 +343,28 @@ export function UsersTableClient({
         search,
         filter,
         sort,
+        sortDir,
+        verified: verifiedFilter,
+        hasProjects: projectsFilter,
+        role: roleFilter,
         page: 1,
         pageSize,
         append: false,
       });
     }, 250);
     return () => clearTimeout(timer);
-  }, [search, filter, sort, pageSize, fetchUsers, mounted]);
+  }, [
+    search,
+    filter,
+    sort,
+    sortDir,
+    verifiedFilter,
+    projectsFilter,
+    roleFilter,
+    pageSize,
+    fetchUsers,
+    mounted,
+  ]);
 
   const applyPageSize = (nextSize: number) => {
     const clamped = Math.min(100, Math.max(1, Math.floor(nextSize)));
@@ -264,6 +392,10 @@ export function UsersTableClient({
       search,
       filter,
       sort,
+      sortDir,
+      verified: verifiedFilter,
+      hasProjects: projectsFilter,
+      role: roleFilter,
       page: clamped,
       pageSize,
       append: false,
@@ -276,9 +408,13 @@ export function UsersTableClient({
       search,
       filter,
       sort,
+      sortDir,
+      verified: verifiedFilter,
+      hasProjects: projectsFilter,
+      role: roleFilter,
       page: page + 1,
       pageSize,
-      cursor: sort === "newest" ? nextCursor : null,
+      cursor: sort === "newest" && sortDir === "desc" ? nextCursor : null,
       append: true,
     });
   }, [
@@ -289,10 +425,44 @@ export function UsersTableClient({
     search,
     filter,
     sort,
+    sortDir,
+    verifiedFilter,
+    projectsFilter,
+    roleFilter,
     page,
     pageSize,
     nextCursor,
   ]);
+
+  const handleSortColumn = (col: AdminUserSort) => {
+    if (sort === col) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSort(col);
+      setSortDir(col === "name" ? "asc" : "desc");
+    }
+  };
+
+  const resetFilters = () => {
+    setSearch("");
+    setFilter("all");
+    setVerifiedFilter("all");
+    setProjectsFilter("all");
+    setRoleFilter("all");
+    setSort("newest");
+    setSortDir("desc");
+  };
+
+  const renderSortIcon = (col: AdminUserSort) => {
+    if (sort !== col) {
+      return <ArrowUpDown className="h-3 w-3 opacity-40" />;
+    }
+    return sortDir === "asc" ? (
+      <ArrowUp className="h-3 w-3 text-foreground" />
+    ) : (
+      <ArrowDown className="h-3 w-3 text-foreground" />
+    );
+  };
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -326,35 +496,51 @@ export function UsersTableClient({
     }
   };
 
-  const exportSelectedCsv = () => {
-    const chosen = users.filter((u) => selectedIds.has(u.id));
-    if (chosen.length === 0) return;
+  const exportUsersCsv = (rows: AdminUserListItem[], filename: string) => {
+    if (rows.length === 0) {
+      toast.error("No users to export");
+      return;
+    }
     const headers = [
       "ID",
       "Name",
       "Email",
+      "Email Verified",
       "Role",
       "Status",
+      "Ban Reason",
+      "Ban Expires",
       "Auth Providers",
       "Projects",
+      "Datasets",
+      "Notebooks",
       "Tokens (24h)",
+      "Tokens (7d)",
       "Tokens (All-Time)",
       "Joined At",
+      "Last Seen At",
     ];
     const lines = [headers.map(escapeCsvCell).join(",")];
-    for (const u of chosen) {
+    for (const u of rows) {
       lines.push(
         [
           u.id,
           u.name,
           u.email,
+          u.emailVerified ? "true" : "false",
           u.role ?? "user",
           u.banned ? "banned" : "active",
+          u.banReason ?? "",
+          u.banExpires ?? "",
           u.providers.join("|") || "email",
           u.projectsCount,
+          u.datasetsCount,
+          u.notebooksCount,
           u.tokens24h,
+          u.tokens7d,
           u.tokensAllTime,
           u.createdAt,
+          u.lastSeenAt ?? "",
         ]
           .map(escapeCsvCell)
           .join(","),
@@ -366,10 +552,46 @@ export function UsersTableClient({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `omnix-selected-users-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const exportSelectedCsv = () => {
+    const chosen = users.filter((u) => selectedIds.has(u.id));
+    if (chosen.length === 0) return;
+    exportUsersCsv(
+      chosen,
+      `omnix-selected-users-${new Date().toISOString().slice(0, 10)}.csv`,
+    );
     toast.success(`Exported ${chosen.length} selected user(s)`);
+  };
+
+  const exportLoadedCsv = () => {
+    exportUsersCsv(
+      users,
+      `omnix-loaded-users-${sort}-${sortDir}-${new Date().toISOString().slice(0, 10)}.csv`,
+    );
+    if (users.length > 0) {
+      toast.success(`Exported ${users.length} loaded user(s) as CSV`);
+    }
+  };
+
+  const exportLoadedJson = () => {
+    if (users.length === 0) {
+      toast.error("No users to export");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(users, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `omnix-loaded-users-${sort}-${sortDir}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${users.length} loaded user(s) as JSON`);
   };
 
   const runBulkAction = async (
@@ -415,6 +637,10 @@ export function UsersTableClient({
         search,
         filter,
         sort,
+        sortDir,
+        verified: verifiedFilter,
+        hasProjects: projectsFilter,
+        role: roleFilter,
         page: 1,
         pageSize,
         append: false,
@@ -481,34 +707,174 @@ export function UsersTableClient({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Sort users"
               value={sort}
-              onChange={(e) => setSort(e.target.value as AdminUserSort)}
+              onChange={(e) => {
+                const next = e.target.value as AdminUserSort;
+                setSort(next);
+                setSortDir(next === "name" ? "asc" : "desc");
+              }}
               className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:flex-none"
             >
-              <option value="newest">Newest signups</option>
-              <option value="tokens24h">Most tokens (24h)</option>
-              <option value="tokens">Most tokens (all-time)</option>
-              <option value="projects">Most projects</option>
+              <option value="newest">Joined date</option>
+              <option value="name">Name</option>
+              <option value="lastSeen">Last seen</option>
+              <option value="tokens24h">Tokens (24h)</option>
+              <option value="tokens">Tokens (all-time)</option>
+              <option value="projects">Projects</option>
             </select>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setSortDir((prev) => (prev === "asc" ? "desc" : "asc"))
+              }
+              title={`Sort direction: ${sortDir === "asc" ? "Ascending" : "Descending"}`}
+              aria-label={`Toggle sort direction (currently ${sortDir})`}
+              className="h-8 cursor-pointer gap-1 px-2 text-xs"
+            >
+              {sortDir === "asc" ? (
+                <ArrowUp className="h-3.5 w-3.5" />
+              ) : (
+                <ArrowDown className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline uppercase">{sortDir}</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant={
+                showSmartFilters || activeSmartFilterCount > 0
+                  ? "secondary"
+                  : "outline"
+              }
+              size="sm"
+              onClick={() => setShowSmartFilters((v) => !v)}
+              className="h-8 cursor-pointer gap-1.5 px-2.5 text-xs"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filters
+              {activeSmartFilterCount > 0 && (
+                <span className="rounded-full bg-primary px-1.5 py-0.2 text-[10px] font-semibold text-primary-foreground">
+                  {activeSmartFilterCount}
+                </span>
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={exportLoadedCsv}
+              title="Export currently loaded & sorted rows as CSV"
+              className="h-8 cursor-pointer gap-1.5 px-2.5 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Loaded CSV
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={exportLoadedJson}
+              title="Export currently loaded & sorted rows as JSON"
+              className="h-8 cursor-pointer gap-1.5 px-2.5 text-xs"
+            >
+              <FileJson className="h-3.5 w-3.5" />
+              JSON
+            </Button>
 
             <a
               href={`/api/admin/users/export?${new URLSearchParams({
                 search,
                 filter,
                 sort,
+                sortDir,
+                verified: verifiedFilter,
+                hasProjects: projectsFilter,
+                role: roleFilter,
               }).toString()}`}
               download
+              title="Export all matching rows from server (up to 5,000)"
               className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
             >
               <Download className="h-3.5 w-3.5" />
-              Export CSV
+              Export All CSV
             </a>
           </div>
         </div>
       </div>
+
+      {(showSmartFilters || activeSmartFilterCount > 0 || hasAnyFilter) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/25 px-3 py-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">Role:</span>
+            <select
+              aria-label="Filter by role"
+              value={roleFilter}
+              onChange={(e) =>
+                setRoleFilter(e.target.value as AdminUserRoleFilter)
+              }
+              className="h-7 rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="all">Any role</option>
+              <option value="user">Standard user</option>
+              <option value="admin">Admin</option>
+              <option value="superadmin">Superadmin</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">Email:</span>
+            <select
+              aria-label="Filter by email verification"
+              value={verifiedFilter}
+              onChange={(e) =>
+                setVerifiedFilter(e.target.value as AdminUserVerifiedFilter)
+              }
+              className="h-7 rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="all">Any status</option>
+              <option value="verified">Verified</option>
+              <option value="unverified">Unverified</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-muted-foreground">Projects:</span>
+            <select
+              aria-label="Filter by project ownership"
+              value={projectsFilter}
+              onChange={(e) =>
+                setProjectsFilter(e.target.value as AdminUserProjectsFilter)
+              }
+              className="h-7 rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="all">Any</option>
+              <option value="yes">Has projects</option>
+              <option value="no">No projects</option>
+            </select>
+          </div>
+
+          {hasAnyFilter && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={resetFilters}
+              className="ml-auto h-7 cursor-pointer gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset all
+            </Button>
+          )}
+        </div>
+      )}
 
       {selectedIds.size > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs">
@@ -644,15 +1010,7 @@ export function UsersTableClient({
                       Admin
                     </span>
                   )}
-                  {u.banned ? (
-                    <span className="rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
-                      Banned
-                    </span>
-                  ) : (
-                    <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                      Active
-                    </span>
-                  )}
+                  {renderBanStatusBadge(u)}
                   {(u.providers.length > 0 ? u.providers : ["email"]).map(
                     (p) => (
                       <span
@@ -740,13 +1098,58 @@ export function UsersTableClient({
                   className="h-3.5 w-3.5 cursor-pointer rounded border-input accent-primary"
                 />
               </th>
-              <th className="px-3 py-3 font-medium">User</th>
+              <th className="px-3 py-3 font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSortColumn("name")}
+                  className="inline-flex cursor-pointer items-center gap-1 uppercase transition hover:text-foreground"
+                >
+                  User
+                  {renderSortIcon("name")}
+                </button>
+              </th>
               <th className="px-3 py-3 font-medium">Auth</th>
               <th className="px-3 py-3 font-medium">Status</th>
-              <th className="px-3 py-3 text-right font-medium">Projects</th>
-              <th className="px-3 py-3 text-right font-medium">Tokens (24h)</th>
-              <th className="px-3 py-3 text-right font-medium">All-Time</th>
-              <th className="px-3 py-3 font-medium">Joined</th>
+              <th className="px-3 py-3 text-right font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSortColumn("projects")}
+                  className="ml-auto inline-flex cursor-pointer items-center gap-1 uppercase transition hover:text-foreground"
+                >
+                  Projects
+                  {renderSortIcon("projects")}
+                </button>
+              </th>
+              <th className="px-3 py-3 text-right font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSortColumn("tokens24h")}
+                  className="ml-auto inline-flex cursor-pointer items-center gap-1 uppercase transition hover:text-foreground"
+                >
+                  Tokens (24h)
+                  {renderSortIcon("tokens24h")}
+                </button>
+              </th>
+              <th className="px-3 py-3 text-right font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSortColumn("tokens")}
+                  className="ml-auto inline-flex cursor-pointer items-center gap-1 uppercase transition hover:text-foreground"
+                >
+                  All-Time
+                  {renderSortIcon("tokens")}
+                </button>
+              </th>
+              <th className="px-3 py-3 font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSortColumn("newest")}
+                  className="inline-flex cursor-pointer items-center gap-1 uppercase transition hover:text-foreground"
+                >
+                  Joined
+                  {renderSortIcon("newest")}
+                </button>
+              </th>
               <th className="px-3 py-3 text-right font-medium">Actions</th>
             </tr>
           </thead>
@@ -867,15 +1270,7 @@ export function UsersTableClient({
                             Admin
                           </span>
                         )}
-                        {u.banned ? (
-                          <span className="rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
-                            Banned
-                          </span>
-                        ) : (
-                          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                            Active
-                          </span>
-                        )}
+                        {renderBanStatusBadge(u)}
                       </div>
                     </td>
                     <td className="px-3 py-3 text-right font-mono tabular-nums">

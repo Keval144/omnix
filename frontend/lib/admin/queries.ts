@@ -226,12 +226,26 @@ export type AdminUserFilter =
   | "google"
   | "github"
   | "credential";
-export type AdminUserSort = "newest" | "tokens" | "tokens24h" | "projects";
+export type AdminUserSort =
+  | "newest"
+  | "name"
+  | "tokens"
+  | "tokens24h"
+  | "projects"
+  | "lastSeen";
+export type AdminUserSortDir = "asc" | "desc";
+export type AdminUserVerifiedFilter = "all" | "verified" | "unverified";
+export type AdminUserProjectsFilter = "all" | "yes" | "no";
+export type AdminUserRoleFilter = "all" | "user" | "admin" | "superadmin";
 
 export async function getAdminUsers(params: {
   search?: string;
   filter?: AdminUserFilter;
   sort?: AdminUserSort;
+  sortDir?: AdminUserSortDir;
+  verified?: AdminUserVerifiedFilter;
+  hasProjects?: AdminUserProjectsFilter;
+  role?: AdminUserRoleFilter;
   page?: number;
   pageSize?: number;
   cursor?: string | null;
@@ -246,13 +260,17 @@ export async function getAdminUsers(params: {
   const search = (params.search ?? "").trim();
   const filter = params.filter ?? "all";
   const sort = params.sort ?? "newest";
+  const sortDir: AdminUserSortDir = params.sortDir === "asc" ? "asc" : "desc";
+  const verified = params.verified ?? "all";
+  const hasProjects = params.hasProjects ?? "all";
+  const role = params.role ?? "all";
   const pageSize = Math.min(100, Math.max(1, params.pageSize ?? 10));
   const page = Math.max(1, params.page ?? 1);
 
-  // Keyset cursor format: "<isoCreatedAt>|<userId>" (used when sort === "newest").
+  // Keyset cursor format: "<isoCreatedAt>|<userId>" (used when sort === "newest" && sortDir === "desc").
   let cursorCreatedAt: string | null = null;
   let cursorId: string | null = null;
-  if (sort === "newest" && params.cursor) {
+  if (sort === "newest" && sortDir === "desc" && params.cursor) {
     const sep = params.cursor.indexOf("|");
     if (sep > 0 && sep < params.cursor.length - 1) {
       const ts = params.cursor.slice(0, sep);
@@ -288,6 +306,27 @@ export async function getAdminUsers(params: {
       sql`EXISTS (SELECT 1 FROM account a2 WHERE a2.user_id = u.id AND a2.provider_id = ${filter})`,
     );
   }
+  if (verified === "verified") {
+    conditions.push(sql`COALESCE(u.email_verified, false) = true`);
+  } else if (verified === "unverified") {
+    conditions.push(sql`COALESCE(u.email_verified, false) = false`);
+  }
+  if (hasProjects === "yes") {
+    conditions.push(
+      sql`EXISTS (SELECT 1 FROM projects p2 WHERE p2.user_id = u.id)`,
+    );
+  } else if (hasProjects === "no") {
+    conditions.push(
+      sql`NOT EXISTS (SELECT 1 FROM projects p2 WHERE p2.user_id = u.id)`,
+    );
+  }
+  if (role === "user") {
+    conditions.push(sql`(u.role IS NULL OR u.role = 'user')`);
+  } else if (role === "admin") {
+    conditions.push(sql`u.role = 'admin'`);
+  } else if (role === "superadmin") {
+    conditions.push(sql`u.role = 'superadmin'`);
+  }
 
   const baseConditions = [...conditions];
   if (useKeyset && cursorCreatedAt && cursorId) {
@@ -306,14 +345,31 @@ export async function getAdminUsers(params: {
       ? sql`WHERE ${sql.join(conditions, sql` AND `)}`
       : sql``;
 
+  const isAsc = sortDir === "asc";
   const orderClause =
     sort === "tokens"
-      ? sql`ORDER BY tokens_all_time DESC, u.created_at DESC, u.id DESC`
+      ? isAsc
+        ? sql`ORDER BY tokens_all_time ASC, u.created_at ASC, u.id ASC`
+        : sql`ORDER BY tokens_all_time DESC, u.created_at DESC, u.id DESC`
       : sort === "tokens24h"
-        ? sql`ORDER BY tokens_24h DESC, tokens_all_time DESC, u.id DESC`
+        ? isAsc
+          ? sql`ORDER BY tokens_24h ASC, tokens_all_time ASC, u.id ASC`
+          : sql`ORDER BY tokens_24h DESC, tokens_all_time DESC, u.id DESC`
         : sort === "projects"
-          ? sql`ORDER BY projects_count DESC, u.created_at DESC, u.id DESC`
-          : sql`ORDER BY u.created_at DESC, u.id DESC`;
+          ? isAsc
+            ? sql`ORDER BY projects_count ASC, u.created_at ASC, u.id ASC`
+            : sql`ORDER BY projects_count DESC, u.created_at DESC, u.id DESC`
+          : sort === "name"
+            ? isAsc
+              ? sql`ORDER BY LOWER(COALESCE(NULLIF(u.name, ''), u.email)) ASC, u.id ASC`
+              : sql`ORDER BY LOWER(COALESCE(NULLIF(u.name, ''), u.email)) DESC, u.id DESC`
+            : sort === "lastSeen"
+              ? isAsc
+                ? sql`ORDER BY last_seen_at ASC NULLS LAST, u.id ASC`
+                : sql`ORDER BY last_seen_at DESC NULLS LAST, u.id DESC`
+              : isAsc
+                ? sql`ORDER BY u.created_at ASC, u.id ASC`
+                : sql`ORDER BY u.created_at DESC, u.id DESC`;
 
   const [countRes, rowsRes] = await Promise.all([
     db.execute(sql`
@@ -394,7 +450,9 @@ export async function getAdminUsers(params: {
 
   const last = users.length === pageSize ? users[users.length - 1] : null;
   const nextCursor =
-    sort === "newest" && last ? `${last.createdAt}|${last.id}` : null;
+    sort === "newest" && sortDir === "desc" && last
+      ? `${last.createdAt}|${last.id}`
+      : null;
 
   return {
     users,

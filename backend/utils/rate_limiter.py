@@ -92,6 +92,12 @@ async def check_rate_limit(name: str, key: str, rate: int, per: int, cost: int =
     return await limiter.acquire(key, cost)
 
 
+def _retry_after_seconds(per: int) -> int:
+    safe_per = max(1, int(per))
+    elapsed = int(time.time()) % safe_per
+    return max(1, safe_per - elapsed)
+
+
 def rate_limit_dependency(name: str, rate: int = 60, per: int = 60):
     """FastAPI dependency that throttles requests per authenticated user_id."""
 
@@ -99,9 +105,11 @@ def rate_limit_dependency(name: str, rate: int = 60, per: int = 60):
         current_user: AuthenticatedUser = Depends(get_current_user),
     ) -> None:
         if not await check_rate_limit(name, current_user.user_id, rate=rate, per=per, cost=1):
+            retry_after = _retry_after_seconds(per)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded. Please try again later.",
+                detail=f"Rate limit exceeded. Please try again in {retry_after}s.",
+                headers={"Retry-After": str(retry_after)},
             )
 
     return _dependency
@@ -117,9 +125,11 @@ def rate_limit(rate: int = 60, per: int = 60, key_func: Callable[[Request], str]
             key = request.client.host if request.client else "unknown"
 
         if not await check_rate_limit(name, key, rate=rate, per=per, cost=1):
+            retry_after = _retry_after_seconds(per)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded. Please try again later.",
+                detail=f"Rate limit exceeded. Please try again in {retry_after}s.",
+                headers={"Retry-After": str(retry_after)},
             )
 
         return await call_next(request)

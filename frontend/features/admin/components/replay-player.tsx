@@ -13,6 +13,7 @@ export function ReplayPlayer({ recordingId }: { recordingId: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     let instance: { destroy?: () => void; $destroy?: () => void } | null = null;
 
     const load = async () => {
@@ -21,7 +22,7 @@ export function ReplayPlayer({ recordingId }: { recordingId: string }) {
       try {
         const res = await fetch(
           `/api/admin/posthog/replays/${encodeURIComponent(recordingId)}/snapshots`,
-          { cache: "no-store" },
+          { cache: "no-store", signal: controller.signal },
         );
         const data = (await res.json()) as {
           events?: unknown[];
@@ -64,7 +65,9 @@ export function ReplayPlayer({ recordingId }: { recordingId: string }) {
         }) as unknown as { destroy?: () => void; $destroy?: () => void };
         setStatus("ready");
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || (err as { name?: string }).name === "AbortError") {
+          return;
+        }
         setError(err instanceof Error ? err.message : "Failed to load replay");
         setStatus("error");
       }
@@ -74,6 +77,7 @@ export function ReplayPlayer({ recordingId }: { recordingId: string }) {
 
     return () => {
       cancelled = true;
+      controller.abort();
       try {
         instance?.$destroy?.();
         instance?.destroy?.();

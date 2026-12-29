@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { desc, eq, ilike, or, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, lte, or, type SQL } from "drizzle-orm";
 import { adminAuditLogs } from "@/drizzle/schema";
 import {
   cachedAdminFetch,
@@ -60,23 +60,45 @@ export interface AdminAuditLogRow {
   createdAt: string;
 }
 
-export async function getCachedAdminAuditLogs(params?: {
+export type AdminAuditSortDir = "asc" | "desc";
+
+export interface AdminAuditQueryParams {
   action?: string;
   search?: string;
+  from?: string;
+  to?: string;
+  sortDir?: AdminAuditSortDir;
   limit?: number;
-}) {
-  const key = `audit:${params?.action ?? "all"}:${params?.search ?? ""}:${params?.limit ?? 100}`;
+}
+
+function parseDateBound(
+  raw: string | undefined,
+  endOfDay: boolean,
+): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  const isoCandidate = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? `${trimmed}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`
+    : trimmed;
+  const parsed = new Date(isoCandidate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
+}
+
+export async function getCachedAdminAuditLogs(params?: AdminAuditQueryParams) {
+  const key = `audit:${params?.action ?? "all"}:${params?.search ?? ""}:${params?.from ?? ""}:${params?.to ?? ""}:${params?.sortDir ?? "desc"}:${params?.limit ?? 150}`;
   return cachedAdminFetch(key, 60, () => getAdminAuditLogs(params));
 }
 
-export async function getAdminAuditLogs(params?: {
-  action?: string;
-  search?: string;
-  limit?: number;
-}): Promise<{ logs: AdminAuditLogRow[]; migrationNeeded: boolean }> {
-  const limit = Math.min(500, Math.max(10, params?.limit ?? 100));
+export async function getAdminAuditLogs(
+  params?: AdminAuditQueryParams,
+): Promise<{ logs: AdminAuditLogRow[]; migrationNeeded: boolean }> {
+  const limit = Math.min(500, Math.max(10, params?.limit ?? 150));
   const action = (params?.action ?? "").trim();
   const search = (params?.search ?? "").trim();
+  const fromIso = parseDateBound(params?.from, false);
+  const toIso = parseDateBound(params?.to, true);
+  const sortDir: AdminAuditSortDir = params?.sortDir === "asc" ? "asc" : "desc";
 
   try {
     const conds: SQL[] = [];
@@ -88,9 +110,16 @@ export async function getAdminAuditLogs(params?: {
       const orCond = or(
         ilike(adminAuditLogs.adminEmail, pattern),
         ilike(adminAuditLogs.targetEmail, pattern),
+        ilike(adminAuditLogs.targetUserId, pattern),
         ilike(adminAuditLogs.action, pattern),
       );
       if (orCond) conds.push(orCond);
+    }
+    if (fromIso) {
+      conds.push(gte(adminAuditLogs.createdAt, fromIso));
+    }
+    if (toIso) {
+      conds.push(lte(adminAuditLogs.createdAt, toIso));
     }
 
     const baseQuery = db
@@ -106,37 +135,22 @@ export async function getAdminAuditLogs(params?: {
       })
       .from(adminAuditLogs);
 
-    const rows =
-      conds.length === 1
-        ? await baseQuery
-            .where(conds[0])
-            .orderBy(desc(adminAuditLogs.createdAt))
-            .limit(limit)
-        : conds.length > 1
-          ? await baseQuery
-              .where(conds[0])
-              .orderBy(desc(adminAuditLogs.createdAt))
-              .limit(limit)
-          : await baseQuery
-              .orderBy(desc(adminAuditLogs.createdAt))
-              .limit(limit);
+    const orderExpr =
+      sortDir === "asc"
+        ? asc(adminAuditLogs.createdAt)
+        : desc(adminAuditLogs.createdAt);
 
-    // If both action & search are provided, refine in-memory to keep Drizzle typing minimal.
-    const filtered =
-      action && action !== "all" && search
-        ? rows.filter((r) => {
-            const q = search.toLowerCase();
-            return (
-              r.adminEmail.toLowerCase().includes(q) ||
-              (r.targetEmail ?? "").toLowerCase().includes(q) ||
-              r.action.toLowerCase().includes(q)
-            );
-          })
-        : rows;
+    const rows =
+      conds.length > 0
+        ? await baseQuery
+            .where(and(...conds))
+            .orderBy(orderExpr)
+            .limit(limit)
+        : await baseQuery.orderBy(orderExpr).limit(limit);
 
     return {
       migrationNeeded: false,
-      logs: filtered.map((r) => ({
+      logs: rows.map((r) => ({
         ...r,
         details:
           r.details && typeof r.details === "object"

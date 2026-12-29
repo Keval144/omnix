@@ -4,7 +4,11 @@ import { buildCsv, csvResponse } from "@/lib/admin/csv";
 import {
   type AdminUserFilter,
   type AdminUserListItem,
+  type AdminUserProjectsFilter,
+  type AdminUserRoleFilter,
   type AdminUserSort,
+  type AdminUserSortDir,
+  type AdminUserVerifiedFilter,
   getAdminUsers,
 } from "@/lib/admin/queries";
 
@@ -19,9 +23,23 @@ const VALID_FILTERS = new Set<AdminUserFilter>([
 ]);
 const VALID_SORTS = new Set<AdminUserSort>([
   "newest",
+  "name",
   "tokens",
   "tokens24h",
   "projects",
+  "lastSeen",
+]);
+const VALID_VERIFIED = new Set<AdminUserVerifiedFilter>([
+  "all",
+  "verified",
+  "unverified",
+]);
+const VALID_PROJECTS = new Set<AdminUserProjectsFilter>(["all", "yes", "no"]);
+const VALID_ROLES = new Set<AdminUserRoleFilter>([
+  "all",
+  "user",
+  "admin",
+  "superadmin",
 ]);
 
 const MAX_EXPORT_ROWS = 5000;
@@ -35,10 +53,27 @@ export async function GET(request: NextRequest) {
   const search = searchParams.get("search") ?? "";
   const rawFilter = (searchParams.get("filter") ?? "all") as AdminUserFilter;
   const rawSort = (searchParams.get("sort") ?? "newest") as AdminUserSort;
+  const rawSortDir = searchParams.get("sortDir");
+  const rawVerified = (searchParams.get("verified") ??
+    "all") as AdminUserVerifiedFilter;
+  const rawHasProjects = (searchParams.get("hasProjects") ??
+    "all") as AdminUserProjectsFilter;
+  const rawRole = (searchParams.get("role") ?? "all") as AdminUserRoleFilter;
+
   const filter: AdminUserFilter = VALID_FILTERS.has(rawFilter)
     ? rawFilter
     : "all";
   const sort: AdminUserSort = VALID_SORTS.has(rawSort) ? rawSort : "newest";
+  const sortDir: AdminUserSortDir = rawSortDir === "asc" ? "asc" : "desc";
+  const verified: AdminUserVerifiedFilter = VALID_VERIFIED.has(rawVerified)
+    ? rawVerified
+    : "all";
+  const hasProjects: AdminUserProjectsFilter = VALID_PROJECTS.has(
+    rawHasProjects,
+  )
+    ? rawHasProjects
+    : "all";
+  const role: AdminUserRoleFilter = VALID_ROLES.has(rawRole) ? rawRole : "all";
 
   try {
     const collected: AdminUserListItem[] = [];
@@ -50,6 +85,10 @@ export async function GET(request: NextRequest) {
         search,
         filter,
         sort,
+        sortDir,
+        verified,
+        hasProjects,
+        role,
         page,
         pageSize: EXPORT_PAGE_SIZE,
       });
@@ -103,7 +142,10 @@ export async function GET(request: NextRequest) {
     );
 
     const stamp = new Date().toISOString().slice(0, 10);
-    return csvResponse(csv, `omnix-users-${filter}-${stamp}.csv`);
+    return csvResponse(
+      csv,
+      `omnix-users-${filter}-${sort}-${sortDir}-${stamp}.csv`,
+    );
   } catch {
     return adminJson({ error: "Failed to export users CSV" }, { status: 500 });
   }

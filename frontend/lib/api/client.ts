@@ -156,12 +156,34 @@ export async function authenticatedFetch(
   return response;
 }
 
+const inflightJsonGets = new Map<string, Promise<unknown>>();
+
 export async function authenticatedJsonFetch<T>(
   input: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const response = await authenticatedFetch(input, init);
-  return response.json() as Promise<T>;
+  const method = (init.method ?? "GET").toUpperCase();
+  const canCoalesce = method === "GET" && !init.signal && !init.body;
+
+  if (!canCoalesce) {
+    const response = await authenticatedFetch(input, init);
+    return response.json() as Promise<T>;
+  }
+
+  const existing = inflightJsonGets.get(input);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+
+  const pending = (async () => {
+    const response = await authenticatedFetch(input, init);
+    return (await response.json()) as T;
+  })().finally(() => {
+    inflightJsonGets.delete(input);
+  });
+
+  inflightJsonGets.set(input, pending);
+  return pending;
 }
 
 export async function generateNotebook(
