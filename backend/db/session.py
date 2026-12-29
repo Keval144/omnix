@@ -81,6 +81,9 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
-async def get_read_db_session() -> AsyncGenerator[AsyncSession, None]:
-    async with ReadSessionLocal() as session:
-        yield session
+if read_engine is engine:
+    get_read_db_session = get_db_session
+else:
+    async def get_read_db_session() -> AsyncGenerator[AsyncSession, None]:
+        async with ReadSessionLocal() as session:
+            yield session

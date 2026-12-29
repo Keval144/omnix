@@ -13,12 +13,21 @@ logger = logging.getLogger(__name__)
 
 _redis_client: Any | None = None
 _redis_init_attempted = False
+# Short circuit-breaker cooldown so a Redis blip fails over instantly to L1/Postgres
+# instead of stalling every request on socket_timeout=2s.
+_redis_cooldown_until: float = 0.0
+_REDIS_COOLDOWN_SECONDS = 10.0
 
 # Bounded LRU in-memory fallback cache so Excel/CSV rows, summaries, and EDA stay instant
 # even when REDIS_URL is not configured (e.g. local dev or single-instance hosting).
 _MEM_CACHE_MAX_ENTRIES = 128
 _mem_cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
 _mem_versions: dict[str, int] = {}
+
+def _trip_redis_cooldown(exc: Exception) -> None:
+    global _redis_cooldown_until
+    _redis_cooldown_until = time.monotonic() + _REDIS_COOLDOWN_SECONDS
+    logger.debug(f"Redis tripped cooldown ({_REDIS_COOLDOWN_SECONDS}s): {exc}")
 
 # Atomic single-RTT Lua scripts for versioned cache reads/writes on remote Redis (e.g. Upstash).
 _GET_VERSIONED_LUA = """
@@ -35,8 +44,10 @@ return redis.call('SET', data_key, ARGV[3], 'EX', tonumber(ARGV[4]))
 
 
 def get_redis_client() -> Any | None:
-    """Return a shared async Redis client when REDIS_URL is configured, else None."""
+    """Return a shared async Redis client when REDIS_URL is configured and healthy, else None."""
     global _redis_client, _redis_init_attempted
+    if _redis_cooldown_until and time.monotonic() < _redis_cooldown_until:
+        return None
     if _redis_init_attempted:
         return _redis_client
 
@@ -117,7 +128,7 @@ async def _get_cache_version(version_key: str) -> int:
         raw = await client.get(version_key)
         return int(raw) if raw is not None else 0
     except Exception as exc:
-        logger.debug(f"Redis GET version failed for {version_key}: {exc}")
+        _trip_redis_cooldown(exc)
         return _mem_versions.get(version_key, 0)
 
 
@@ -129,7 +140,7 @@ async def _bump_cache_version(version_key: str) -> None:
     try:
         await client.incr(version_key)
     except Exception as exc:
-        logger.debug(f"Redis INCR failed for {version_key}: {exc}")
+        _trip_redis_cooldown(exc)
         _mem_versions[version_key] = _mem_versions.get(version_key, 0) + 1
 
 
@@ -149,7 +160,7 @@ async def cache_get_json(key: str) -> Any | None:
         raw = await client.get(key)
         return json.loads(raw) if raw is not None else None
     except Exception as exc:
-        logger.debug(f"Redis GET failed for {key}: {exc}")
+        _trip_redis_cooldown(exc)
         return None
 
 
@@ -172,7 +183,7 @@ async def cache_set_json(key: str, value: Any, ttl_seconds: int | None = None) -
     try:
         await client.set(key, payload, ex=ttl)
     except Exception as exc:
-        logger.debug(f"Redis SET failed for {key}: {exc}")
+        _trip_redis_cooldown(exc)
 
 
 async def cache_delete_keys(*keys: str) -> None:
@@ -407,6 +418,147 @@ async def invalidate_dataset_cache(project_id: UUID | str | None) -> None:
     """Bump dataset cache version so all cached spreadsheet pages and summaries expire immediately."""
     if project_id:
         await _bump_cache_version(_dataset_version_key(project_id))
+
+
+async def get_cached_dataset_cleaning_audit(project_id: UUID | str) -> dict | None:
+    return await _cache_get_versioned_json(
+        _dataset_version_key(project_id),
+        f"omnix:dataset:{project_id}",
+        "cleaning_audit",
+    )
+
+
+async def set_cached_dataset_cleaning_audit(
+    project_id: UUID | str,
+    payload: dict,
+    ttl_seconds: int = 300,
+) -> None:
+    await _cache_set_versioned_json(
+        _dataset_version_key(project_id),
+        f"omnix:dataset:{project_id}",
+        "cleaning_audit",
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def get_cached_dataset_assets(project_id: UUID | str, query_key: str) -> dict | None:
+    return await _cache_get_versioned_json(
+        _dataset_version_key(project_id),
+        f"omnix:dataset:{project_id}",
+        f"assets:{query_key}",
+    )
+
+
+async def set_cached_dataset_assets(
+    project_id: UUID | str,
+    query_key: str,
+    payload: dict,
+    ttl_seconds: int = 300,
+) -> None:
+    await _cache_set_versioned_json(
+        _dataset_version_key(project_id),
+        f"omnix:dataset:{project_id}",
+        f"assets:{query_key}",
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+# --- Project & Notebook Redis caching (O(1) version-key invalidation) ---
+
+
+def _user_projects_version_key(user_id: str) -> str:
+    return f"omnix:projects:user:{user_id}:ver"
+
+
+def _project_notebooks_version_key(project_id: UUID | str) -> str:
+    return f"omnix:notebooks:project:{project_id}:ver"
+
+
+def shared_project_cache_key(share_token: str) -> str:
+    return f"omnix:shared_project:{share_token}"
+
+
+def notebook_detail_cache_key(notebook_id: UUID | str) -> str:
+    return f"omnix:notebook:{notebook_id}:content"
+
+
+async def get_cached_user_projects(user_id: str) -> list[dict] | None:
+    return await _cache_get_versioned_json(
+        _user_projects_version_key(user_id),
+        f"omnix:projects:user:{user_id}",
+        "list",
+    )
+
+
+async def set_cached_user_projects(user_id: str, payload: list[dict], ttl_seconds: int = 120) -> None:
+    await _cache_set_versioned_json(
+        _user_projects_version_key(user_id),
+        f"omnix:projects:user:{user_id}",
+        "list",
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def get_cached_user_project(user_id: str, project_id: UUID | str) -> dict | None:
+    return await _cache_get_versioned_json(
+        _user_projects_version_key(user_id),
+        f"omnix:projects:user:{user_id}",
+        f"item:{project_id}",
+    )
+
+
+async def set_cached_user_project(
+    user_id: str, project_id: UUID | str, payload: dict, ttl_seconds: int = 120
+) -> None:
+    await _cache_set_versioned_json(
+        _user_projects_version_key(user_id),
+        f"omnix:projects:user:{user_id}",
+        f"item:{project_id}",
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def invalidate_user_projects_cache(user_id: str | None) -> None:
+    if user_id:
+        await _bump_cache_version(_user_projects_version_key(user_id))
+
+
+async def get_cached_project_notebooks(project_id: UUID | str) -> list[dict] | None:
+    return await _cache_get_versioned_json(
+        _project_notebooks_version_key(project_id),
+        f"omnix:notebooks:project:{project_id}",
+        "list",
+    )
+
+
+async def set_cached_project_notebooks(
+    project_id: UUID | str, payload: list[dict], ttl_seconds: int = 300
+) -> None:
+    await _cache_set_versioned_json(
+        _project_notebooks_version_key(project_id),
+        f"omnix:notebooks:project:{project_id}",
+        "list",
+        payload,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def invalidate_project_notebooks_cache(project_id: UUID | str | None) -> None:
+    if project_id:
+        await _bump_cache_version(_project_notebooks_version_key(project_id))
+
+
+async def invalidate_shared_project_cache(share_token: str | None, *, revoked: bool = False) -> None:
+    if not share_token:
+        return
+    if revoked:
+        await cache_set_json(shared_project_cache_key(share_token), {"revoked": True}, ttl_seconds=60)
+    else:
+        await cache_delete_keys(shared_project_cache_key(share_token))
 
 
 _inflight_locks: dict[str, asyncio.Lock] = {}

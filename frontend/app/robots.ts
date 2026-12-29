@@ -9,5 +9,6 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ["/share/", "/dashboard/", "/api/"],
       },
     ],
+    sitemap: "https://omnix.easelabs.in/sitemap.xml",
   };
 }

@@ -95,15 +95,21 @@ function SharedCodeCell({ code, index }: { code: string; index: number }) {
   );
 }
 
-export function ShareViewClient() {
+export function ShareViewClient({
+  initialData = null,
+}: {
+  initialData?: SharedProjectResponse | null;
+} = {}) {
   const params = useParams<{ token: string }>();
   const searchParams = useSearchParams();
   const token = params?.token;
   const initialTab = searchParams?.get("tab") === "eda" ? "eda" : "notebook";
-  const [data, setData] = useState<SharedProjectResponse | null>(null);
+  const [data, setData] = useState<SharedProjectResponse | null>(initialData);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [isLoading, setIsLoading] = useState(!initialData);
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(
+    initialData?.notebooks[0]?.version ?? null,
+  );
   const [activeTab, setActiveTab] = useState<"notebook" | "eda" | "chat">(
     initialTab,
   );
@@ -117,7 +123,7 @@ export function ShareViewClient() {
   const nbContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || initialData) return;
     let cancelled = false;
     setIsLoading(true);
     getSharedProject(token)
@@ -144,7 +150,7 @@ export function ShareViewClient() {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, initialData]);
 
   // Health check on tab visibility change + 60s interval (avoids 12 req/min polling storm).
   useEffect(() => {

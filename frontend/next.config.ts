@@ -26,7 +26,7 @@ const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ["lucide-react", "@base-ui/react"],
     staleTimes: {
-      dynamic: 30,
+      dynamic: 120,
       static: 180,
     },
   },

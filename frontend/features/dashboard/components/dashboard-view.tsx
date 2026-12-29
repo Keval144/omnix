@@ -27,7 +27,9 @@ import {
 export function DashboardView() {
   const router = useRouter();
   const { projects, isLoading, refresh } = useProjects();
-  const { samples } = useSampleDatasets(projects.length < MAX_CHATS);
+  const { samples } = useSampleDatasets(
+    !isLoading && projects.length < MAX_CHATS,
+  );
 
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");

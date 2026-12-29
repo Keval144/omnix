@@ -50,6 +50,119 @@ export type Message = {
 
 export type { ChatSessionInfo };
 
+// Bounded LRU client cache so navigating X -> Y -> X restores messages & session info in 0 ms
+// without flashing a blank chat or firing redundant /chat/history -> /chat/session-info waterfalls.
+const CHAT_CACHE_MAX_PROJECTS = 15;
+const CHAT_CACHE_TTL_MS = 10 * 60 * 1000;
+
+interface CachedChatState {
+  messages: Message[];
+  sessionId: string | null;
+  sessionInfo: ChatSessionInfo | null;
+  cursor: string | null;
+  hasMore: boolean;
+  cachedAt: number;
+}
+
+const chatMemoryCache = new Map<string, CachedChatState>();
+const sessionInfoMemoryCache = new Map<
+  string,
+  { data: ChatSessionInfo; cachedAt: number }
+>();
+
+function getCachedChat(projectId: string): CachedChatState | null {
+  const entry = chatMemoryCache.get(projectId);
+  if (!entry) return null;
+  if (Date.now() - entry.cachedAt > CHAT_CACHE_TTL_MS) {
+    chatMemoryCache.delete(projectId);
+    return null;
+  }
+  chatMemoryCache.delete(projectId);
+  chatMemoryCache.set(projectId, entry);
+  return entry;
+}
+
+function setCachedChat(
+  projectId: string,
+  state: Omit<CachedChatState, "cachedAt">,
+) {
+  if (!projectId) return;
+  if (chatMemoryCache.has(projectId)) {
+    chatMemoryCache.delete(projectId);
+  } else if (chatMemoryCache.size >= CHAT_CACHE_MAX_PROJECTS) {
+    const oldest = chatMemoryCache.keys().next().value;
+    if (oldest) chatMemoryCache.delete(oldest);
+  }
+  chatMemoryCache.set(projectId, { ...state, cachedAt: Date.now() });
+}
+
+export function invalidateChatMemoryCache(projectId?: string) {
+  if (projectId) {
+    chatMemoryCache.delete(projectId);
+  } else {
+    chatMemoryCache.clear();
+    sessionInfoMemoryCache.clear();
+  }
+}
+
+const prefetchedChatIds = new Set<string>();
+
+/** Warm chat history + session info on link hover/focus/touch so entering a project is instant. */
+export function prefetchChatHistory(projectId: string) {
+  if (
+    !projectId ||
+    prefetchedChatIds.has(projectId) ||
+    getCachedChat(projectId)
+  ) {
+    return;
+  }
+  prefetchedChatIds.add(projectId);
+  void getChatHistory(projectId, undefined, 20)
+    .then(async (data) => {
+      const normalized = sortMessages(
+        data.items.map(normalizeMessage).reverse(),
+      );
+      const sid = data.items[0]?.session_id ?? null;
+      let info: ChatSessionInfo | null = null;
+      if (sid) {
+        const cachedInfo = sessionInfoMemoryCache.get(sid);
+        if (
+          cachedInfo &&
+          Date.now() - cachedInfo.cachedAt < CHAT_CACHE_TTL_MS
+        ) {
+          info = cachedInfo.data;
+        } else {
+          try {
+            info = await getSessionInfo(sid);
+            sessionInfoMemoryCache.set(sid, {
+              data: info,
+              cachedAt: Date.now(),
+            });
+          } catch {
+            info = null;
+          }
+        }
+      }
+      if (!getCachedChat(projectId)) {
+        setCachedChat(projectId, {
+          messages: normalized,
+          sessionId: sid,
+          sessionInfo: info,
+          cursor: data.next_cursor,
+          hasMore: data.has_more,
+        });
+      }
+    })
+    .catch(() => {
+      // Best-effort prefetch must never surface errors.
+    })
+    .finally(() => {
+      window.setTimeout(() => {
+        prefetchedChatIds.delete(projectId);
+      }, 30_000);
+    });
+}
+
 function normalizeMessage(msg: ChatMessageResponse): Message {
   const role =
     typeof msg.role === "string" ? msg.role.toLowerCase() : "assistant";
@@ -190,14 +303,43 @@ export function useChat(
     [projectId],
   );
 
-  const fetchSessionInfo = useCallback(async (sid: string) => {
+  const fetchSessionInfo = useCallback(async (sid: string, force = false) => {
+    if (!force) {
+      const cachedInfo = sessionInfoMemoryCache.get(sid);
+      if (cachedInfo && Date.now() - cachedInfo.cachedAt < CHAT_CACHE_TTL_MS) {
+        setSessionInfo(cachedInfo.data);
+        return;
+      }
+    }
     try {
       const info = await getSessionInfo(sid);
+      sessionInfoMemoryCache.set(sid, { data: info, cachedAt: Date.now() });
       setSessionInfo(info);
     } catch (error) {
       console.error("Failed to fetch session info:", error);
     }
   }, []);
+
+  // Keep memory cache continuously synced whenever live state changes for the active project.
+  useEffect(() => {
+    if (!projectId || isInitialLoad.current || isLoadingHistory) return;
+    if (messages.length === 0 && !sessionId) return;
+    setCachedChat(projectId, {
+      messages,
+      sessionId,
+      sessionInfo,
+      cursor,
+      hasMore,
+    });
+  }, [
+    projectId,
+    messages,
+    sessionId,
+    sessionInfo,
+    cursor,
+    hasMore,
+    isLoadingHistory,
+  ]);
 
   useEffect(() => {
     if (!projectId) {
@@ -207,6 +349,43 @@ export function useChat(
       setCursor(null);
       setHasMore(false);
       setHistoryError(null);
+      return;
+    }
+
+    const cached = getCachedChat(projectId);
+    if (cached) {
+      // Instant X -> Y -> X restore: zero skeleton flash, zero blocking waterfall.
+      isInitialLoad.current = false;
+      setMessages(cached.messages);
+      setSessionId(cached.sessionId);
+      setSessionInfo(cached.sessionInfo);
+      setCursor(cached.cursor);
+      setHasMore(cached.hasMore);
+      setHistoryError(null);
+      setIsLoadingHistory(false);
+      if (cached.sessionId && !cached.sessionInfo) {
+        void fetchSessionInfo(cached.sessionId);
+      }
+      // Also attach retry handler in case user triggers retry manually.
+      fetchHistoryFnRef.current = async () => {
+        setIsLoadingHistory(true);
+        try {
+          const data = await loadHistory(undefined, 20);
+          const normalized = sortMessages(
+            data.items.map(normalizeMessage).reverse(),
+          );
+          setMessages(normalized);
+          setCursor(data.next_cursor);
+          setHasMore(data.has_more);
+          const sid = data.items[0]?.session_id ?? null;
+          if (sid) {
+            setSessionId(sid);
+            void fetchSessionInfo(sid, true);
+          }
+        } finally {
+          setIsLoadingHistory(false);
+        }
+      };
       return;
     }
 
@@ -237,7 +416,7 @@ export function useChat(
         if (data.items.length > 0 && data.items[0].session_id) {
           const newSessionId = data.items[0].session_id;
           setSessionId(newSessionId);
-          fetchSessionInfo(newSessionId);
+          void fetchSessionInfo(newSessionId);
         }
       } catch (error) {
         if (
@@ -651,7 +830,7 @@ export function useChat(
             ),
           );
           if (activeSessionId) {
-            fetchSessionInfo(activeSessionId);
+            void fetchSessionInfo(activeSessionId, true);
           }
         }
       } catch (error) {
@@ -664,7 +843,7 @@ export function useChat(
             ),
           );
           if (activeSessionId) {
-            fetchSessionInfo(activeSessionId);
+            void fetchSessionInfo(activeSessionId, true);
           }
           return;
         }

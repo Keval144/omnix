@@ -147,6 +147,25 @@ export async function cachedAdminFetch<T>(
   }
 }
 
+async function scanAndDelete(redis: Redis, pattern: string): Promise<number> {
+  let cursor = "0";
+  let deleted = 0;
+  do {
+    const [nextCursor, keys] = await redis.scan(
+      cursor,
+      "MATCH",
+      pattern,
+      "COUNT",
+      100,
+    );
+    cursor = nextCursor;
+    if (keys.length > 0) {
+      deleted += await redis.del(...keys);
+    }
+  } while (cursor !== "0");
+  return deleted;
+}
+
 export async function invalidateAdminRedisCache(
   subPrefix = "",
 ): Promise<{ clearedL1: number; clearedRedis: number }> {
@@ -166,14 +185,33 @@ export async function invalidateAdminRedisCache(
       if (redis.status === "wait") {
         await redis.connect();
       }
-      const keys = await redis.keys(`${prefix}*`);
-      if (keys.length > 0) {
-        clearedRedis = await redis.del(...keys);
-      }
+      clearedRedis = await scanAndDelete(redis, `${prefix}*`);
     } catch {
       // ignore if Redis unreachable
     }
   }
 
   return { clearedL1, clearedRedis };
+}
+
+/**
+ * Best-effort invalidation of FastAPI's `omnix:user_ok:{user_id}` L2 auth cache
+ * so bans/unbans take effect immediately on backend API calls (L1 workers still
+ * expire within their short 30s TTL).
+ */
+export async function invalidateFastApiUserOkCache(
+  userIds: string[],
+): Promise<void> {
+  if (userIds.length === 0) return;
+  const redis = getRedisClient();
+  if (!redis) return;
+  try {
+    if (redis.status === "wait") {
+      await redis.connect();
+    }
+    const keys = userIds.map((id) => `omnix:user_ok:${id}`);
+    await redis.del(...keys);
+  } catch {
+    // ignore if Redis unreachable; FastAPI TTL will still expire within 30s
+  }
 }

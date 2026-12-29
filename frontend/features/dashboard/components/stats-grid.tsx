@@ -1,3 +1,5 @@
+"use client";
+
 import {
   ArrowRight,
   CheckCircle2,
@@ -11,6 +13,7 @@ import Link from "next/link";
 import { StatsCard } from "@/features/dashboard/components/stats-card";
 import { MAX_CHATS } from "@/features/dashboard/constants";
 import type { Project } from "@/lib/api";
+import { prefetchProjectWorkspace } from "@/lib/hooks";
 
 function formatRelativeTime(iso: string | undefined): string {
   if (!iso) return "No activity yet";
@@ -149,6 +152,24 @@ export function StatsGrid({
           {recentProject && (
             <Link
               href={`/dashboard/chat?project_id=${recentProject.project_id}`}
+              onPointerEnter={() =>
+                prefetchProjectWorkspace(
+                  recentProject.project_id,
+                  Boolean(recentProject.dataset_path),
+                )
+              }
+              onFocus={() =>
+                prefetchProjectWorkspace(
+                  recentProject.project_id,
+                  Boolean(recentProject.dataset_path),
+                )
+              }
+              onTouchStart={() =>
+                prefetchProjectWorkspace(
+                  recentProject.project_id,
+                  Boolean(recentProject.dataset_path),
+                )
+              }
               className="group inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
             >
               <span className="max-w-[160px] truncate">

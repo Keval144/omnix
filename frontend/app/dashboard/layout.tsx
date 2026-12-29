@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { CommandPalette } from "@/components/common/command-palette";
@@ -14,11 +14,12 @@ import {
   getSessionImpersonatedBy,
   isUserAdminInDb,
 } from "@/lib/admin/auth";
-import { auth } from "@/lib/auth";
+import { getSession } from "@/lib/get-session";
 
 export const metadata: Metadata = {
   title: "Dashboard",
   description: "Manage your Omnix projects and AI-generated notebooks",
+  robots: { index: false, follow: false },
 };
 
 function DashboardShellFallback() {
@@ -51,9 +52,7 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
   const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
 
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
+  const session = await getSession();
 
   if (!session) {
     redirect("/sign-in");

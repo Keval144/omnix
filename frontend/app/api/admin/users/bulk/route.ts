@@ -1,10 +1,13 @@
 import { inArray } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { session as sessionTable, user as userTable } from "@/drizzle/schema";
 import { notifyModerationDiscord } from "@/lib/admin/alerts";
 import { recordAdminAudit } from "@/lib/admin/audit";
 import { adminJson, requireAdminApi } from "@/lib/admin/auth";
+import {
+  invalidateAdminRedisCache,
+  invalidateFastApiUserOkCache,
+} from "@/lib/admin/redis-cache";
 import { db } from "@/lib/db";
 
 const BulkSchema = z.object({
@@ -94,15 +97,21 @@ export async function POST(request: Request) {
       await db
         .delete(sessionTable)
         .where(inArray(sessionTable.userId, allowedIds));
-      revalidateTag("admin-users", { expire: 0 });
-      revalidateTag("admin-overview", { expire: 0 });
+      await Promise.all([
+        invalidateAdminRedisCache("users:"),
+        invalidateAdminRedisCache("overview:"),
+        invalidateFastApiUserOkCache(allowedIds),
+      ]);
     } else {
       await db
         .update(userTable)
         .set({ banned: false, banReason: null, banExpires: null })
         .where(inArray(userTable.id, allowedIds));
-      revalidateTag("admin-users", { expire: 0 });
-      revalidateTag("admin-overview", { expire: 0 });
+      await Promise.all([
+        invalidateAdminRedisCache("users:"),
+        invalidateAdminRedisCache("overview:"),
+        invalidateFastApiUserOkCache(allowedIds),
+      ]);
     }
 
     await recordAdminAudit({

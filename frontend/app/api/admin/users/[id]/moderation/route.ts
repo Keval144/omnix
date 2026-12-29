@@ -1,10 +1,13 @@
 import { eq } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { session as sessionTable, user as userTable } from "@/drizzle/schema";
 import { notifyModerationDiscord } from "@/lib/admin/alerts";
 import { recordAdminAudit } from "@/lib/admin/audit";
 import { adminJson, requireAdminApi } from "@/lib/admin/auth";
+import {
+  invalidateAdminRedisCache,
+  invalidateFastApiUserOkCache,
+} from "@/lib/admin/redis-cache";
 import { db } from "@/lib/db";
 
 const ModerationSchema = z.discriminatedUnion("action", [
@@ -100,8 +103,12 @@ export async function POST(
         .set({ banned: true, banReason: reason, banExpires: expiresAt })
         .where(eq(userTable.id, id));
       await db.delete(sessionTable).where(eq(sessionTable.userId, id));
-      revalidateTag("admin-users", { expire: 0 });
-      revalidateTag("admin-overview", { expire: 0 });
+      await Promise.all([
+        invalidateAdminRedisCache("users:"),
+        invalidateAdminRedisCache("overview:"),
+        invalidateAdminRedisCache(`user:${id}`),
+        invalidateFastApiUserOkCache([id]),
+      ]);
 
       await recordAdminAudit({
         adminId: guard.admin.id,
@@ -127,8 +134,12 @@ export async function POST(
         .update(userTable)
         .set({ banned: false, banReason: null, banExpires: null })
         .where(eq(userTable.id, id));
-      revalidateTag("admin-users", { expire: 0 });
-      revalidateTag("admin-overview", { expire: 0 });
+      await Promise.all([
+        invalidateAdminRedisCache("users:"),
+        invalidateAdminRedisCache("overview:"),
+        invalidateAdminRedisCache(`user:${id}`),
+        invalidateFastApiUserOkCache([id]),
+      ]);
 
       await recordAdminAudit({
         adminId: guard.admin.id,

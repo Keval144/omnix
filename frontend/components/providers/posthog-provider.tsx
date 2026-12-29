@@ -23,6 +23,9 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
 
     const loadPostHog = () => {
       if (cancelled || clientRef.current) return;
+      const isAppRoute =
+        typeof window !== "undefined" &&
+        window.location.pathname.startsWith("/dashboard");
       void import("posthog-js")
         .then(({ default: posthog }) => {
           if (cancelled || clientRef.current) return;
@@ -35,8 +38,8 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
             capture_pageleave: true,
             autocapture: true,
             capture_exceptions: true,
-            enable_heatmaps: true,
-            disable_session_recording: false,
+            enable_heatmaps: isAppRoute,
+            disable_session_recording: !isAppRoute,
             session_recording: {
               maskAllInputs: true,
               maskTextSelector: "[data-ph-mask]",

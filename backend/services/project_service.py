@@ -12,6 +12,18 @@ from constants import MAX_PROJECTS_PER_USER
 from models.chat import ChatMessage, ChatSession
 from models.notebook import Notebook
 from models.project import Project
+from utils.chat_cache import (
+    cache_delete_keys,
+    cache_get_json,
+    cache_set_json,
+    invalidate_chat_cache,
+    invalidate_dataset_cache,
+    invalidate_project_notebooks_cache,
+    invalidate_shared_project_cache,
+    invalidate_user_projects_cache,
+    notebook_detail_cache_key,
+    shared_project_cache_key,
+)
 from utils.slug_generator import generate_project_slug
 from utils.storage import (
     delete_storage_object_async,
@@ -45,6 +57,7 @@ class ProjectService:
         self.session.add(project)
         await self.session.commit()
         await self.session.refresh(project)
+        await invalidate_user_projects_cache(user_id)
         return project
 
     async def get_project_for_user(self, project_id, user_id: str) -> Project | None:
@@ -69,6 +82,9 @@ class ProjectService:
         project.metadata_json = merged
         await self.session.commit()
         await self.session.refresh(project)
+        await invalidate_user_projects_cache(user_id)
+        if project.share_token:
+            await invalidate_shared_project_cache(project.share_token, revoked=False)
         return project
 
     async def delete_project(self, project_id: UUID, user_id: str) -> bool:
@@ -96,8 +112,19 @@ class ProjectService:
             if notebook.notebook_path:
                 paths_to_delete.add(notebook.notebook_path)
 
+        share_token = project.share_token
+        notebook_ids = [nb.notebook_id for nb in project.notebooks]
         await self.session.delete(project)
         await self.session.commit()
+
+        await invalidate_user_projects_cache(user_id)
+        await invalidate_dataset_cache(project_id)
+        await invalidate_chat_cache(project_id=project_id, user_id=user_id)
+        await invalidate_project_notebooks_cache(project_id)
+        if share_token:
+            await invalidate_shared_project_cache(share_token, revoked=True)
+        if notebook_ids:
+            await cache_delete_keys(*(notebook_detail_cache_key(nid) for nid in notebook_ids))
 
         if paths_to_delete:
             await asyncio.gather(
@@ -116,20 +143,33 @@ class ProjectService:
         project.is_public = True
         await self.session.commit()
         await self.session.refresh(project)
+        await invalidate_user_projects_cache(user_id)
+        await invalidate_shared_project_cache(project.share_token, revoked=False)
         return project
 
     async def disable_share(self, project_id: UUID, user_id: str) -> Project | None:
         project = await self.get_project_for_user(project_id, user_id)
         if not project:
             return None
+        old_token = project.share_token
         project.share_token = None
         project.is_public = False
         await self.session.commit()
         await self.session.refresh(project)
+        await invalidate_user_projects_cache(user_id)
+        if old_token:
+            await invalidate_shared_project_cache(old_token, revoked=True)
         return project
 
     async def get_shared_workspace(self, share_token: str) -> dict | None:
         """Return ONLY notebook versions and chat messages for a publicly shared project."""
+        cache_key = shared_project_cache_key(share_token)
+        cached = await cache_get_json(cache_key)
+        if isinstance(cached, dict):
+            if cached.get("revoked"):
+                return None
+            return cached
+
         project = await self.session.scalar(
             select(Project).where(
                 Project.share_token == share_token,
@@ -250,8 +290,10 @@ class ProjectService:
         raw_name = (project.metadata_json or {}).get("name") if isinstance(project.metadata_json, dict) else None
         project_name = str(raw_name).strip() if raw_name and str(raw_name).strip() else "Shared Workspace"
 
-        return {
+        payload = {
             "project_name": project_name,
             "notebooks": notebook_items,
             "messages": messages,
         }
+        await cache_set_json(cache_key, payload, ttl_seconds=300)
+        return payload

@@ -3,11 +3,11 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.session import get_db_session
+from db.session import get_db_session, get_read_db_session
 from schemas.dataset_schema import (
     DatasetAssetsResponse,
     DatasetCleaningApplyResponse,
@@ -112,9 +112,24 @@ async def upload_dataset(
 
 @router.get("/samples", response_model=list[SampleDatasetInfo])
 async def get_sample_datasets(
+    request: Request,
+    response: Response,
     _current_user: AuthenticatedUser = Depends(get_current_user),
-) -> list[SampleDatasetInfo]:
-    return [SampleDatasetInfo(**sample.to_dict()) for sample in list_sample_datasets()]
+) -> list[SampleDatasetInfo] | Response:
+    import hashlib
+    import json
+
+    items = [SampleDatasetInfo(**sample.to_dict()) for sample in list_sample_datasets()]
+    etag = f'W/"{hashlib.sha256(json.dumps([i.model_dump() for i in items], sort_keys=True).encode()).hexdigest()[:16]}"'
+    headers = {
+        "Cache-Control": "private, max-age=3600, stale-while-revalidate=86400",
+        "ETag": etag,
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    for k, v in headers.items():
+        response.headers[k] = v
+    return items
 
 
 @router.post(
@@ -139,7 +154,7 @@ async def use_sample_dataset(
 @router.get("/{project_id}/summary", response_model=DatasetSummaryResponse)
 async def get_dataset_summary(
     project_id: UUID,
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> DatasetSummaryResponse:
     payload = await DatasetService(session).get_dataset_summary(
@@ -157,7 +172,7 @@ async def get_shared_dataset_eda(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict:
     response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60, stale-while-revalidate=600"
+    response.headers["Cache-Control"] = "public, max-age=10, s-maxage=15, must-revalidate"
     return await DatasetService(session).get_shared_dataset_eda(
         share_token=share_token,
         target_column=target_column,
@@ -170,7 +185,7 @@ async def get_dataset_eda(
     project_id: UUID,
     target_column: str | None = Query(None, max_length=255),
     include_ai: bool = Query(True),
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
     return await DatasetService(session).get_dataset_eda(
@@ -193,7 +208,7 @@ async def get_dataset_rows(
     filters: str | None = Query(None, max_length=4000),
     sort_by: str | None = Query(None, max_length=255),
     sort_dir: Literal["asc", "desc"] = Query("asc"),
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> DatasetRowsResponse:
     import json
@@ -250,7 +265,7 @@ async def edit_dataset_cells(
 @router.get("/{project_id}/cleaning/audit")
 async def audit_dataset_cleaning(
     project_id: UUID,
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
     return await DatasetService(session).audit_dataset_cleaning(
@@ -369,7 +384,7 @@ async def get_dataset_assets(
     flag: str | None = Query(default=None, max_length=64),
     search: str | None = Query(default=None, max_length=200),
     prefix: str | None = Query(default=None, max_length=512),
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> DatasetAssetsResponse:
     result = await DatasetService(session).get_dataset_assets(
@@ -388,20 +403,28 @@ async def get_dataset_assets(
 @router.get("/{project_id}/media-preview")
 async def get_dataset_media_preview(
     project_id: UUID,
+    request: Request,
     path: str | None = Query(default=None, max_length=512),
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> Response:
+    import hashlib
+
     content, content_type = await DatasetService(session).get_media_preview(
         project_id=project_id,
         user_id=current_user.user_id,
         member_path=path,
     )
+    etag = f'W/"{hashlib.sha256(content).hexdigest()[:16]}"'
+    headers = {
+        "Cache-Control": "private, max-age=3600",
+        "ETag": etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
     return Response(
         content=content,
         media_type=content_type,
-        headers={
-            "Cache-Control": "private, max-age=300",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=headers,
     )

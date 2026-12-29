@@ -151,7 +151,9 @@ export function ChatPageView({
     isLoading: isLoadingDataset,
     refresh: refreshDataset,
   } = useDatasetSummary(projectId, hasDataset);
-  const { samples: sampleDatasets } = useSampleDatasets(!hasDataset);
+  const { samples: sampleDatasets } = useSampleDatasets(
+    !isLoadingProject && !hasDataset,
+  );
   const {
     notebooks,
     isLoading: isLoadingNotebooks,
@@ -166,6 +168,17 @@ export function ChatPageView({
   } = useUploadDataset();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTab>>(
+    () => new Set(["chat"]),
+  );
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
   const [splitView, setSplitView] = useState(false);
   const [splitRatio, setSplitRatio] = useState(44);
   const [isProjectInfoOpen, setIsProjectInfoOpen] = useState(false);
@@ -652,6 +665,7 @@ export function ChatPageView({
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const warm = () => {
       void preloadDatasetInspector();
+      void preloadEdaView();
       void preloadNotebookViewer();
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -1000,8 +1014,14 @@ export function ChatPageView({
             />
           </div>
 
-          {activeTab === "eda" && (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {visitedTabs.has("eda") && (
+            <div
+              className={
+                activeTab === "eda"
+                  ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                  : "hidden"
+              }
+            >
               <EdaView
                 projectId={projectId}
                 dataset={datasetSummary}

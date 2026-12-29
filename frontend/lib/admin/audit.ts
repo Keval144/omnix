@@ -2,9 +2,11 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { desc, eq, ilike, or, type SQL } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { adminAuditLogs } from "@/drizzle/schema";
-import { cachedAdminFetch } from "@/lib/admin/redis-cache";
+import {
+  cachedAdminFetch,
+  invalidateAdminRedisCache,
+} from "@/lib/admin/redis-cache";
 import { db } from "@/lib/db";
 
 export interface AuditEntryInput {
@@ -36,11 +38,7 @@ export async function recordAdminAudit(entry: AuditEntryInput): Promise<void> {
       targetEmail: entry.targetEmail ?? null,
       details: entry.details ?? null,
     });
-    try {
-      revalidateTag("admin-audit", { expire: 0 });
-    } catch {
-      // Ignore if invoked outside a cache-aware request context.
-    }
+    await invalidateAdminRedisCache("audit:");
   } catch (err) {
     console.warn(
       JSON.stringify({

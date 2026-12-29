@@ -68,7 +68,7 @@ const FLOATING_MARKS = [
     mr: "28deg",
   },
   {
-    label: "20 Guides",
+    label: "22 Guides",
     icon: BookOpen,
     className:
       "right-[6%] top-[2%] size-14 sm:size-16 lg:right-[2%] lg:top-[1%]",

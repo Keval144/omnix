@@ -2,11 +2,11 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.session import get_db_session
+from db.session import get_db_session, get_read_db_session
 from models.notebook import Notebook
 from schemas.notebook_schema import (
     ExecutionStatusResponse,
@@ -34,6 +34,10 @@ from services.notebook_service import (
 )
 from services.token_service import enforce_daily_token_quota
 from utils.auth import AuthenticatedUser, get_current_user
+from utils.chat_cache import (
+    get_cached_project_notebooks,
+    set_cached_project_notebooks,
+)
 from utils.rate_limiter import rate_limit_dependency
 from utils.storage import (
     create_presigned_download_url_async,
@@ -105,11 +109,22 @@ async def generate_notebook(
 @router.get("/project/{project_id}", response_model=list[NotebookResponse])
 async def list_project_notebooks(
     project_id: UUID,
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> list[NotebookResponse]:
+    # Verify project ownership via cached/DB lookup inside service first, then cache list payload.
+    from services.project_service import ProjectService
+
+    project = await ProjectService(session).get_project_for_user(project_id, current_user.user_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    cached = await get_cached_project_notebooks(project_id)
+    if cached is not None:
+        return [NotebookResponse(**item) for item in cached]
     notebooks = await NotebookService(session).list_notebooks_for_project(project_id, current_user.user_id)
-    return [NotebookResponse.model_validate(nb) for nb in notebooks]
+    items = [NotebookResponse.model_validate(nb) for nb in notebooks]
+    await set_cached_project_notebooks(project_id, [item.model_dump(mode="json") for item in items])
+    return items
 
 
 @router.get("/download-url", response_model=NotebookDownloadUrlResponse)
@@ -141,7 +156,7 @@ async def get_shared_notebook(
     session: AsyncSession = Depends(get_db_session),
 ) -> SharedNotebookResponse:
     response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60, stale-while-revalidate=600"
+    response.headers["Cache-Control"] = "public, max-age=10, s-maxage=15, must-revalidate"
     data = await NotebookService(session).get_shared_notebook(share_token)
     return SharedNotebookResponse(**data)
 
@@ -149,10 +164,21 @@ async def get_shared_notebook(
 @router.get("/{notebook_id}", response_model=NotebookDetailResponse)
 async def get_notebook_detail(
     notebook_id: UUID,
-    session: AsyncSession = Depends(get_db_session),
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_read_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
-) -> NotebookDetailResponse:
+) -> NotebookDetailResponse | Response:
     notebook, content = await NotebookService(session).get_notebook_detail(notebook_id, current_user.user_id)
+    etag = f'W/"nb-{notebook.notebook_id}-v{notebook.version}-{int(bool(notebook.is_public))}"'
+    headers = {
+        "Cache-Control": "private, max-age=300",
+        "ETag": etag,
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    for k, v in headers.items():
+        response.headers[k] = v
     return NotebookDetailResponse(
         notebook_id=notebook.notebook_id,
         project_id=notebook.project_id,

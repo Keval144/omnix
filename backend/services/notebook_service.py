@@ -33,7 +33,14 @@ from services.dataset_analyzer import analyze_dataset_async, summary_looks_unspl
 from services.project_service import ProjectService
 from services.rag_service import retrieve_ml_context
 from services.token_service import TokenService
-from utils.chat_cache import cache_get_json, cache_set_json
+from utils.chat_cache import (
+    cache_get_json,
+    cache_set_json,
+    invalidate_project_notebooks_cache,
+    invalidate_shared_project_cache,
+    invalidate_user_projects_cache,
+    notebook_detail_cache_key,
+)
 from utils.token_counter import count_tokens
 from utils.storage import (
     build_storage_key,
@@ -437,6 +444,11 @@ class NotebookService:
             if is_s3_path(pruned_path):
                 await delete_storage_object_async(pruned_path)
 
+        await invalidate_project_notebooks_cache(project.project_id)
+        await invalidate_user_projects_cache(user_id)
+        if project.share_token:
+            await invalidate_shared_project_cache(project.share_token, revoked=False)
+
         return notebook_record
 
     async def _prune_old_versions(self, project_id: UUID) -> list[str]:
@@ -540,22 +552,32 @@ class NotebookService:
 
     async def get_notebook_detail(self, notebook_id: UUID, user_id: str) -> tuple[Notebook, dict]:
         notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
+        detail_key = notebook_detail_cache_key(notebook.notebook_id)
+        cached_content = await cache_get_json(detail_key)
+        if isinstance(cached_content, dict):
+            return notebook, cached_content
 
         if notebook.content is not None:
-            return notebook, _sanitize_unsplit_notebook_content(notebook.content)
+            sanitized = _sanitize_unsplit_notebook_content(notebook.content)
+            await cache_set_json(detail_key, sanitized, ttl_seconds=86400)
+            return notebook, sanitized
 
         if is_s3_path(notebook.notebook_path) and is_s3_configured():
             raw_bytes = await asyncio.to_thread(
                 lambda: b"".join(stream_s3_object(notebook.notebook_path))
             )
-            return notebook, _sanitize_unsplit_notebook_content(json.loads(raw_bytes.decode("utf-8")))
+            sanitized = _sanitize_unsplit_notebook_content(json.loads(raw_bytes.decode("utf-8")))
+            await cache_set_json(detail_key, sanitized, ttl_seconds=86400)
+            return notebook, sanitized
 
         resolved_path = resolve_storage_path(notebook.notebook_path, allowed_user_id=user_id)
         path_obj = Path(resolved_path)
         if not path_obj.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notebook content not found")
         raw_text = await asyncio.to_thread(path_obj.read_text, encoding="utf-8")
-        return notebook, _sanitize_unsplit_notebook_content(json.loads(raw_text))
+        sanitized = _sanitize_unsplit_notebook_content(json.loads(raw_text))
+        await cache_set_json(detail_key, sanitized, ttl_seconds=86400)
+        return notebook, sanitized
 
     async def create_share_link(self, notebook_id: UUID, user_id: str) -> Notebook:
         notebook = await self.get_notebook_by_id_for_download(notebook_id, user_id)
@@ -564,6 +586,7 @@ class NotebookService:
         notebook.is_public = True
         await self.session.commit()
         await self.session.refresh(notebook)
+        await invalidate_project_notebooks_cache(notebook.project_id)
         return notebook
 
     async def revoke_share_link(self, notebook_id: UUID, user_id: str) -> None:
@@ -572,6 +595,7 @@ class NotebookService:
         notebook.share_token = None
         notebook.is_public = False
         await self.session.commit()
+        await invalidate_project_notebooks_cache(notebook.project_id)
         if old_token:
             await cache_set_json(_shared_notebook_cache_key(old_token), {"revoked": True}, ttl_seconds=60)
 

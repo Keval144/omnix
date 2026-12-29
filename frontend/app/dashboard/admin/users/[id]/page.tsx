@@ -27,7 +27,7 @@ import {
   getPostHogPersonSummary,
   getPostHogRecordings,
 } from "@/lib/admin/posthog";
-import { getAdminUserDetail } from "@/lib/admin/queries";
+import { getCachedAdminUserDetail } from "@/lib/admin/queries";
 
 export default async function AdminUserDetailPage({
   params,
@@ -38,7 +38,7 @@ export default async function AdminUserDetailPage({
   const { id } = await params;
 
   const [detail, posthog, recordingsRes] = await Promise.all([
-    getAdminUserDetail(id),
+    getCachedAdminUserDetail(id),
     getPostHogPersonSummary(id),
     getPostHogRecordings({ distinctId: id, limit: 10 }),
   ]);

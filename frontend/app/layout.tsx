@@ -63,7 +63,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    site: "https://omnix.easelabs.in/",
+    site: "@kansagra_keval",
     creator: "@kansagra_keval",
     title: "Omnix - AI Data Science & ML Notebook Platform",
     description:
@@ -81,12 +81,23 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const apiOrigin = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
+
   return (
     <html
       lang="en"
       className={`${manrope.variable} ${syne.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
+      <head>
+        {apiOrigin && (
+          <link
+            rel="preconnect"
+            href={apiOrigin}
+            crossOrigin="use-credentials"
+          />
+        )}
+      </head>
       <body className="font-sans antialiased">
         <a
           href="#main-content"

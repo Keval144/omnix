@@ -1,9 +1,15 @@
 import useSWR, { mutate, preload } from "swr";
 import {
+  getCachedRows,
+  invalidateRowsCacheForProject,
+  setCachedRows,
+} from "@/features/chat/components/spreadsheet-cache";
+import {
   authenticatedFetch,
   authenticatedJsonFetch,
   type DatasetSummaryResponse,
   generateNotebook,
+  getDatasetRows,
   getDatasetSummary,
   getProjectNotebooks,
   getSampleDatasets,
@@ -15,6 +21,7 @@ import {
   uploadDatasetFile,
 } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
+import { invalidateChatMemoryCache, prefetchChatHistory } from "./use-chat";
 
 const PROJECTS_KEY = "projects";
 
@@ -154,6 +161,8 @@ export async function deleteProject(projectId: string) {
     await authenticatedFetch(`/projects/${projectId}`, {
       method: "DELETE",
     });
+    invalidateChatMemoryCache(projectId);
+    invalidateRowsCacheForProject(projectId);
     mutate(PROJECTS_KEY);
     mutate(`project-${projectId}`, null, false);
   } catch (error) {
@@ -214,6 +223,12 @@ export function prefetchProjectWorkspace(
   hasDataset = false,
 ) {
   if (!projectId || prefetchedProjectIds.has(projectId)) return;
+  if (typeof navigator !== "undefined") {
+    const conn = (
+      navigator as Navigator & { connection?: { saveData?: boolean } }
+    ).connection;
+    if (conn?.saveData) return;
+  }
   prefetchedProjectIds.add(projectId);
   void preload(`project-${projectId}`, () =>
     authenticatedJsonFetch<Project>(`/projects/${projectId}`),
@@ -221,10 +236,29 @@ export function prefetchProjectWorkspace(
   void preload(`project-notebooks-${projectId}`, () =>
     getProjectNotebooks(projectId),
   );
+  prefetchChatHistory(projectId);
   if (hasDataset) {
     void preload(`dataset-summary-${projectId}`, () =>
       getDatasetSummary(projectId),
     );
+    const defaultRowsKey = `${projectId}::${JSON.stringify({
+      page: 1,
+      pageSize: 50,
+      missingOnly: false,
+      missingColumn: "",
+      searchQuery: "",
+      searchMode: "contains",
+      columnFilters: [],
+      sortBy: "",
+      sortDir: "asc",
+    })}`;
+    if (!getCachedRows(defaultRowsKey)) {
+      void getDatasetRows(projectId, { page: 1, pageSize: 50 })
+        .then((data) => setCachedRows(defaultRowsKey, data))
+        .catch(() => {
+          // Best-effort prefetch
+        });
+    }
   }
   window.setTimeout(() => {
     prefetchedProjectIds.delete(projectId);

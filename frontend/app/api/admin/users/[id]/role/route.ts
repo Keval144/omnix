@@ -1,10 +1,10 @@
 import { count, eq } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { user as userTable } from "@/drizzle/schema";
 import { notifyModerationDiscord } from "@/lib/admin/alerts";
 import { recordAdminAudit } from "@/lib/admin/audit";
 import { adminJson, requireAdminApi } from "@/lib/admin/auth";
+import { invalidateAdminRedisCache } from "@/lib/admin/redis-cache";
 import { db } from "@/lib/db";
 
 const RoleSchema = z.object({
@@ -91,8 +91,11 @@ export async function POST(
 
   try {
     await db.update(userTable).set({ role }).where(eq(userTable.id, id));
-    revalidateTag("admin-users", { expire: 0 });
-    revalidateTag("admin-overview", { expire: 0 });
+    await Promise.all([
+      invalidateAdminRedisCache("users:"),
+      invalidateAdminRedisCache("overview:"),
+      invalidateAdminRedisCache(`user:${id}`),
+    ]);
 
     await recordAdminAudit({
       adminId: guard.admin.id,

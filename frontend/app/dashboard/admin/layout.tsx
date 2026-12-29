@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { connection } from "next/server";
 import { requireAdminPage } from "@/lib/admin/auth";
 
 export const metadata: Metadata = {
@@ -12,7 +11,6 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  await connection();
   await requireAdminPage();
 
   return (

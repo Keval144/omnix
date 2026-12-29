@@ -1,12 +1,12 @@
 import "server-only";
 
 import { eq } from "drizzle-orm";
-import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { NextResponse } from "next/server";
+import { cache } from "react";
 import { user as userTable } from "@/drizzle/schema";
-import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { getSession } from "@/lib/get-session";
 
 export type AdminRole = "admin" | "superadmin";
 
@@ -42,28 +42,28 @@ function isBanActive(
   return Number.isNaN(exp.getTime()) || exp.getTime() > Date.now();
 }
 
-export async function getUserAdminRoleInDb(
-  userId: string,
-): Promise<AdminRole | null> {
-  if (!userId) return null;
-  try {
-    const [row] = await db
-      .select({
-        role: userTable.role,
-        banned: userTable.banned,
-        banExpires: userTable.banExpires,
-      })
-      .from(userTable)
-      .where(eq(userTable.id, userId))
-      .limit(1);
+export const getUserAdminRoleInDb = cache(
+  async (userId: string): Promise<AdminRole | null> => {
+    if (!userId) return null;
+    try {
+      const [row] = await db
+        .select({
+          role: userTable.role,
+          banned: userTable.banned,
+          banExpires: userTable.banExpires,
+        })
+        .from(userTable)
+        .where(eq(userTable.id, userId))
+        .limit(1);
 
-    if (!row || !isAdminRole(row.role)) return null;
-    if (isBanActive(row.banned, row.banExpires)) return null;
-    return row.role;
-  } catch {
-    return null;
-  }
-}
+      if (!row || !isAdminRole(row.role)) return null;
+      if (isBanActive(row.banned, row.banExpires)) return null;
+      return row.role;
+    } catch {
+      return null;
+    }
+  },
+);
 
 export async function isUserAdminInDb(userId: string): Promise<boolean> {
   return (await getUserAdminRoleInDb(userId)) !== null;
@@ -130,31 +130,31 @@ export async function getImpersonationStateFromSession(
   }
 }
 
-export async function getVerifiedAdmin(): Promise<VerifiedAdmin | null> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-  if (!session?.user?.id) return null;
-  if (
-    getSessionImpersonatedBy(
-      session.session as { impersonatedBy?: string | null },
-    )
-  ) {
-    return null;
-  }
+export const getVerifiedAdmin = cache(
+  async (): Promise<VerifiedAdmin | null> => {
+    const session = await getSession();
+    if (!session?.user?.id) return null;
+    if (
+      getSessionImpersonatedBy(
+        session.session as { impersonatedBy?: string | null },
+      )
+    ) {
+      return null;
+    }
 
-  const role = await getUserAdminRoleInDb(session.user.id);
-  if (!role) return null;
+    const role = await getUserAdminRoleInDb(session.user.id);
+    if (!role) return null;
 
-  return {
-    id: session.user.id,
-    name: session.user.name ?? "",
-    email: session.user.email ?? "",
-    image: session.user.image ?? null,
-    role,
-    isSuperAdmin: role === "superadmin",
-  };
-}
+    return {
+      id: session.user.id,
+      name: session.user.name ?? "",
+      email: session.user.email ?? "",
+      image: session.user.image ?? null,
+      role,
+      isSuperAdmin: role === "superadmin",
+    };
+  },
+);
 
 export async function requireAdminPage(): Promise<VerifiedAdmin> {
   const admin = await getVerifiedAdmin();
@@ -167,9 +167,7 @@ export async function requireAdminPage(): Promise<VerifiedAdmin> {
 export async function requireAdminApi(): Promise<
   { ok: true; admin: VerifiedAdmin } | { ok: false; response: NextResponse }
 > {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
+  const session = await getSession();
   if (!session?.user?.id) {
     return {
       ok: false,

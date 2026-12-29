@@ -35,11 +35,16 @@ from services.project_service import ProjectService
 from services.sample_datasets import get_sample_dataset
 from services.token_service import TokenService
 from utils.chat_cache import (
+    get_cached_dataset_assets,
+    get_cached_dataset_cleaning_audit,
     get_cached_dataset_eda,
     get_cached_dataset_rows,
     get_cached_dataset_summary,
     invalidate_dataset_cache,
+    invalidate_user_projects_cache,
     run_singleflight,
+    set_cached_dataset_assets,
+    set_cached_dataset_cleaning_audit,
     set_cached_dataset_eda,
     set_cached_dataset_rows,
     set_cached_dataset_summary,
@@ -93,6 +98,21 @@ _DATASET_CONTENT_TYPES = {
     ".webm": "video/webm",
     ".mkv": "video/x-matroska",
 }
+
+
+_STATIC_SAMPLE_SUMMARIES: dict[str, tuple[float, dict]] = {}
+
+
+def _get_cached_sample_summary_sync(sample_id: str, file_path: Path) -> dict:
+    from services.dataset_analyzer import analyze_dataset_file
+
+    mtime = file_path.stat().st_mtime
+    cached = _STATIC_SAMPLE_SUMMARIES.get(sample_id)
+    if cached and cached[0] == mtime:
+        return dict(cached[1])
+    summary = analyze_dataset_file(str(file_path))
+    _STATIC_SAMPLE_SUMMARIES[sample_id] = (mtime, dict(summary))
+    return dict(summary)
 
 
 def _resolve_dataset_content_type(filename: str, provided_content_type: str | None = None) -> str:
@@ -233,9 +253,15 @@ async def analyze_dataset_background(
                     if not isinstance(eda_result, Exception) and isinstance(eda_result, dict):
                         try:
                             warm_variant = hashlib.sha256(
-                                f"{dataset.dataset_id}||1".encode("utf-8")
+                                f"{dataset.dataset_id}||0".encode("utf-8")
                             ).hexdigest()[:16]
-                            await set_cached_dataset_eda(project_id, eda_result, variant=warm_variant)
+                            warm_eda_payload = {
+                                "dataset_id": str(dataset.dataset_id),
+                                "project_id": str(dataset.project_id),
+                                "file_name": dataset.file_name,
+                                **eda_result,
+                            }
+                            await set_cached_dataset_eda(project_id, warm_eda_payload, variant=warm_variant)
                         except Exception:
                             pass
                     if not isinstance(rows_result, Exception) and isinstance(rows_result, dict):
@@ -433,6 +459,7 @@ class DatasetService:
             await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
 
         await invalidate_dataset_cache(project.project_id)
+        await invalidate_user_projects_cache(user_id)
 
         if background_tasks:
             background_tasks.add_task(analyze_dataset_background, dataset.dataset_id, s3_uri, False)
@@ -508,6 +535,7 @@ class DatasetService:
                 await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
 
             await invalidate_dataset_cache(project.project_id)
+            await invalidate_user_projects_cache(user_id)
 
             if background_tasks:
                 background_tasks.add_task(
@@ -637,7 +665,9 @@ class DatasetService:
                     datasets_prefix, user_id, project.project_slug, safe_name
                 )
 
-            summary = await analyze_dataset_async(str(sample.file_path))
+            summary = await asyncio.to_thread(
+                _get_cached_sample_summary_sync, sample_id, sample.file_path
+            )
 
             dataset = Dataset(
                 project_id=project.project_id,
@@ -658,6 +688,7 @@ class DatasetService:
                 await delete_storage_object_async(previous_dataset_path, allowed_user_id=user_id)
 
             await invalidate_dataset_cache(project.project_id)
+            await invalidate_user_projects_cache(user_id)
 
             return dataset
         except HTTPException:
@@ -1187,6 +1218,12 @@ class DatasetService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Tabular data cleaning is only supported for CSV/Excel datasets.",
             )
+        cached_audit = await get_cached_dataset_cleaning_audit(project_id)
+        if (
+            isinstance(cached_audit, dict)
+            and str(cached_audit.get("_dataset_id")) == str(dataset.dataset_id)
+        ):
+            return {k: v for k, v in cached_audit.items() if k != "_dataset_id"}
         try:
             if is_s3_path(dataset.file_path) and is_s3_configured():
                 def _audit_s3() -> dict:
@@ -1204,6 +1241,10 @@ class DatasetService:
         summary = dataset.summary if isinstance(dataset.summary, dict) else {}
         audit["cleaning_recipe"] = summary.get("cleaning_recipe") or []
         audit["can_revert"] = self._can_revert_dataset(dataset, user_id)
+        await set_cached_dataset_cleaning_audit(
+            project_id,
+            {"_dataset_id": str(dataset.dataset_id), **audit},
+        )
         return audit
 
     async def preview_dataset_cleaning(
@@ -1397,6 +1438,22 @@ class DatasetService:
         prefix: str | None = None,
     ) -> dict:
         dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        assets_desc = json.dumps(
+            {
+                "dataset_id": str(dataset.dataset_id),
+                "page": int(page),
+                "page_size": int(page_size),
+                "label": (label or "").strip().lower(),
+                "flag": (flag or "").strip().lower(),
+                "search": (search or "").strip().lower(),
+                "prefix": (prefix or "").strip().replace("\\", "/").strip("/"),
+            },
+            sort_keys=True,
+        )
+        assets_hash = hashlib.sha256(assets_desc.encode("utf-8")).hexdigest()[:24]
+        cached_assets = await get_cached_dataset_assets(project_id, assets_hash)
+        if cached_assets is not None:
+            return cached_assets
         assets: list[dict] = []
         manifest_path = dataset.manifest_path
 
@@ -1464,7 +1521,7 @@ class DatasetService:
         start = (safe_page - 1) * safe_page_size
         page_items = filtered[start : start + safe_page_size]
 
-        return {
+        payload = {
             "dataset_id": dataset.dataset_id,
             "project_id": dataset.project_id,
             "modality": dataset.modality,
@@ -1477,6 +1534,8 @@ class DatasetService:
             "folders": dict(sorted(folder_counts.items(), key=lambda x: x[0])[:200]),
             "assets": page_items,
         }
+        await set_cached_dataset_assets(project_id, assets_hash, payload)
+        return payload
 
     async def get_media_preview(
         self,

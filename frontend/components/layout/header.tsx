@@ -40,7 +40,7 @@ export function Header() {
           href="/"
           className="flex items-center gap-2 rounded-md p-2 hover:bg-muted dark:hover:bg-muted/50"
         >
-          <Logo size={32} />
+          <Logo size={32} preload />
           <span className="font-semibold">Omnix</span>
         </Link>
 

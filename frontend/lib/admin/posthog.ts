@@ -545,26 +545,29 @@ export async function getPostHogRecordings(options?: {
   }
 
   try {
-    const res = await fetch(
-      `${cfg.host}/api/projects/${cfg.projectId}/session_recordings/?${qs.toString()}`,
-      {
-        headers: {
-          Authorization: `Bearer ${cfg.apiKey}`,
+    const cacheKey = `ph:recordings:${limit}:${options?.distinctId?.trim() || "all"}`;
+    const results = await cachedAdminFetch(cacheKey, 60, async () => {
+      const res = await fetch(
+        `${cfg.host}/api/projects/${cfg.projectId}/session_recordings/?${qs.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+          cache: "no-store",
         },
-        cache: "no-store",
-      },
-    );
-
-    if (!res.ok) {
-      throw new Error(
-        await parsePostHogError(res, "PostHog recordings request"),
       );
-    }
 
-    const data = (await res.json()) as {
-      results?: Array<Record<string, unknown>>;
-    };
-    const results = Array.isArray(data.results) ? data.results : [];
+      if (!res.ok) {
+        throw new Error(
+          await parsePostHogError(res, "PostHog recordings request"),
+        );
+      }
+
+      const data = (await res.json()) as {
+        results?: Array<Record<string, unknown>>;
+      };
+      return Array.isArray(data.results) ? data.results : [];
+    });
 
     return {
       configured: true,
@@ -715,36 +718,44 @@ export async function getPostHogRecordingSnapshots(
       return { configured: true, events: collected };
     }
 
-    // Modern blob_v2 format: fetch up to first 12 blob chunks to stay responsive.
+    // Modern blob_v2 format: fetch up to first 12 blob chunks in parallel batches of 4.
     const blobKeys = (metaData.sources ?? [])
       .filter((s) => s.blob_key)
       .slice(0, 12)
       .map((s) => String(s.blob_key));
 
-    for (const key of blobKeys) {
-      const qs = new URLSearchParams({ source: "blob_v2", blob_key: key });
-      const blobRes = await fetch(
-        `${cfg.host}/api/projects/${cfg.projectId}/session_recordings/${encodeURIComponent(recordingId)}/snapshots/?${qs.toString()}`,
-        {
-          headers: { Authorization: `Bearer ${cfg.apiKey}` },
-          cache: "no-store",
-        },
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < blobKeys.length; i += BATCH_SIZE) {
+      const batch = blobKeys.slice(i, i + BATCH_SIZE);
+      const texts = await Promise.all(
+        batch.map(async (key) => {
+          const qs = new URLSearchParams({ source: "blob_v2", blob_key: key });
+          const blobRes = await fetch(
+            `${cfg.host}/api/projects/${cfg.projectId}/session_recordings/${encodeURIComponent(recordingId)}/snapshots/?${qs.toString()}`,
+            {
+              headers: { Authorization: `Bearer ${cfg.apiKey}` },
+              cache: "no-store",
+            },
+          );
+          return blobRes.ok ? blobRes.text() : "";
+        }),
       );
-      if (!blobRes.ok) continue;
-      const text = await blobRes.text();
-      for (const line of text.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const parsed = JSON.parse(trimmed);
-          // PostHog blob_v2 lines are [window_id, rrweb_event] tuples or raw rrweb event objects.
-          if (Array.isArray(parsed) && parsed.length >= 2 && parsed[1]) {
-            collected.push(parsed[1]);
-          } else if (parsed && typeof parsed === "object") {
-            collected.push(parsed);
+      for (const text of texts) {
+        if (!text) continue;
+        for (const line of text.split("\n")) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const parsed = JSON.parse(trimmed);
+            // PostHog blob_v2 lines are [window_id, rrweb_event] tuples or raw rrweb event objects.
+            if (Array.isArray(parsed) && parsed.length >= 2 && parsed[1]) {
+              collected.push(parsed[1]);
+            } else if (parsed && typeof parsed === "object") {
+              collected.push(parsed);
+            }
+          } catch {
+            // Skip malformed snapshot lines
           }
-        } catch {
-          // Skip malformed snapshot lines
         }
       }
     }

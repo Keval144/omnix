@@ -19,7 +19,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default function SharedWorkspacePage() {
+export default function SharedWorkspacePage({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}) {
   return (
     <Suspense
       fallback={
@@ -28,7 +32,32 @@ export default function SharedWorkspacePage() {
         </div>
       }
     >
-      <ShareViewClient />
+      <SharedWorkspaceLoader params={params} />
     </Suspense>
   );
+}
+
+async function SharedWorkspaceLoader({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}) {
+  const { token } = await params;
+  let initialData: import("@/lib/api").SharedProjectResponse | null = null;
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "";
+  if (baseUrl && token) {
+    try {
+      const res = await fetch(
+        `${baseUrl.replace(/\/$/, "")}/projects/shared/${encodeURIComponent(token)}`,
+        { method: "GET", next: { revalidate: 10 } },
+      );
+      if (res.ok) {
+        initialData =
+          (await res.json()) as import("@/lib/api").SharedProjectResponse;
+      }
+    } catch {
+      // Fall back cleanly to client fetch inside ShareViewClient.
+    }
+  }
+  return <ShareViewClient initialData={initialData} />;
 }

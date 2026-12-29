@@ -539,48 +539,57 @@ function AdminSwitchPopover({
   const [query, setQuery] = useState("");
   const [users, setUsers] = useState<QuickUserItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
 
+  const trimmedQuery = query.trim();
+  const hasMinQuery = trimmedQuery.length >= 2;
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || !hasMinQuery) return;
     const controller = new AbortController();
-    const timer = setTimeout(
-      async () => {
-        setLoading(true);
-        try {
-          const qs = new URLSearchParams({
-            search: query.trim(),
-            filter: "active",
-            sort: "newest",
-            page: "1",
-            pageSize: "10",
-          });
-          const res = await fetch(`/api/admin/users?${qs.toString()}`, {
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!res.ok) return;
-          const data = (await res.json()) as { users?: QuickUserItem[] };
-          setUsers(
-            (data.users ?? []).filter(
-              (u) => u.id !== currentUserId && !u.banned,
-            ),
-          );
-        } catch (err) {
-          if ((err as { name?: string }).name !== "AbortError") {
-            setUsers([]);
-          }
-        } finally {
-          setLoading(false);
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const qs = new URLSearchParams({
+          search: trimmedQuery,
+          filter: "active",
+          sort: "newest",
+          page: "1",
+          pageSize: "10",
+        });
+        const res = await fetch(`/api/admin/users?${qs.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { users?: QuickUserItem[] };
+        setUsers(
+          (data.users ?? []).filter((u) => u.id !== currentUserId && !u.banned),
+        );
+      } catch (err) {
+        if ((err as { name?: string }).name !== "AbortError") {
+          setUsers([]);
         }
-      },
-      query ? 220 : 0,
-    );
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setHasSearched(true);
+        }
+      }
+    }, 250);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query, currentUserId]);
+  }, [open, hasMinQuery, trimmedQuery, currentUserId]);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setLoading(false);
+    }
+  };
 
   const handleImpersonate = async (target: QuickUserItem) => {
     setSwitchingId(target.id);
@@ -609,7 +618,7 @@ function AdminSwitchPopover({
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={handleOpenChange}>
           <PopoverTrigger
             render={
               <SidebarMenuButton className="h-9 cursor-pointer justify-between rounded-lg border border-border/70 bg-muted/40 px-3 text-xs font-medium hover:bg-muted">
@@ -674,18 +683,30 @@ function AdminSwitchPopover({
                 <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
                 <Input
                   type="search"
-                  placeholder="Search active users..."
+                  placeholder="Search users (min 2 chars)..."
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setQuery(next);
+                    if (next.trim().length < 2) {
+                      setUsers([]);
+                      setLoading(false);
+                      setHasSearched(false);
+                    }
+                  }}
                   className="h-8 pl-8 text-xs"
                 />
               </div>
               <div className="max-h-48 space-y-0.5 overflow-y-auto pr-0.5">
-                {loading ? (
+                {!hasMinQuery ? (
+                  <p className="py-3 text-center text-[11px] text-muted-foreground">
+                    Type at least 2 characters to search users
+                  </p>
+                ) : loading ? (
                   <div className="flex items-center justify-center py-4">
                     <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                   </div>
-                ) : users.length === 0 ? (
+                ) : hasSearched && users.length === 0 ? (
                   <p className="py-3 text-center text-[11px] text-muted-foreground">
                     No matching users found
                   </p>

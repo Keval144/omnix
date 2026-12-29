@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import useSWR from "swr";
 import {
   EmptyState,
   LoadingSpinner,
@@ -78,6 +79,26 @@ function cellSourceToString(source: NotebookCell["source"]): string {
       .join("");
   }
   return typeof source === "string" ? source : "";
+}
+
+type NotebookExecState = {
+  cellResults: Record<number, CellExecutionResult>;
+  healNotes: Record<number, string>;
+  cellCodes: Record<number, string>;
+  preHealCodes: Record<number, string>;
+};
+
+const MAX_NB_EXEC_CACHE = 12;
+const notebookExecCache = new Map<string, NotebookExecState>();
+
+function saveNotebookExecState(notebookId: string, state: NotebookExecState) {
+  if (notebookExecCache.has(notebookId)) {
+    notebookExecCache.delete(notebookId);
+  } else if (notebookExecCache.size >= MAX_NB_EXEC_CACHE) {
+    const oldest = notebookExecCache.keys().next().value;
+    if (oldest) notebookExecCache.delete(oldest);
+  }
+  notebookExecCache.set(notebookId, state);
 }
 
 function formatCellValue(value: string | number | boolean | null): string {
@@ -760,38 +781,71 @@ export function NotebookViewer({
       ? selectedNotebookId
       : (uniqueNotebooks[0]?.notebook_id ?? null);
 
+  const {
+    data: swrDetail,
+    isLoading: isSwrLoadingDetail,
+    error: swrDetailError,
+  } = useSWR<NotebookDetailResponse>(
+    activeId ? ["notebook-detail", activeId] : null,
+    () => getNotebookDetail(activeId as string),
+    {
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      keepPreviousData: false,
+    },
+  );
+
+  useEffect(() => {
+    setDetail(swrDetail ?? null);
+    setIsLoadingDetail(Boolean(activeId && isSwrLoadingDetail && !swrDetail));
+  }, [activeId, swrDetail, isSwrLoadingDetail]);
+
+  useEffect(() => {
+    if (swrDetailError) {
+      handleApiError(swrDetailError, "Failed to load notebook preview");
+    }
+  }, [swrDetailError]);
+
   useEffect(() => {
     if (!activeId) {
-      setDetail(null);
+      setCellResults({});
+      setHealNotes({});
+      setCellCodes({});
+      setPreHealCodes({});
       return;
     }
-
-    let cancelled = false;
-    setIsLoadingDetail(true);
-    setCellResults({});
-    setHealNotes({});
-    setCellCodes({});
-    setPreHealCodes({});
-    getNotebookDetail(activeId)
-      .then((data) => {
-        if (!cancelled) {
-          setDetail(data);
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setDetail(null);
-          handleApiError(error, "Failed to load notebook preview");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingDetail(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    const saved = notebookExecCache.get(activeId);
+    if (saved) {
+      setCellResults(saved.cellResults);
+      setHealNotes(saved.healNotes);
+      setCellCodes(saved.cellCodes);
+      setPreHealCodes(saved.preHealCodes);
+    } else {
+      setCellResults({});
+      setHealNotes({});
+      setCellCodes({});
+      setPreHealCodes({});
+    }
   }, [activeId]);
+
+  useEffect(() => {
+    if (!activeId) return;
+    if (
+      Object.keys(cellResults).length === 0 &&
+      Object.keys(healNotes).length === 0 &&
+      Object.keys(cellCodes).length === 0 &&
+      Object.keys(preHealCodes).length === 0
+    ) {
+      return;
+    }
+    saveNotebookExecState(activeId, {
+      cellResults,
+      healNotes,
+      cellCodes,
+      preHealCodes,
+    });
+  }, [activeId, cellResults, healNotes, cellCodes, preHealCodes]);
 
   const allMetrics = useMemo<ExtractedMetric[]>(() => {
     const map = new Map<string, string>();

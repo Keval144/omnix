@@ -592,6 +592,14 @@ export interface AdminTokenAnalytics {
   }>;
 }
 
+export async function getCachedAdminUserDetail(
+  userId: string,
+): Promise<AdminUserDetail | null> {
+  return cachedAdminFetch(`user:${userId}:v1`, 30, () =>
+    getAdminUserDetail(userId),
+  );
+}
+
 export async function getCachedAdminOverview(): Promise<AdminOverviewData> {
   return cachedAdminFetch("overview:v1", 120, () => getAdminOverview());
 }
