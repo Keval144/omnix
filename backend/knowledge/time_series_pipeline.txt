@@ -528,15 +528,17 @@ forecast_xgb = xgb_model.predict(X_test)
 print(f"XGBoost RMSE: {np.sqrt(mean_squared_error(y_test, forecast_xgb)):.4f}")
 ```
 
-### LSTM Neural Network
+### LSTM Neural Network (PyTorch)
 
 ```python
-# pip install tensorflow
+# pip install torch scikit-learn
 
-import tensorflow as tf
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import LSTM, Dense, Dropout
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, TensorDataset
 from sklearn.preprocessing import MinMaxScaler
+
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 # Scale data
 scaler = MinMaxScaler()
@@ -549,27 +551,49 @@ def create_sequences(data, seq_length):
     for i in range(len(data) - seq_length):
         X.append(data[i:(i + seq_length)])
         y.append(data[i + seq_length])
-    return np.array(X), np.array(y)
+    return np.array(X, dtype=np.float32), np.array(y, dtype=np.float32)
 
 seq_length = 12
 X_train_seq, y_train_seq = create_sequences(scaled_train, seq_length)
 X_test_seq, y_test_seq = create_sequences(scaled_test, seq_length)
 
-# Build LSTM model
-model = Sequential([
-    LSTM(50, activation='relu', input_shape=(seq_length, 1)),
-    Dropout(0.2),
-    Dense(1)
-])
+train_loader = DataLoader(
+    TensorDataset(torch.from_numpy(X_train_seq), torch.from_numpy(y_train_seq)),
+    batch_size=32,
+    shuffle=False,
+)
 
-model.compile(optimizer='adam', loss='mse')
+class LSTMForecaster(nn.Module):
+    def __init__(self, input_size=1, hidden_size=64, num_layers=2, dropout=0.2):
+        super().__init__()
+        self.lstm = nn.LSTM(
+            input_size, hidden_size, num_layers=num_layers,
+            batch_first=True, dropout=dropout if num_layers > 1 else 0.0,
+        )
+        self.head = nn.Linear(hidden_size, 1)
 
-# Train
-model.fit(X_train_seq, y_train_seq, epochs=50, batch_size=32, validation_split=0.1, verbose=0)
+    def forward(self, x):
+        out, _ = self.lstm(x)
+        return self.head(out[:, -1, :])
 
-# Forecast
-forecast_lstm = model.predict(X_test_seq)
-forecast_lstm = scaler.inverse_transform(forecast_lstm)
+model = LSTMForecaster().to(device)
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+criterion = nn.MSELoss()
+
+for epoch in range(50):
+    model.train()
+    for xb, yb in train_loader:
+        xb, yb = xb.to(device), yb.to(device)
+        optimizer.zero_grad()
+        loss = criterion(model(xb), yb)
+        loss.backward()
+        nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+
+model.eval()
+with torch.no_grad():
+    preds_scaled = model(torch.from_numpy(X_test_seq).to(device)).cpu().numpy()
+forecast_lstm = scaler.inverse_transform(preds_scaled)
 
 print(f"LSTM RMSE: {np.sqrt(mean_squared_error(y_test.iloc[seq_length:], forecast_lstm)):.4f}")
 ```

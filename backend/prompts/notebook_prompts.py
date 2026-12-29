@@ -78,6 +78,32 @@ NOTEBOOK_SECTIONS_TEMPLATES = {
         {"key": "evaluation", "title": "Model Evaluation"},
         {"key": "visualization", "title": "Results Visualization"},
     ],
+    "audio": [
+        {"key": "imports", "title": "Import Libraries"},
+        {"key": "data_loading", "title": "Load Audio Dataset"},
+        {"key": "audio_exploration", "title": "Audio Exploration (SR / Duration / Clipping)"},
+        {"key": "preprocessing", "title": "Resampling & Spectrogram Extraction"},
+        {"key": "augmentation", "title": "SpecAugment & Audio Augmentation"},
+        {"key": "train_test_split", "title": "Speaker-Safe Train/Val/Test Split"},
+        {"key": "model_architecture", "title": "Model Architecture (AST / Wav2Vec2 / CNN)"},
+        {"key": "training", "title": "Model Training (AMP + Early Stopping)"},
+        {"key": "model_saving", "title": "Model Saving & ONNX Export"},
+        {"key": "evaluation", "title": "Model Evaluation"},
+        {"key": "visualization", "title": "Spectrogram & Training Visualization"},
+    ],
+    "video": [
+        {"key": "imports", "title": "Import Libraries"},
+        {"key": "data_loading", "title": "Load Video Manifest & Clips"},
+        {"key": "video_exploration", "title": "Video Metadata Exploration (FPS / Codec / VFR)"},
+        {"key": "frame_sampling", "title": "Sparse Frame Sampling"},
+        {"key": "augmentation", "title": "Spatio-Temporal Augmentation"},
+        {"key": "train_test_split", "title": "Source-Grouped Train/Val/Test Split"},
+        {"key": "model_architecture", "title": "Model Architecture (VideoMAE / TimeSformer / YOLO)"},
+        {"key": "training", "title": "Model Training (AMP + Grad Accum)"},
+        {"key": "model_saving", "title": "Model Saving & Export"},
+        {"key": "evaluation", "title": "Model Evaluation"},
+        {"key": "visualization", "title": "Keyframe & Predictions Visualization"},
+    ],
     "text_generation": [
         {"key": "imports", "title": "Import Libraries"},
         {"key": "data_loading", "title": "Load Dataset"},
@@ -240,7 +266,7 @@ PROBLEM_PROMPTS = {
                                 Recommended approaches: ARIMA, Prophet, LSTM, XGBoost with lag features
                                 Evaluation metrics: RMSE, MAE, MAPE, SMAPE
 
-                                Model Saving: Save trained model to disk using appropriate method (joblib for sklearn, model.save() for Keras, torch.save() for PyTorch). Include code for saving and loading.
+                                Model Saving: Save trained model to disk using appropriate method (joblib for sklearn, torch.save() for PyTorch state_dict). Include code for saving and loading.
 
                                 Return ONLY valid JSON with the following structure:
 
@@ -264,9 +290,9 @@ PROBLEM_PROMPTS = {
                                 - Do not include explanations
                                 - Only Python code inside the fields""",
 
-                                    "deep_learning": """You are a senior deep learning engineer specializing in neural networks.
+                                    "deep_learning": """You are a senior deep learning engineer specializing in neural networks with PyTorch.
 
-                                Generate a Kaggle-style deep learning notebook using TensorFlow/Keras or PyTorch.
+                                Generate a Kaggle-style deep learning notebook using **PyTorch** (prefer PyTorch over TensorFlow/Keras).
 
                                 Machine Learning Knowledge:
                                 {context}
@@ -277,11 +303,11 @@ PROBLEM_PROMPTS = {
                                 Dataset filename: {file_name}
 
                                 Problem type: Deep Learning / Neural Network
-                                Recommended architectures: MLP, Dense networks with BatchNorm and Dropout
-                                Use Adam optimizer, appropriate loss functions for classification/regression
-                                Include early stopping, learning rate reduction callbacks
+                                Recommended architectures: PyTorch nn.Module MLP / Residual Tabular Net with BatchNorm/LayerNorm, SiLU/GELU, and Dropout
+                                Use AdamW optimizer, CosineAnnealingLR scheduler, torch.amp mixed precision, and appropriate loss functions (CrossEntropyLoss / BCEWithLogitsLoss / SmoothL1Loss)
+                                Include early stopping, gradient clipping, best-checkpoint restore, and optional ONNX export (torch.onnx.export)
 
-                                Model Saving: Save model weights and architecture using model.save() for Keras or torch.save() for PyTorch. Include code for saving the complete model and loading it back.
+                                Model Saving: Save model state_dict and preprocessing metadata using torch.save(). Include code for loading the model back for inference.
 
                                 Return ONLY valid JSON with the following structure:
 
@@ -317,10 +343,11 @@ PROBLEM_PROMPTS = {
                                 Dataset filename: {file_name}
 
                                 Problem type: Computer Vision (Image Classification)
-                                Recommended approaches: CNN, Transfer Learning (ResNet, VGG, EfficientNet)
-                                Use ImageDataGenerator or tf.data for data pipeline
+                                Recommended approaches: PyTorch transfer learning via timm / torchvision (ConvNeXt, ResNet, EfficientNet, ViT)
+                                Use PyTorch Dataset/DataLoader with torchvision.transforms.v2 or Albumentations (prefer PyTorch over TensorFlow/Keras)
+                                Include torch.amp mixed precision, cosine LR schedule, confusion matrix, and optional Grad-CAM explainability
 
-                                Model Saving: Save trained model using model.save() for Keras or torch.save() for PyTorch. Include code for saving model weights and loading for inference.
+                                Model Saving: Save trained model weights and class mapping using torch.save() (plus optional torch.onnx.export). Include code for loading weights for inference.
 
                                 Return ONLY valid JSON with the following structure:
 
@@ -357,7 +384,7 @@ PROBLEM_PROMPTS = {
                                 Problem type: Text Generation / Language Modeling
                                 Recommended approaches: LSTM, GRU, Transformer, GPT-style models
 
-                                Model Saving: Save model weights, tokenizer, and vocabulary to disk. Use appropriate methods (model.save() for Keras, torch.save() for PyTorch, pickle for other components).
+                                Model Saving: Save model weights, tokenizer, and vocabulary to disk using torch.save() for PyTorch models and save_pretrained()/pickle for tokenizers and metadata.
 
                                 Return ONLY valid JSON with the following structure:
 
@@ -493,9 +520,13 @@ def get_section_description(key: str) -> str:
 
 
 def get_template_key(problem_type: str, domain: str) -> str:
-    if domain == "computer_vision":
+    if domain == "audio" or problem_type == "audio":
+        return "audio"
+    if domain == "video" or problem_type == "video":
+        return "video"
+    if domain == "computer_vision" or problem_type == "computer_vision":
         return "computer_vision"
-    if domain == "deep_learning":
+    if domain == "deep_learning" or problem_type == "deep_learning":
         return "deep_learning"
     if domain == "nlp" and problem_type == "text_generation":
         return "text_generation"
@@ -531,7 +562,22 @@ def _compact_dataset_info(dataset_info: dict, max_sample_rows: int = 3) -> str:
     if missing := dataset_info.get("missing_values"):
         nonzero_missing = {k: v for k, v in missing.items() if v}
         lines.append(f"missing_values: {nonzero_missing if nonzero_missing else 'none'}")
-    for key in ("problem_type", "domain", "complexity"):
+    for key in (
+        "modality",
+        "problem_type",
+        "domain",
+        "complexity",
+        "asset_count",
+        "class_distribution",
+        "corrupt_count",
+        "duplicate_count",
+        "sample_rates",
+        "total_duration_s",
+        "codecs",
+        "estimated_vram_mb",
+        "advisor",
+        "warnings",
+    ):
         if key in dataset_info and dataset_info[key] is not None:
             lines.append(f"{key}: {dataset_info[key]}")
     if sample_rows := dataset_info.get("sample_rows"):
@@ -584,3 +630,68 @@ def build_notebook_prompt(
 
 NOTEBOOK_SECTIONS = NOTEBOOK_SECTIONS_TEMPLATES["default"]
 NOTEBOOK_GENERATION_PROMPT = PROBLEM_PROMPTS["default"]
+
+PROBLEM_PROMPTS["audio"] = """You are a senior audio & speech ML engineer.
+
+Generate a runnable PyTorch / torchaudio notebook for the uploaded audio dataset.
+Prefer pretrained transfer learning (Whisper for ASR, AST/Wav2Vec2 for classification) or Log-Mel Spectrogram + ResNet18/ConvNeXt baseline with SpecAugment, torch.amp mixed precision, early stopping, and ONNX export.
+
+Machine Learning Knowledge:
+{context}
+
+Dataset Information:
+{dataset_info}
+
+Dataset filename: {file_name}
+
+Return ONLY valid JSON with these keys:
+{{
+"imports": "",
+"data_loading": "",
+"audio_exploration": "",
+"preprocessing": "",
+"augmentation": "",
+"train_test_split": "",
+"model_architecture": "",
+"training": "",
+"model_saving": "",
+"evaluation": "",
+"visualization": ""
+}}
+Rules:
+- Return JSON only
+- Only Python code inside each field
+"""
+
+PROBLEM_PROMPTS["video"] = """You are a senior video & computer vision ML engineer.
+
+Generate a runnable PyTorch notebook for the uploaded video dataset.
+Decode sparse clips safely with decord/PyAV/torchvision.io (never load all raw frames into RAM), handle VFR normalization, use pretrained backbones (VideoMAE/TimeSformer/YOLO+ByteTrack), torch.amp mixed precision, gradient accumulation, and export checkpoints.
+
+Machine Learning Knowledge:
+{context}
+
+Dataset Information:
+{dataset_info}
+
+Dataset filename: {file_name}
+
+Return ONLY valid JSON with these keys:
+{{
+"imports": "",
+"data_loading": "",
+"video_exploration": "",
+"frame_sampling": "",
+"augmentation": "",
+"train_test_split": "",
+"model_architecture": "",
+"training": "",
+"model_saving": "",
+"evaluation": "",
+"visualization": ""
+}}
+Rules:
+- Return JSON only
+- Only Python code inside each field
+"""
+

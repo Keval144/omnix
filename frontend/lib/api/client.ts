@@ -2,6 +2,7 @@ import { authClient } from "@/lib/auth/client";
 import type {
   ChatHistoryResponse,
   ChatSessionInfo,
+  DatasetAssetsResponse,
   DatasetColumnFilter,
   DatasetEdaResponse,
   DatasetEditRequest,
@@ -21,6 +22,7 @@ import type {
   SampleDatasetInfo,
   SharedNotebookResponse,
   SharedProjectResponse,
+  UploadProgressInfo,
 } from "./types";
 
 const TOKEN_REFRESH_BUFFER_MS = 30_000;
@@ -319,6 +321,48 @@ export async function downloadNotebook(notebookPath: string): Promise<Blob> {
   return response.blob();
 }
 
+export async function exportNotebookColab(notebookId: string): Promise<Blob> {
+  const response = await authenticatedFetch(
+    `/notebook/${notebookId}/export-colab`,
+    { method: "GET" },
+  );
+  return response.blob();
+}
+
+export async function getDatasetAssets(
+  projectId: string,
+  params?: {
+    page?: number;
+    pageSize?: number;
+    label?: string | null;
+    flag?: string | null;
+    search?: string | null;
+  },
+): Promise<DatasetAssetsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.pageSize) qs.set("page_size", String(params.pageSize));
+  if (params?.label) qs.set("label", params.label);
+  if (params?.flag) qs.set("flag", params.flag);
+  if (params?.search) qs.set("search", params.search);
+  const query = qs.toString();
+  return authenticatedJsonFetch<DatasetAssetsResponse>(
+    `/datasets/${projectId}/assets${query ? `?${query}` : ""}`,
+  );
+}
+
+export async function fetchDatasetMediaPreviewBlob(
+  projectId: string,
+  memberPath?: string | null,
+): Promise<Blob> {
+  const qs = memberPath ? `?path=${encodeURIComponent(memberPath)}` : "";
+  const response = await authenticatedFetch(
+    `/datasets/${projectId}/media-preview${qs}`,
+    { method: "GET" },
+  );
+  return response.blob();
+}
+
 export async function exportNotebookPython(notebookId: string): Promise<Blob> {
   const response = await authenticatedFetch(
     `/notebook/${notebookId}/export-py`,
@@ -425,10 +469,108 @@ export async function healNotebookCell(
   );
 }
 
+export type UploadDatasetOptions = {
+  onProgress?: (progress: UploadProgressInfo) => void;
+  signal?: AbortSignal;
+};
+
+function createProgressTracker(
+  fileName: string,
+  totalBytes: number,
+  modality: string | undefined,
+  onProgress?: (progress: UploadProgressInfo) => void,
+) {
+  const startTime = Date.now();
+  return (phase: UploadProgressInfo["phase"], loadedBytes: number) => {
+    if (!onProgress) return;
+    const elapsedSec = Math.max((Date.now() - startTime) / 1000, 0.05);
+    const speed = phase === "uploading" ? loadedBytes / elapsedSec : 0;
+    const remaining = Math.max(totalBytes - loadedBytes, 0);
+    const eta = phase === "uploading" && speed > 0 ? remaining / speed : null;
+    const percent =
+      phase === "done"
+        ? 100
+        : totalBytes > 0
+          ? Math.min(99, (loadedBytes / totalBytes) * 100)
+          : 0;
+    onProgress({
+      phase,
+      fileName,
+      modality,
+      loadedBytes,
+      totalBytes,
+      percent,
+      speedBytesPerSec: speed,
+      etaSeconds: eta,
+    });
+  };
+}
+
+function xhrUpload(
+  url: string,
+  method: "PUT" | "POST",
+  body: Document | XMLHttpRequestBodyInit,
+  headers: Record<string, string>,
+  onBytes: (loaded: number, total: number) => void,
+  signal?: AbortSignal,
+): Promise<{ status: number; responseText: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url, true);
+    for (const [k, v] of Object.entries(headers)) {
+      xhr.setRequestHeader(k, v);
+    }
+
+    const onAbort = () => {
+      xhr.abort();
+      reject(new DOMException("Upload cancelled", "AbortError"));
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onBytes(event.loaded, event.total);
+      }
+    };
+
+    xhr.onload = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve({ status: xhr.status, responseText: xhr.responseText || "" });
+    };
+
+    xhr.onerror = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      reject(new Error("Network error during dataset upload."));
+    };
+
+    xhr.onabort = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      reject(new DOMException("Upload cancelled", "AbortError"));
+    };
+
+    xhr.send(body);
+  });
+}
+
 export async function uploadDatasetFile(
   projectId: string,
   file: File,
+  options?: UploadDatasetOptions,
 ): Promise<DatasetUploadResponse> {
+  const initialEmit = createProgressTracker(
+    file.name,
+    file.size,
+    undefined,
+    options?.onProgress,
+  );
+  initialEmit("preparing", 0);
+
   const presign = await authenticatedJsonFetch<DatasetPresignResponse>(
     "/datasets/presign",
     {
@@ -439,43 +581,106 @@ export async function uploadDatasetFile(
         file_size: file.size,
         content_type: file.type || null,
       }),
+      signal: options?.signal,
     },
+  );
+
+  const emit = createProgressTracker(
+    file.name,
+    file.size,
+    presign.modality,
+    options?.onProgress,
   );
 
   if (presign.use_direct_upload && presign.upload_url && presign.storage_key) {
     const contentType =
       presign.content_type || file.type || "application/octet-stream";
-    const uploadResponse = await fetch(presign.upload_url, {
-      method: "PUT",
-      headers: { "Content-Type": contentType },
-      body: file,
-    });
 
-    if (!uploadResponse.ok) {
-      throw new ApiClientError(
-        `Direct object storage upload failed with status ${uploadResponse.status}`,
-        uploadResponse,
+    if (options?.onProgress) {
+      const result = await xhrUpload(
+        presign.upload_url,
+        "PUT",
+        file,
+        { "Content-Type": contentType },
+        (loaded) => emit("uploading", loaded),
+        options.signal,
       );
+      if (result.status < 200 || result.status >= 300) {
+        throw new Error(
+          `Direct object storage upload failed with status ${result.status}`,
+        );
+      }
+    } else {
+      const uploadResponse = await fetch(presign.upload_url, {
+        method: "PUT",
+        headers: { "Content-Type": contentType },
+        body: file,
+        signal: options?.signal,
+      });
+
+      if (!uploadResponse.ok) {
+        throw new ApiClientError(
+          `Direct object storage upload failed with status ${uploadResponse.status}`,
+          uploadResponse,
+        );
+      }
     }
 
-    return authenticatedJsonFetch<DatasetUploadResponse>("/datasets/confirm", {
-      method: "POST",
-      body: JSON.stringify({
-        project_id: projectId,
-        storage_key: presign.storage_key,
-        file_name: file.name,
-        file_size: file.size,
-      }),
-    });
+    emit("confirming", file.size);
+    const confirmed = await authenticatedJsonFetch<DatasetUploadResponse>(
+      "/datasets/confirm",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: projectId,
+          storage_key: presign.storage_key,
+          file_name: file.name,
+          file_size: file.size,
+        }),
+        signal: options?.signal,
+      },
+    );
+    emit("done", file.size);
+    return confirmed;
   }
 
   const formData = new FormData();
   formData.append("project_id", projectId);
   formData.append("file", file);
 
+  if (options?.onProgress) {
+    const token = await getAuthToken();
+    const baseUrl = (
+      process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+    ).replace(/\/$/, "");
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const result = await xhrUpload(
+      `${baseUrl}/datasets/upload`,
+      "POST",
+      formData,
+      headers,
+      (loaded) => emit("uploading", loaded),
+      options.signal,
+    );
+    if (result.status < 200 || result.status >= 300) {
+      let detail = `Upload failed with status ${result.status}`;
+      try {
+        const parsed = JSON.parse(result.responseText);
+        if (parsed?.detail) detail = String(parsed.detail);
+      } catch {
+        // ignore parse failure
+      }
+      throw new Error(detail);
+    }
+    emit("done", file.size);
+    return JSON.parse(result.responseText) as DatasetUploadResponse;
+  }
+
   return authenticatedJsonFetch<DatasetUploadResponse>("/datasets/upload", {
     method: "POST",
     body: formData,
+    signal: options?.signal,
   });
 }
 

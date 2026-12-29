@@ -32,6 +32,7 @@ from services.notebook_service import (
     _sanitize_unsplit_notebook_content,
     notebook_to_python_script,
 )
+from services.token_service import enforce_daily_token_quota
 from utils.auth import AuthenticatedUser, get_current_user
 from utils.rate_limiter import rate_limit_dependency
 from utils.storage import (
@@ -90,6 +91,7 @@ async def generate_notebook(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> NotebookResponse:
+    await enforce_daily_token_quota(session, current_user.user_id)
     notebook = await NotebookService(session).generate_notebook(
         payload.project_id,
         current_user.user_id,
@@ -191,6 +193,91 @@ async def export_notebook_python(
     )
 
 
+@router.get("/{notebook_id}/export-colab")
+async def export_notebook_colab(
+    notebook_id: UUID,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    """Export notebook enhanced with a Colab / Kaggle GPU setup & dataset download cell."""
+    import json as _json
+    import nbformat
+
+    from services.dataset_service import DatasetService
+    from utils.storage import create_presigned_download_url_async, is_s3_configured, is_s3_path
+
+    notebook, content = await NotebookService(session).get_notebook_detail(notebook_id, current_user.user_id)
+    nb = nbformat.from_dict(content)
+    nb.metadata.setdefault("accelerator", "GPU")
+    nb.metadata.setdefault("colab", {"gpuType": "T4", "provenance": []})
+
+    dataset_name = "dataset"
+    download_snippet = (
+        "# Upload your dataset file using the Colab file picker if it is not already present:\n"
+        "from pathlib import Path\n"
+        "print('Place your dataset file in the working directory before running the next cells.')\n"
+    )
+    try:
+        ds = await DatasetService(session).get_latest_dataset_for_download(notebook.project_id, current_user.user_id)
+        dataset_name = Path(ds.file_name).name.replace('"', "").replace("'", "")
+        if is_s3_path(ds.file_path) and is_s3_configured():
+            signed_url = await create_presigned_download_url_async(
+                ds.file_path,
+                filename=dataset_name,
+                expires_in=3600,
+            )
+            download_snippet = (
+                f"DATASET_FILE = {dataset_name!r}\n"
+                f"DATASET_URL = {signed_url!r}\n"
+                "import urllib.request, os, zipfile\n"
+                "if not os.path.exists(DATASET_FILE):\n"
+                "    print(f'Downloading {DATASET_FILE}...')\n"
+                "    urllib.request.urlretrieve(DATASET_URL, DATASET_FILE)\n"
+                "if DATASET_FILE.lower().endswith('.zip'):\n"
+                "    with zipfile.ZipFile(DATASET_FILE, 'r') as zf:\n"
+                "        zf.extractall('data')\n"
+                "    print('Extracted archive to ./data')\n"
+            )
+        else:
+            download_snippet = (
+                f"DATASET_FILE = {dataset_name!r}\n"
+                "# Upload this file from Omnix into Colab Files (or mount Google Drive).\n"
+                "import os\n"
+                "if not os.path.exists(DATASET_FILE):\n"
+                "    try:\n"
+                "        from google.colab import files\n"
+                "        files.upload()\n"
+                "    except ImportError:\n"
+                "        print(f'Please copy {DATASET_FILE} into the working directory.')\n"
+            )
+    except HTTPException:
+        pass
+
+    gpu_md = nbformat.v4.new_markdown_cell(
+        "## GPU Setup (Google Colab / Kaggle)\n"
+        "This notebook was exported from **Omnix** for accelerated GPU training. "
+        "In Colab, open **Runtime → Change runtime type → T4 GPU** before running."
+    )
+    gpu_code = nbformat.v4.new_code_cell(
+        "# 1) Verify GPU availability\n"
+        "import torch\n"
+        "device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')\n"
+        "print('Using device:', device, ('— ' + torch.cuda.get_device_name(0)) if torch.cuda.is_available() else '')\n\n"
+        "# 2) Fetch dataset\n"
+        + download_snippet
+    )
+    nb.cells = [gpu_md, gpu_code, *nb.cells]
+
+    base_name = (Path(notebook.notebook_path).stem or f"notebook_v{notebook.version}").replace('"', "")
+    filename = f"{base_name}_colab_gpu.ipynb"
+    payload = _json.dumps(nb, indent=2)
+    return Response(
+        content=payload,
+        media_type="application/x-ipynb+json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/{notebook_id}/share", response_model=NotebookShareResponse)
 async def share_notebook(
     notebook_id: UUID,
@@ -273,6 +360,7 @@ async def heal_notebook_cell(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> NotebookHealResponse:
+    await enforce_daily_token_quota(session, current_user.user_id)
     result = await NotebookService(session).heal_notebook_cell(
         notebook_id,
         current_user.user_id,

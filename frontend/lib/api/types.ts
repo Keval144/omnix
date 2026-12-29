@@ -130,19 +130,124 @@ export type DatasetNumericColumnStats = {
   max: number;
 };
 
+export type DatasetModality =
+  | "tabular"
+  | "array"
+  | "image"
+  | "audio"
+  | "video"
+  | "archive";
+
+export const DATASET_FILE_ACCEPT =
+  ".csv,.xls,.xlsx,.parquet,.jsonl,.npy,.npz,.h5,.zip,.png,.jpg,.jpeg,.webp,.wav,.flac,.mp3,.ogg,.m4a,.mp4,.mov,.webm,.mkv";
+
+export const MAX_COMPLEX_UPLOAD_BYTES = 400 * 1024 * 1024; // 400 MiB
+
+export type UploadPhase = "preparing" | "uploading" | "confirming" | "done";
+
+export type UploadProgressInfo = {
+  phase: UploadPhase;
+  fileName: string;
+  modality?: string;
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBytesPerSec: number;
+  etaSeconds: number | null;
+};
+
+export type DatasetAssetItem = {
+  asset_id: string;
+  name: string;
+  path: string;
+  modality: string;
+  label?: string | null;
+  size_bytes: number;
+  width?: number | null;
+  height?: number | null;
+  channels?: number | null;
+  duration_s?: number | null;
+  sample_rate?: number | null;
+  fps?: number | null;
+  codec?: string | null;
+  flags: string[];
+  metadata: Record<string, unknown>;
+};
+
+export type DatasetAssetsResponse = {
+  dataset_id: string;
+  project_id: string;
+  modality: string;
+  total_assets: number;
+  filtered_assets: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  labels: Record<string, number>;
+  assets: DatasetAssetItem[];
+};
+
 export type DatasetSummaryData = {
   rows: number;
   columns: number;
-  column_names: string[];
-  column_types: Record<string, string>;
-  missing_values: Record<string, number>;
-  sample_rows: Record<string, string | number | boolean | null>[];
+  column_names?: string[];
+  column_types?: Record<string, string>;
+  missing_values?: Record<string, number>;
+  sample_rows?: Record<string, string | number | boolean | null>[];
   problem_type?: string;
   domain?: string;
+  modality?: string;
   complexity?: string;
   suggested_target_column?: string;
   suggested_target_reason?: string;
   numeric_summary?: Record<string, DatasetNumericColumnStats>;
+  // Complex / multimodal fields
+  asset_count?: number;
+  class_distribution?: Record<string, number>;
+  corrupt_count?: number;
+  duplicate_count?: number;
+  top_resolutions?: Record<string, number>;
+  resolution_stats?: Record<string, number | null>;
+  formats?: Record<string, number>;
+  total_duration_s?: number;
+  duration_stats?: Record<string, number | null>;
+  sample_rates?: Record<string, number>;
+  channels?: Record<string, number>;
+  codecs?: Record<string, number>;
+  clipping_count?: number;
+  silent_count?: number;
+  avg_fps?: number | null;
+  vfr_count?: number;
+  no_audio_count?: number;
+  estimated_vram_mb?: number;
+  dtype_summary?: Record<string, number>;
+  arrays?: Array<{
+    name: string;
+    shape: number[];
+    dtype: string;
+    elements: number;
+    nan_count: number;
+    inf_count: number;
+    min: number | null;
+    max: number | null;
+    mean: number | null;
+    std: number | null;
+    estimated_vram_mb: number;
+  }>;
+  advisor?: {
+    recommendation: "neural_network" | "gbdt_first" | string;
+    confidence: string;
+    suggested_models: string[];
+    reasons: string[];
+  };
+  suggested_models?: string[];
+  archive_stats?: {
+    file_count: number;
+    total_compressed_bytes: number;
+    total_uncompressed_bytes: number;
+    metadata_entries: string[];
+  };
+  warnings?: string[];
 };
 
 export type DatasetSummaryResponse = {
@@ -151,6 +256,9 @@ export type DatasetSummaryResponse = {
   file_name: string;
   file_size: number;
   file_type: string;
+  modality?: string;
+  asset_count?: number | null;
+  manifest_path?: string | null;
   status: string;
   uploaded_at: string;
   summary: DatasetSummaryData | null;
@@ -256,6 +364,9 @@ export type DatasetUploadResponse = {
   file_path: string;
   file_size: number;
   file_type: string;
+  modality?: string;
+  asset_count?: number | null;
+  manifest_path?: string | null;
   uploaded_at: string;
   summary?: Record<string, unknown> | null;
 };
@@ -266,6 +377,8 @@ export type DatasetPresignResponse = {
   storage_key: string | null;
   content_type: string | null;
   expires_in: number;
+  modality?: string;
+  max_upload_bytes?: number;
 };
 
 export type ChatMessageMetadata = {

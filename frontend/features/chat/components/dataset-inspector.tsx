@@ -17,6 +17,7 @@ import {
   LoadingSpinner,
 } from "@/components/common/loading-spinner";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
+import { ComplexDatasetInspector } from "@/features/chat/components/complex-dataset-inspector";
 import { DatasetSpreadsheet } from "@/features/chat/components/dataset-spreadsheet";
 import {
   buildOverallMissingDataPrompt,
@@ -102,9 +103,22 @@ export function DatasetInspector({
         <EmptyState
           icon={FileSpreadsheet}
           title="No dataset loaded"
-          description="Upload a CSV or Excel file, or pick a sample dataset from the sidebar to inspect, edit, and clean its data."
+          description="Upload a CSV, Excel, Parquet, image/audio/video file, or .zip bundle (up to 400 MB) to inspect and model."
         />
       </div>
+    );
+  }
+
+  const datasetModality =
+    dataset.modality || dataset.summary?.modality || "tabular";
+  if (datasetModality !== "tabular") {
+    return (
+      <ComplexDatasetInspector
+        projectId={projectId}
+        dataset={dataset}
+        onAskChat={onAskChat}
+        onDownload={onDownload}
+      />
     );
   }
 

@@ -8,6 +8,7 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
+import { AdminRefreshButton } from "@/features/admin/components/admin-action-buttons";
 import {
   AdminCard,
   AdminKpiCard,
@@ -19,13 +20,13 @@ import {
 } from "@/features/admin/components/admin-primitives";
 import { requireAdminPage } from "@/lib/admin/auth";
 import { getPostHogAnalytics } from "@/lib/admin/posthog";
-import { getAdminOverview } from "@/lib/admin/queries";
+import { getCachedAdminOverview } from "@/lib/admin/queries";
 
 export default async function AdminOverviewPage() {
   await requireAdminPage();
 
   const [overview, posthog] = await Promise.all([
-    getAdminOverview(),
+    getCachedAdminOverview(),
     getPostHogAnalytics(7),
   ]);
 
@@ -37,16 +38,19 @@ export default async function AdminOverviewPage() {
         title="Admin Overview"
         description="Live PostgreSQL usage, token abuse watchlist, and PostHog audience snapshot."
         actions={
-          <Link
-            href="/dashboard/admin/users"
-            className="inline-flex h-9 items-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-muted"
-          >
-            Manage Users
-          </Link>
+          <>
+            <AdminRefreshButton />
+            <Link
+              href="/dashboard/admin/users"
+              className="inline-flex h-8 items-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-muted"
+            >
+              Manage Users
+            </Link>
+          </>
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-6">
         <AdminKpiCard
           label="Total Users"
           value={formatNumber(kpis.totalUsers)}
@@ -146,7 +150,7 @@ export default async function AdminOverviewPage() {
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full min-w-[480px] text-left text-xs">
                   <thead className="border-b text-[11px] uppercase tracking-wider text-muted-foreground">
                     <tr>
                       <th className="pb-2 pr-3 font-medium">User</th>

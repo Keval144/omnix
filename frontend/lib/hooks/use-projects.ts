@@ -11,6 +11,7 @@ import {
   type NotebookResponse,
   type Project,
   type SampleDatasetInfo,
+  type UploadDatasetOptions,
   uploadDatasetFile,
 } from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
@@ -53,6 +54,7 @@ export async function createProject(
   name: string,
   description: string,
   file?: File,
+  uploadOptions?: UploadDatasetOptions,
 ) {
   const tempId = `temp-${Date.now()}`;
   const optimisticProject: Project = {
@@ -84,7 +86,7 @@ export async function createProject(
     );
 
     if (file) {
-      await uploadDatasetFile(projectRes.project_id, file);
+      await uploadDatasetFile(projectRes.project_id, file, uploadOptions);
     }
 
     mutate(PROJECTS_KEY);

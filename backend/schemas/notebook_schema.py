@@ -80,6 +80,7 @@ class ExecutionStatusResponse(BaseModel):
     timeout_seconds: int
     max_memory_mb: int
     rate_limit_per_min: int
+    gpu_worker_configured: bool = False
 
 
 class NotebookDownloadUrlResponse(BaseModel):

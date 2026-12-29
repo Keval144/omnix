@@ -157,7 +157,12 @@ export function ChatPageView({
     refresh: refreshNotebooks,
   } = useProjectNotebooks(projectId);
 
-  const { uploadDataset, isUploading: isUploadingDataset } = useUploadDataset();
+  const {
+    uploadDataset,
+    cancelUpload,
+    progress: uploadProgress,
+    isUploading: isUploadingDataset,
+  } = useUploadDataset();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("chat");
   const [splitView, setSplitView] = useState(false);
@@ -393,7 +398,11 @@ export function ChatPageView({
       refreshProject();
       refreshDataset();
     } catch (error) {
-      handleApiError(error, "Failed to upload dataset");
+      if (error instanceof DOMException && error.name === "AbortError") {
+        toast.info("Upload cancelled");
+      } else {
+        handleApiError(error, "Failed to upload dataset");
+      }
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
@@ -717,6 +726,8 @@ export function ChatPageView({
         isLoading={isLoadingProject}
         isGenerating={isGenerating}
         isUploading={isUploadingDataset}
+        uploadProgress={uploadProgress}
+        onCancelUpload={cancelUpload}
         loadingSampleId={loadingSampleId}
         onGenerateNotebook={openGenerateDialogWithPreferences}
         onDownload={handleDownload}

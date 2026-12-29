@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.session import get_db_session
 from schemas.dataset_schema import (
+    DatasetAssetsResponse,
     DatasetConfirmRequest,
     DatasetDownloadUrlResponse,
     DatasetEditRequest,
@@ -299,4 +300,46 @@ async def download_dataset(
         path=resolved_path,
         filename=safe_name,
         media_type="application/octet-stream",
+    )
+
+
+@router.get("/{project_id}/assets", response_model=DatasetAssetsResponse)
+async def get_dataset_assets(
+    project_id: UUID,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=24, ge=1, le=100),
+    label: str | None = Query(default=None, max_length=120),
+    flag: str | None = Query(default=None, max_length=64),
+    search: str | None = Query(default=None, max_length=200),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DatasetAssetsResponse:
+    result = await DatasetService(session).get_dataset_assets(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        page=page,
+        page_size=page_size,
+        label=label,
+        flag=flag,
+        search=search,
+    )
+    return DatasetAssetsResponse(**result)
+
+
+@router.get("/{project_id}/media-preview")
+async def get_dataset_media_preview(
+    project_id: UUID,
+    path: str | None = Query(default=None, max_length=512),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    content, content_type = await DatasetService(session).get_media_preview(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        member_path=path,
+    )
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={"Cache-Control": "private, max-age=300"},
     )

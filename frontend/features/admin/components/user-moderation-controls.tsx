@@ -1,6 +1,13 @@
 "use client";
 
-import { Ban, Loader2, LogOut, ShieldCheck } from "lucide-react";
+import {
+  Ban,
+  Loader2,
+  LogOut,
+  ShieldCheck,
+  ShieldOff,
+  UserCheck,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -14,25 +21,41 @@ import {
   DialogTitle,
 } from "@/components/shadcn-ui/dialog";
 import { Input } from "@/components/shadcn-ui/input";
+import { clearAuthTokenCache } from "@/lib/api";
 
 export function UserModerationControls({
   userId,
   userEmail,
   isBanned,
-  isTargetAdmin,
+  targetRole,
+  currentAdminId,
+  currentAdminIsSuperAdmin = false,
   onSuccess,
 }: {
   userId: string;
   userEmail: string;
   isBanned: boolean;
-  isTargetAdmin?: boolean;
+  targetRole?: string | null;
+  currentAdminId?: string;
+  currentAdminIsSuperAdmin?: boolean;
   onSuccess?: () => void;
 }) {
   const router = useRouter();
   const [banOpen, setBanOpen] = useState(false);
+  const [roleOpen, setRoleOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [duration, setDuration] = useState<string>("permanent");
   const [busy, setBusy] = useState(false);
+
+  const isSelf = Boolean(currentAdminId && currentAdminId === userId);
+  const isTargetSuperAdmin = targetRole === "superadmin";
+  const isTargetAdmin = targetRole === "admin";
+  const canModerateTarget =
+    !isTargetSuperAdmin && (!isTargetAdmin || currentAdminIsSuperAdmin);
+  const canImpersonate = !isSelf && !isBanned && canModerateTarget;
+  const canChangeRole =
+    currentAdminIsSuperAdmin && !isSelf && !isTargetSuperAdmin;
+  const nextRole: "admin" | "user" = isTargetAdmin ? "user" : "admin";
 
   const callModeration = async (payload: Record<string, unknown>) => {
     setBusy(true);
@@ -68,6 +91,60 @@ export function UserModerationControls({
     }
   };
 
+  const handleRoleConfirm = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(
+        `/api/admin/users/${encodeURIComponent(userId)}/role`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: nextRole }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        toast.error(data.error ?? "Failed to update role");
+        return;
+      }
+      toast.success(
+        nextRole === "admin"
+          ? `${userEmail} is now an admin`
+          : `Removed admin access from ${userEmail}`,
+      );
+      setRoleOpen(false);
+      if (onSuccess) onSuccess();
+      router.refresh();
+    } catch {
+      toast.error("Network error updating role");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImpersonate = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/impersonate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        toast.error(data.error ?? "Failed to impersonate user");
+        setBusy(false);
+        return;
+      }
+      clearAuthTokenCache();
+      toast.success(`Now viewing as ${userEmail}`);
+      window.location.assign("/dashboard");
+    } catch {
+      toast.error("Network error starting impersonation");
+      setBusy(false);
+    }
+  };
+
   const handleBanSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const expiresInHours =
@@ -85,48 +162,132 @@ export function UserModerationControls({
     });
   };
 
+  if (isTargetSuperAdmin && !isSelf) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+        <ShieldCheck className="h-3.5 w-3.5" />
+        Protected Superadmin
+      </span>
+    );
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={busy}
-        onClick={() => void callModeration({ action: "revoke_sessions" })}
-        className="cursor-pointer gap-1.5"
-      >
-        <LogOut className="h-3.5 w-3.5" />
-        Revoke Sessions
-      </Button>
-
-      {isBanned ? (
+      {canImpersonate && (
         <Button
+          variant="outline"
           size="sm"
           disabled={busy}
-          onClick={() => void callModeration({ action: "unban" })}
+          onClick={() => void handleImpersonate()}
           className="cursor-pointer gap-1.5"
         >
-          {busy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <ShieldCheck className="h-3.5 w-3.5" />
-          )}
-          Unban User
-        </Button>
-      ) : (
-        <Button
-          variant="destructive"
-          size="sm"
-          disabled={busy || isTargetAdmin}
-          onClick={() => setBanOpen(true)}
-          title={
-            isTargetAdmin ? "Admin accounts cannot be banned here" : undefined
-          }
-          className="cursor-pointer gap-1.5"
-        >
-          <Ban className="h-3.5 w-3.5" />
-          Ban User
+          <UserCheck className="h-3.5 w-3.5 text-primary" />
+          Use as User
         </Button>
       )}
+
+      {canChangeRole && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => setRoleOpen(true)}
+          className="cursor-pointer gap-1.5"
+        >
+          {isTargetAdmin ? (
+            <ShieldOff className="h-3.5 w-3.5" />
+          ) : (
+            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+          )}
+          {isTargetAdmin ? "Remove Admin" : "Make Admin"}
+        </Button>
+      )}
+
+      {canModerateTarget && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => void callModeration({ action: "revoke_sessions" })}
+          className="cursor-pointer gap-1.5"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          Revoke Sessions
+        </Button>
+      )}
+
+      {isBanned
+        ? canModerateTarget && (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => void callModeration({ action: "unban" })}
+              className="cursor-pointer gap-1.5"
+            >
+              {busy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5" />
+              )}
+              Unban User
+            </Button>
+          )
+        : !isSelf &&
+          !isTargetSuperAdmin && (
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={busy || !canModerateTarget}
+              onClick={() => setBanOpen(true)}
+              title={
+                !canModerateTarget
+                  ? "Only a superadmin can ban admin accounts"
+                  : undefined
+              }
+              className="cursor-pointer gap-1.5"
+            >
+              <Ban className="h-3.5 w-3.5" />
+              Ban User
+            </Button>
+          )}
+
+      <Dialog open={roleOpen} onOpenChange={(o) => !busy && setRoleOpen(o)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {nextRole === "admin"
+                ? `Promote ${userEmail} to Admin?`
+                : `Remove admin access from ${userEmail}?`}
+            </DialogTitle>
+            <DialogDescription>
+              {nextRole === "admin"
+                ? "Admins can view analytics, token logs, replays, and moderate regular users. Only superadmins can manage other admins."
+                : "This user will lose access to the Admin Console immediately."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => setRoleOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => void handleRoleConfirm()}
+              className="gap-1.5"
+            >
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {nextRole === "admin" ? "Grant Admin" : "Remove Admin"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={banOpen} onOpenChange={(o) => !busy && setBanOpen(o)}>
         <DialogContent className="sm:max-w-md">

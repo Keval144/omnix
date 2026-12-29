@@ -93,10 +93,10 @@ export function ProjectCard({
     <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex min-w-0 items-center gap-3">
         <div
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
             isComplete
-              ? "bg-green-100 text-green-600 dark:bg-green-900/30 dark:text-green-400"
-              : "bg-muted text-muted-foreground"
+              ? "border-primary/35 bg-primary/14 text-primary"
+              : "border-primary/20 bg-primary/8 text-primary/80"
           }`}
         >
           {isComplete ? (

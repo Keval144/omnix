@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 export type CommandPaletteGroup =
   | "Admin"
   | "Workspace"
+  | "Projects"
   | "Dataset"
   | "Notebook"
   | "Navigation"
@@ -109,4 +110,9 @@ export function consumePendingDatasetCommand(): DatasetCommandName | null {
   const cmd = pendingDatasetCommand;
   pendingDatasetCommand = null;
   return cmd;
+}
+
+export function openCommandPalette() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("omnix:open-command-palette"));
 }

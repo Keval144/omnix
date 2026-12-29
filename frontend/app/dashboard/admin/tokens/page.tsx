@@ -1,5 +1,15 @@
-import { Activity, AlertTriangle, Coins, DollarSign } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  Coins,
+  DollarSign,
+  Download,
+} from "lucide-react";
 import Link from "next/link";
+import {
+  AdminRefreshButton,
+  DiscordAlertControls,
+} from "@/features/admin/components/admin-action-buttons";
 import {
   AdminCard,
   AdminKpiCard,
@@ -9,11 +19,12 @@ import {
   HorizontalBarList,
   SimpleBarChart,
 } from "@/features/admin/components/admin-primitives";
+import { getDiscordWebhookConfig } from "@/lib/admin/alerts";
 import { requireAdminPage } from "@/lib/admin/auth";
 import {
   ABUSE_DAILY_TOKEN_THRESHOLD,
   ABUSE_HOURLY_TOKEN_THRESHOLD,
-  getAdminTokenAnalytics,
+  getCachedAdminTokenAnalytics,
 } from "@/lib/admin/queries";
 
 export default async function AdminTokensPage({
@@ -24,7 +35,8 @@ export default async function AdminTokensPage({
   await requireAdminPage();
   const sp = await searchParams;
   const days = Number.parseInt(sp.days ?? "30", 10) || 30;
-  const data = await getAdminTokenAnalytics(days);
+  const data = await getCachedAdminTokenAnalytics(days);
+  const discord = getDiscordWebhookConfig();
   const flaggedCount = data.topUsers.filter((u) => u.flagged).length;
 
   return (
@@ -33,14 +45,30 @@ export default async function AdminTokensPage({
         title="Token & Cost Abuse"
         description={`Track total LLM usage across CHAT, SUMMARY, NOTEBOOK, HEAL, and EDA. Spike alerts trigger at ${formatNumber(ABUSE_HOURLY_TOKEN_THRESHOLD)}/hr or ${formatNumber(ABUSE_DAILY_TOKEN_THRESHOLD)}/24h.`}
         actions={
-          <AdminRangeLinks
-            basePath="/dashboard/admin/tokens"
-            currentDays={data.days}
-          />
+          <>
+            <AdminRangeLinks
+              basePath="/dashboard/admin/tokens"
+              currentDays={data.days}
+            />
+            <AdminRefreshButton />
+            <a
+              href={`/api/admin/tokens/export?days=${data.days}`}
+              download
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </a>
+          </>
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <DiscordAlertControls
+        configured={discord.configured}
+        valid={discord.valid}
+      />
+
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <AdminKpiCard
           label={`Tokens (${data.days}d)`}
           value={formatNumber(data.totals.tokensInRange)}
@@ -110,7 +138,7 @@ export default async function AdminTokensPage({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[580px] text-left text-xs">
               <thead className="border-b text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th className="pb-2 pr-3 font-medium">User</th>

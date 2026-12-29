@@ -47,7 +47,7 @@ omnix/
 │   ├── lib/                     # api client/types, auth, db, hooks, pyodide/runner.ts, reports/eda-report.ts, validation, analytics
 │   ├── drizzle/                 # Drizzle schema & migrations for auth tables ONLY
 │   └── AGENTS.md                # Auto-managed Next.js 16 notice (do not delete)
-├── docs/                        # Docs index, DB ownership, roadmap (.md + .html)
+├── docs/                        # Docs index, DB ownership, roadmap.md
 ├── scripts/
 │   └── check_schema_ownership.py
 ├── dev.sh                       # Combined local dev runner

@@ -82,3 +82,7 @@ node_modules
 
 # dev server logs
 logs/
+
+# local test datasets (never commit large binaries)
+test_datasets/
+hymenoptera_data.zip

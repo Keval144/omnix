@@ -8,7 +8,12 @@ import { BreadcrumbNav } from "@/components/layout/breadcrumb-nav";
 import { CurrentUserProvider } from "@/components/providers/current-user-provider";
 import { Skeleton } from "@/components/shadcn-ui/skeleton";
 import { AppSidebar } from "@/features/dashboard/components/app-sidebar";
-import { isUserAdminInDb } from "@/lib/admin/auth";
+import { ImpersonationBanner } from "@/features/dashboard/components/impersonation-banner";
+import {
+  getImpersonationStateFromSession,
+  getSessionImpersonatedBy,
+  isUserAdminInDb,
+} from "@/lib/admin/auth";
 import { auth } from "@/lib/auth";
 
 export const metadata: Metadata = {
@@ -55,7 +60,12 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
   }
 
   const user = session.user;
-  const isAdmin = await isUserAdminInDb(user.id);
+  const impersonation = await getImpersonationStateFromSession(
+    getSessionImpersonatedBy(
+      session.session as { impersonatedBy?: string | null },
+    ),
+  );
+  const isAdmin = !impersonation.active && (await isUserAdminInDb(user.id));
 
   const safeUser = {
     id: user.id,
@@ -66,10 +76,21 @@ async function DashboardShell({ children }: { children: React.ReactNode }) {
 
   return (
     <CurrentUserProvider user={safeUser}>
-      <AppSidebar defaultOpen={defaultOpen} user={safeUser} isAdmin={isAdmin}>
+      <AppSidebar
+        defaultOpen={defaultOpen}
+        user={safeUser}
+        isAdmin={isAdmin}
+        impersonation={impersonation}
+      >
         <CommandPalette isAdmin={isAdmin} />
         <div className="flex h-dvh w-full min-w-0 flex-col overflow-x-hidden bg-background">
-          <header className="flex h-14 shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)] transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
+          {impersonation.active && (
+            <ImpersonationBanner
+              targetEmail={safeUser.email}
+              adminEmail={impersonation.adminEmail}
+            />
+          )}
+          <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border/80 bg-background px-2 pt-[env(safe-area-inset-top)] transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:px-4">
             <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
               <BreadcrumbNav />
             </div>

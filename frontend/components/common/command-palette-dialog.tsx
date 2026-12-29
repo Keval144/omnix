@@ -4,13 +4,12 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
-  BookOpen,
   Coins,
   Command,
   Globe,
-  Home,
   LayoutDashboard,
   Moon,
+  ScrollText,
   Search,
   Sun,
   Users,
@@ -35,6 +34,7 @@ import {
 const GROUP_ORDER: CommandPaletteGroup[] = [
   "Admin",
   "Workspace",
+  "Projects",
   "Dataset",
   "Notebook",
   "Navigation",
@@ -130,6 +130,14 @@ export function CommandPaletteDialog({
           action: () => router.push("/dashboard/admin/errors"),
         },
         {
+          id: "admin-audit",
+          label: "Audit Logs",
+          description: "Persistent trail of admin moderation and alerts",
+          group: "Admin",
+          icon: ScrollText,
+          action: () => router.push("/dashboard/admin/audit"),
+        },
+        {
           id: "switch-to-user",
           label: "Switch to User Mode",
           description: "Return to your personal Omnix workspace",
@@ -150,22 +158,18 @@ export function CommandPaletteDialog({
         icon: LayoutDashboard,
         action: () => router.push("/dashboard"),
       },
-      {
-        id: "how-it-works",
-        label: "How It Works",
-        description: "See the Omnix workflow and architecture",
-        group: "Navigation",
-        icon: BookOpen,
-        action: () => router.push("/how-it-works"),
-      },
-      {
-        id: "home",
-        label: "Go to Home",
-        description: "Return to landing page",
-        group: "Navigation",
-        icon: Home,
-        action: () => router.push("/"),
-      },
+      ...(isAdmin
+        ? [
+            {
+              id: "switch-to-admin",
+              label: "Switch to Admin Mode",
+              description: "Open the admin console, users & analytics",
+              group: "Navigation" as const,
+              icon: ArrowLeftRight,
+              action: () => router.push("/dashboard/admin"),
+            },
+          ]
+        : []),
       themeItem,
     ];
 
@@ -177,7 +181,7 @@ export function CommandPaletteDialog({
       const gb = GROUP_ORDER.indexOf(b.group ?? "Navigation");
       return ga - gb;
     });
-  }, [dynamicActions, isAdminMode, resolvedTheme, router, setTheme]);
+  }, [dynamicActions, isAdmin, isAdminMode, resolvedTheme, router, setTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -210,7 +214,10 @@ export function CommandPaletteDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+      <DialogContent
+        showCloseButton={false}
+        className="w-full max-w-[calc(100%-2rem)] gap-0 overflow-hidden rounded-lg border-border/80 bg-card p-0 shadow-2xl sm:max-w-xl"
+      >
         <DialogHeader className="sr-only">
           <DialogTitle>
             {isAdminMode ? "Admin Command Palette" : "Command Palette"}
@@ -221,7 +228,7 @@ export function CommandPaletteDialog({
               : "Quickly switch workspace tabs, filter data, run notebook cells, download exports, or toggle theme."}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex items-center gap-2 border-b px-3 py-2.5">
+        <div className="flex items-center gap-2.5 border-b border-border/80 px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
@@ -255,11 +262,16 @@ export function CommandPaletteDialog({
             }
             className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
-          <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            aria-label="Close command palette"
+            className="shrink-0 cursor-pointer rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+          >
             ESC
-          </kbd>
+          </button>
         </div>
-        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-[420px] overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <p className="px-3 py-6 text-center text-xs text-muted-foreground">
               No matching commands found.
@@ -314,7 +326,7 @@ export function CommandPaletteDialog({
             })
           )}
         </div>
-        <div className="flex items-center justify-between border-t bg-muted/25 px-3 py-1.5 text-[10px] text-muted-foreground">
+        <div className="flex items-center justify-between border-t border-border/80 bg-muted/25 px-4 py-2 text-[11px] text-muted-foreground">
           <span>↑↓ navigate · ↵ run · esc close</span>
           <span>⌘/Ctrl + K</span>
         </div>

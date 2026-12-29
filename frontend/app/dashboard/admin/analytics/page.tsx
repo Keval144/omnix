@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, Eye, Users } from "lucide-react";
+import { Activity, AlertTriangle, Download, Eye, Users } from "lucide-react";
 import {
   AdminCard,
   AdminKpiCard,
@@ -8,6 +8,7 @@ import {
   HorizontalBarList,
   PostHogSetupNotice,
 } from "@/features/admin/components/admin-primitives";
+import { WorldGeoMapLazy } from "@/features/admin/components/world-geo-map-lazy";
 import { requireAdminPage } from "@/lib/admin/auth";
 import { getPostHogAnalytics } from "@/lib/admin/posthog";
 
@@ -27,10 +28,22 @@ export default async function AdminAnalyticsPage({
         title="Analytics & Geolocation"
         description="Live PostHog metrics fetched server-side — countries, cities, devices, browsers, referrers, and feature funnel."
         actions={
-          <AdminRangeLinks
-            basePath="/dashboard/admin/analytics"
-            currentDays={data.days}
-          />
+          <>
+            <AdminRangeLinks
+              basePath="/dashboard/admin/analytics"
+              currentDays={data.days}
+            />
+            {data.configured && !data.error && (
+              <a
+                href={`/api/admin/posthog/analytics/export?days=${data.days}`}
+                download
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </a>
+            )}
+          </>
         }
       />
 
@@ -40,7 +53,7 @@ export default async function AdminAnalyticsPage({
 
       {data.configured && !data.error && (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             <AdminKpiCard
               label="Active Users"
               value={formatNumber(data.kpis.activeUsers)}
@@ -65,13 +78,20 @@ export default async function AdminAnalyticsPage({
             />
           </div>
 
+          <AdminCard
+            title="Global User Distribution"
+            description="Hover or tap any country to see unique visitors"
+          >
+            <WorldGeoMapLazy countries={data.countries} />
+          </AdminCard>
+
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <AdminCard
               title="Top Countries"
               description="Unique visitors by PostHog GeoIP country"
             >
               <HorizontalBarList
-                items={data.countries.map((c) => ({
+                items={data.countries.slice(0, 12).map((c) => ({
                   label: c.country,
                   value: c.users,
                 }))}

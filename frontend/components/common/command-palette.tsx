@@ -24,8 +24,16 @@ export function CommandPalette({ isAdmin = false }: { isAdmin?: boolean }) {
         setOpen((prev) => !prev);
       }
     };
+    const onOpen = () => {
+      setHasOpened(true);
+      setOpen(true);
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("omnix:open-command-palette", onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("omnix:open-command-palette", onOpen);
+    };
   }, []);
 
   if (!hasOpened) return null;

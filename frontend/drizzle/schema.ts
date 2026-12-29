@@ -398,3 +398,37 @@ export const tokenUsageLogs = pgTable(
     }).onDelete("cascade"),
   ],
 );
+
+export const adminAuditLogs = pgTable(
+  "admin_audit_logs",
+  {
+    id: uuid().primaryKey().notNull(),
+    adminId: varchar("admin_id", { length: 255 }).notNull(),
+    adminEmail: varchar("admin_email", { length: 255 }).notNull(),
+    action: varchar("action", { length: 64 }).notNull(),
+    targetUserId: varchar("target_user_id", { length: 255 }),
+    targetEmail: varchar("target_email", { length: 255 }),
+    details: jsonb(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("ix_admin_audit_logs_created_at").using(
+      "btree",
+      table.createdAt.asc().nullsLast().op("timestamptz_ops"),
+    ),
+    index("ix_admin_audit_logs_admin_id").using(
+      "btree",
+      table.adminId.asc().nullsLast().op("text_ops"),
+    ),
+    index("ix_admin_audit_logs_target_user_id").using(
+      "btree",
+      table.targetUserId.asc().nullsLast().op("text_ops"),
+    ),
+    index("ix_admin_audit_logs_action").using(
+      "btree",
+      table.action.asc().nullsLast().op("text_ops"),
+    ),
+  ],
+);

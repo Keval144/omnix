@@ -1,0 +1,27 @@
+AUDIO & SPEECH ML PIPELINE GUIDE
+
+1. INGESTION & DATA QUALITY
+- Always inspect sample rate, channel count (mono vs stereo), codec, bit depth, and duration distribution before modeling.
+- Resample every clip consistently (typically 16 kHz mono for speech/ASR/AST/Wav2Vec2, 22.05 kHz or 44.1 kHz for music/environmental sound).
+- Flag and review corrupted files, clipping (peak >= 0.99), DC offset, and mostly silent clips (>= 90% near-zero energy).
+- Preserve speaker/session groups when creating train/validation/test splits to prevent speaker leakage.
+
+2. PREPROCESSING & FEATURE EXTRACTION
+- Trim leading/trailing silence cautiously (energy threshold or VAD) while keeping task-relevant pauses.
+- Standardize clip lengths via random cropping (train) and center crop / sliding window pooling (validation/test).
+- Core representations:
+  * Log-Mel Spectrogram (torchaudio.transforms.MelSpectrogram + AmplitudeToDB) for CNNs / Audio Spectrogram Transformers.
+  * MFCCs + delta features for lightweight baselines.
+  * Raw waveform (normalized zero-mean unit-variance) for Wav2Vec2, HuBERT, and Whisper encoders.
+- Data augmentation: SpecAugment (frequency & time masking), gain jitter, slight time stretch/pitch shift, and additive background noise.
+
+3. TRANSFER LEARNING & MODEL SELECTION
+- Speech Recognition (ASR): OpenAI Whisper (whisper-small / faster-whisper) with fine-tuning via LoRA if domain vocabulary is specialized.
+- Audio Classification / Tagging: Audio Spectrogram Transformer (AST), Wav2Vec2/HuBERT, or YAMNet embeddings + linear/MLP head.
+- Fast Baseline: Log-Mel Spectrogram + pretrained ConvNeXt/ResNet18 (2D CNN) with cosine annealing and mixed precision (torch.amp).
+- Export trained classifiers to ONNX or TorchScript for low-latency CPU/edge inference.
+
+4. EVALUATION & DIAGNOSTICS
+- Classification: Macro-F1, balanced accuracy, confusion matrix, per-class PR-AUC (especially for imbalanced sound events).
+- ASR: Word Error Rate (WER) and Character Error Rate (CER), plus breakdown by SNR/duration bucket.
+- Inspect top-k misclassified spectrograms and listen to failure cases to spot label noise or background artifacts.

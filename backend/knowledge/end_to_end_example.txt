@@ -835,11 +835,11 @@ tokenizer = AutoTokenizer.from_pretrained("bert-base-uncased")
 # scikit-learn pretrained models
 # https://scikit-learn.org/stable/modules/precomputed.html
 
-# TensorFlow Hub
-# https://tfhub.dev
-
 # PyTorch Hub
 # https://pytorch.org/hub
+
+# timm (PyTorch Image Models)
+# https://huggingface.co/docs/timm
 ```
 
 ## Transfer Learning Steps

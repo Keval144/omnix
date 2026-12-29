@@ -16,8 +16,8 @@ export default async function AdminLayout({
   await requireAdminPage();
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto pt-4 pb-8 pr-1">
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-3 pb-8 sm:px-2 sm:pt-4">
+      <div className="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 sm:gap-6">
         {children}
       </div>
     </div>

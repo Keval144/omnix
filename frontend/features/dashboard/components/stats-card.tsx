@@ -12,56 +12,53 @@ interface StatsCardProps {
   title: string;
   value: string | number;
   max?: number;
+  progress?: number;
   icon: LucideIcon;
   description?: string;
-  variant?: "default" | "success";
 }
 
 export function StatsCard({
   title,
   value,
   max,
+  progress,
   icon: Icon,
   description,
-  variant = "default",
 }: StatsCardProps) {
-  const percentage = max ? (Number(value) / max) * 100 : 0;
+  const pct =
+    typeof progress === "number"
+      ? Math.max(0, Math.min(100, progress))
+      : max && max > 0
+        ? Math.max(0, Math.min(100, (Number(value) / max) * 100))
+        : 0;
 
   return (
-    <Card>
+    <Card className="flex h-full flex-col justify-between rounded-2xl border-border/80 bg-card transition-colors hover:border-primary/40">
       <CardHeader className="pb-2">
-        <CardDescription className="flex items-center gap-1.5">
-          <Icon
-            className={`h-4 w-4 ${variant === "success" ? "text-green-500" : ""}`}
-          />
-          {title}
+        <CardDescription className="flex items-center gap-1.5 text-xs font-medium">
+          <Icon className="h-4 w-4 shrink-0 text-primary" />
+          <span className="truncate">{title}</span>
         </CardDescription>
-        <CardTitle className="text-3xl sm:text-4xl">
+        <CardTitle className="font-mono text-3xl tracking-tight tabular-nums sm:text-[2rem]">
           {value}
-          {max && (
-            <span className="text-lg text-muted-foreground sm:text-xl">
+          {max !== undefined && (
+            <span className="ml-0.5 text-base font-normal text-muted-foreground sm:text-lg">
               /{max}
             </span>
           )}
         </CardTitle>
       </CardHeader>
-      <CardContent>
-        {max && (
-          <>
-            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  variant === "success" ? "bg-green-500" : "bg-primary"
-                }`}
-                style={{ width: `${percentage}%` }}
-              />
-            </div>
-            {description && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {description}
-              </p>
-            )}
-          </>
+      <CardContent className="pt-0">
+        <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-primary transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        {description && (
+          <p className="truncate text-xs text-muted-foreground">
+            {description}
+          </p>
         )}
       </CardContent>
     </Card>

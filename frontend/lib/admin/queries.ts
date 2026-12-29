@@ -1,6 +1,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
+import { cacheLife, cacheTag } from "next/cache";
 import { db } from "@/lib/db";
 
 // Estimated blended cost per 1M tokens (USD) for rough abuse/spend tracking.
@@ -233,19 +234,37 @@ export async function getAdminUsers(params: {
   sort?: AdminUserSort;
   page?: number;
   pageSize?: number;
+  cursor?: string | null;
 }): Promise<{
   users: AdminUserListItem[];
   total: number;
   page: number;
   pageSize: number;
   totalPages: number;
+  nextCursor: string | null;
 }> {
   const search = (params.search ?? "").trim();
   const filter = params.filter ?? "all";
   const sort = params.sort ?? "newest";
   const pageSize = Math.min(100, Math.max(10, params.pageSize ?? 25));
   const page = Math.max(1, params.page ?? 1);
-  const offset = (page - 1) * pageSize;
+
+  // Keyset cursor format: "<isoCreatedAt>|<userId>" (used when sort === "newest").
+  let cursorCreatedAt: string | null = null;
+  let cursorId: string | null = null;
+  if (sort === "newest" && params.cursor) {
+    const sep = params.cursor.indexOf("|");
+    if (sep > 0 && sep < params.cursor.length - 1) {
+      const ts = params.cursor.slice(0, sep);
+      const id = params.cursor.slice(sep + 1);
+      if (!Number.isNaN(Date.parse(ts)) && id.length <= 128) {
+        cursorCreatedAt = ts;
+        cursorId = id;
+      }
+    }
+  }
+  const useKeyset = Boolean(cursorCreatedAt && cursorId);
+  const offset = useKeyset ? 0 : (page - 1) * pageSize;
 
   const conditions = [];
   if (search) {
@@ -259,7 +278,7 @@ export async function getAdminUsers(params: {
   } else if (filter === "banned") {
     conditions.push(sql`COALESCE(u.banned, false) = true`);
   } else if (filter === "admin") {
-    conditions.push(sql`u.role = 'admin'`);
+    conditions.push(sql`u.role IN ('admin', 'superadmin')`);
   } else if (
     filter === "google" ||
     filter === "github" ||
@@ -270,6 +289,18 @@ export async function getAdminUsers(params: {
     );
   }
 
+  const baseConditions = [...conditions];
+  if (useKeyset && cursorCreatedAt && cursorId) {
+    conditions.push(
+      sql`(u.created_at, u.id) < (${cursorCreatedAt}::timestamptz, ${cursorId})`,
+    );
+  }
+
+  const countWhereClause =
+    baseConditions.length > 0
+      ? sql`WHERE ${sql.join(baseConditions, sql` AND `)}`
+      : sql``;
+
   const whereClause =
     conditions.length > 0
       ? sql`WHERE ${sql.join(conditions, sql` AND `)}`
@@ -277,18 +308,18 @@ export async function getAdminUsers(params: {
 
   const orderClause =
     sort === "tokens"
-      ? sql`ORDER BY tokens_all_time DESC, u.created_at DESC`
+      ? sql`ORDER BY tokens_all_time DESC, u.created_at DESC, u.id DESC`
       : sort === "tokens24h"
-        ? sql`ORDER BY tokens_24h DESC, tokens_all_time DESC`
+        ? sql`ORDER BY tokens_24h DESC, tokens_all_time DESC, u.id DESC`
         : sort === "projects"
-          ? sql`ORDER BY projects_count DESC, u.created_at DESC`
-          : sql`ORDER BY u.created_at DESC`;
+          ? sql`ORDER BY projects_count DESC, u.created_at DESC, u.id DESC`
+          : sql`ORDER BY u.created_at DESC, u.id DESC`;
 
   const [countRes, rowsRes] = await Promise.all([
     db.execute(sql`
       SELECT COUNT(*)::int AS total
       FROM "user" u
-      ${whereClause}
+      ${countWhereClause}
     `),
     db.execute(sql`
       SELECT
@@ -340,31 +371,38 @@ export async function getAdminUsers(params: {
   );
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
+  const users = (rowsRes.rows as Record<string, unknown>[]).map((r) => ({
+    id: toStr(r.id),
+    name: toStr(r.name),
+    email: toStr(r.email),
+    emailVerified: Boolean(r.email_verified),
+    image: typeof r.image === "string" ? r.image : null,
+    role: typeof r.role === "string" ? r.role : null,
+    banned: Boolean(r.banned),
+    banReason: typeof r.ban_reason === "string" ? r.ban_reason : null,
+    banExpires: r.ban_expires ? toStr(r.ban_expires) : null,
+    createdAt: toStr(r.created_at),
+    lastSeenAt: r.last_seen_at ? toStr(r.last_seen_at) : null,
+    providers: Array.isArray(r.providers) ? r.providers.map(String) : [],
+    projectsCount: toNum(r.projects_count),
+    datasetsCount: toNum(r.datasets_count),
+    notebooksCount: toNum(r.notebooks_count),
+    tokens24h: toNum(r.tokens_24h),
+    tokens7d: toNum(r.tokens_7d),
+    tokensAllTime: toNum(r.tokens_all_time),
+  }));
+
+  const last = users.length === pageSize ? users[users.length - 1] : null;
+  const nextCursor =
+    sort === "newest" && last ? `${last.createdAt}|${last.id}` : null;
+
   return {
-    users: (rowsRes.rows as Record<string, unknown>[]).map((r) => ({
-      id: toStr(r.id),
-      name: toStr(r.name),
-      email: toStr(r.email),
-      emailVerified: Boolean(r.email_verified),
-      image: typeof r.image === "string" ? r.image : null,
-      role: typeof r.role === "string" ? r.role : null,
-      banned: Boolean(r.banned),
-      banReason: typeof r.ban_reason === "string" ? r.ban_reason : null,
-      banExpires: r.ban_expires ? toStr(r.ban_expires) : null,
-      createdAt: toStr(r.created_at),
-      lastSeenAt: r.last_seen_at ? toStr(r.last_seen_at) : null,
-      providers: Array.isArray(r.providers) ? r.providers.map(String) : [],
-      projectsCount: toNum(r.projects_count),
-      datasetsCount: toNum(r.datasets_count),
-      notebooksCount: toNum(r.notebooks_count),
-      tokens24h: toNum(r.tokens_24h),
-      tokens7d: toNum(r.tokens_7d),
-      tokensAllTime: toNum(r.tokens_all_time),
-    })),
+    users,
     total,
     page,
     pageSize,
     totalPages,
+    nextCursor,
   };
 }
 
@@ -552,6 +590,29 @@ export interface AdminTokenAnalytics {
     flagged: boolean;
     flagReason: string | null;
   }>;
+}
+
+export async function getCachedAdminOverview(): Promise<AdminOverviewData> {
+  "use cache";
+  cacheTag("admin-overview");
+  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
+  return getAdminOverview();
+}
+
+export async function getCachedAdminUsersFirstPage() {
+  "use cache";
+  cacheTag("admin-users");
+  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
+  return getAdminUsers({ page: 1, pageSize: 25 });
+}
+
+export async function getCachedAdminTokenAnalytics(
+  daysInput = 30,
+): Promise<AdminTokenAnalytics> {
+  "use cache";
+  cacheTag("admin-tokens");
+  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
+  return getAdminTokenAnalytics(daysInput);
 }
 
 export async function getAdminTokenAnalytics(

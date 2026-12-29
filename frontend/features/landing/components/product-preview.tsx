@@ -257,7 +257,6 @@ export function ProductPreview() {
   const [version, setVersion] = useState<NotebookVersion>("v2");
   const [copied, setCopied] = useState(false);
 
-  // Interactive Chat streaming state
   const [selectedPromptIdx, setSelectedPromptIdx] = useState(0);
   const [streamedText, setStreamedText] = useState(
     SAMPLES.churn.prompts[0].answer,
@@ -335,26 +334,25 @@ export function ProductPreview() {
   };
 
   return (
-    <div className="mx-auto mt-12 w-full max-w-4xl text-left">
-      <div className="group/frame overflow-hidden rounded-2xl border border-border bg-card shadow-lg transition-shadow duration-300 hover:shadow-xl">
+    <div className="mx-auto mt-10 w-full max-w-[1040px] text-left">
+      <div className="overflow-hidden rounded-[22px] border border-[var(--stage-border-strong)] bg-[var(--stage-card)] shadow-[var(--stage-shadow)]">
         {/* Window Chrome */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--stage-border)] bg-[var(--stage-elev)] px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex shrink-0 gap-1.5" aria-hidden="true">
-              <span className="size-2.5 rounded-full bg-red-400/80 transition-transform duration-200 group-hover/frame:scale-110" />
-              <span className="size-2.5 rounded-full bg-amber-400/80 transition-transform delay-75 duration-200 group-hover/frame:scale-110" />
-              <span className="size-2.5 rounded-full bg-emerald-400/80 transition-transform delay-150 duration-200 group-hover/frame:scale-110" />
+              <span className="size-2.5 rounded-full bg-[var(--stage-border-strong)]" />
+              <span className="size-2.5 rounded-full bg-[var(--stage-border-strong)]" />
+              <span className="size-2.5 rounded-full bg-primary/70" />
             </div>
-            <span className="ml-1 truncate font-mono text-xs text-muted-foreground">
+            <span className="ml-1 truncate font-mono text-xs text-[var(--stage-dim)]">
               {sample.fileName} · notebook_{version}.ipynb
             </span>
           </div>
 
-          {/* Interactive Tabs */}
           <div
             role="tablist"
             aria-label="Workspace preview tabs"
-            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-border/70 bg-background/90 p-0.5 text-[11px]"
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[var(--stage-border)] bg-[var(--stage-bg)] p-0.5 text-[11px]"
           >
             {TABS.map((tab) => {
               const Icon = tab.icon;
@@ -367,10 +365,10 @@ export function ProductPreview() {
                   aria-selected={isActive}
                   onClick={() => handleTabChange(tab.id)}
                   className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-all duration-200",
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors",
                     isActive
-                      ? "bg-primary/12 text-primary shadow-2xs"
-                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      ? "bg-primary/14 text-primary"
+                      : "text-[var(--stage-dim)] hover:text-[var(--stage-fg)]",
                   )}
                 >
                   <Icon className="size-3" />
@@ -382,32 +380,31 @@ export function ProductPreview() {
         </div>
 
         {/* Body */}
-        <div className="grid gap-0 divide-y md:grid-cols-3 md:divide-x md:divide-y-0">
-          {/* Left rail: Interactive dataset switcher + summary */}
-          <div className="flex flex-col justify-between gap-4 bg-[#FBFDFB] p-4 text-xs dark:bg-muted/20">
-            <div className="space-y-3">
+        <div className="grid divide-y divide-[var(--stage-border)] md:grid-cols-3 md:divide-x md:divide-y-0">
+          {/* Left rail */}
+          <div className="flex flex-col justify-between gap-4 bg-[var(--stage-elev)] p-5 text-xs">
+            <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--stage-dim)]">
                   Dataset Profile
                 </p>
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] text-primary">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-primary">
                   <span className="size-1.5 animate-pulse rounded-full bg-primary" />
                   Live
                 </span>
               </div>
 
-              {/* Sample pills */}
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap gap-1.5">
                 {(Object.keys(SAMPLES) as SampleId[]).map((id) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => handleSampleChange(id)}
                     className={cn(
-                      "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors",
+                      "cursor-pointer rounded-md border px-2.5 py-1 font-mono text-[10.5px] transition-colors",
                       sampleId === id
-                        ? "border-primary/40 bg-primary/10 font-medium text-primary"
-                        : "border-border bg-background text-muted-foreground hover:border-primary/30 hover:text-foreground",
+                        ? "border-primary/45 bg-primary/12 font-medium text-primary"
+                        : "border-[var(--stage-border)] bg-[var(--stage-card)] text-[var(--stage-muted)] hover:border-[var(--stage-border-strong)] hover:text-[var(--stage-fg)]",
                     )}
                   >
                     {id}
@@ -415,20 +412,20 @@ export function ProductPreview() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg border border-border bg-background p-2 transition-colors">
-                  <span className="text-[10px] text-muted-foreground">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-[var(--stage-border)] bg-[var(--stage-bg)] p-3">
+                  <span className="font-mono text-[10px] text-[var(--stage-dim)]">
                     Rows
                   </span>
-                  <p className="font-mono text-sm font-semibold tabular-nums">
+                  <p className="mt-0.5 font-mono text-base font-semibold tabular-nums text-[var(--stage-fg)]">
                     {sample.rows.toLocaleString()}
                   </p>
                 </div>
-                <div className="rounded-lg border border-border bg-background p-2 transition-colors">
-                  <span className="text-[10px] text-muted-foreground">
+                <div className="rounded-xl border border-[var(--stage-border)] bg-[var(--stage-bg)] p-3">
+                  <span className="font-mono text-[10px] text-[var(--stage-dim)]">
                     Columns
                   </span>
-                  <p className="font-mono text-sm font-semibold tabular-nums">
+                  <p className="mt-0.5 font-mono text-base font-semibold tabular-nums text-[var(--stage-fg)]">
                     {sample.cols}
                   </p>
                 </div>
@@ -439,10 +436,10 @@ export function ProductPreview() {
                   <div
                     key={col.name}
                     className={cn(
-                      "flex items-center justify-between rounded px-1.5 py-0.5 transition-colors",
+                      "flex items-center justify-between rounded-md px-2 py-1",
                       col.isTarget
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "text-foreground/85 hover:bg-muted/60",
+                        ? "bg-primary/12 font-medium text-primary"
+                        : "text-[var(--stage-muted)]",
                     )}
                   >
                     <span className="truncate">
@@ -452,7 +449,9 @@ export function ProductPreview() {
                     <span
                       className={cn(
                         "shrink-0 pl-2 text-[10px]",
-                        col.isTarget ? "text-primary" : "text-muted-foreground",
+                        col.isTarget
+                          ? "text-primary"
+                          : "text-[var(--stage-dim)]",
                       )}
                     >
                       {col.isTarget ? sample.task : col.dtype}
@@ -462,24 +461,24 @@ export function ProductPreview() {
               </div>
             </div>
 
-            <p className="border-t border-border/60 pt-2.5 text-[10px] text-muted-foreground">
-              Click tabs or sample datasets to explore the workspace flow.
+            <p className="border-t border-[var(--stage-border)] pt-3 text-[10.5px] text-[var(--stage-dim)]">
+              Built-in samples ready to try in one click after sign-up.
             </p>
           </div>
 
-          {/* Right pane: Animated tab content */}
-          <div className="min-h-[268px] p-4 md:col-span-2">
+          {/* Right pane */}
+          <div className="min-h-[300px] bg-[var(--stage-card)] p-5 md:col-span-2">
             {activeTab === "notebook" ? (
               <div
                 key={`nb-${sampleId}-${version}`}
-                className="animate-in fade-in slide-in-from-bottom-1 space-y-3 duration-200"
+                className="animate-in fade-in slide-in-from-bottom-1 space-y-4 duration-200"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-semibold text-foreground">
+                    <div className="text-sm font-semibold text-[var(--stage-fg)]">
                       {notebook.heading}
                     </div>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    <p className="mt-0.5 text-xs text-[var(--stage-muted)]">
                       {notebook.note} · grounded in{" "}
                       <span className="font-mono text-primary">
                         {notebook.guide}
@@ -487,18 +486,18 @@ export function ProductPreview() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 font-mono text-[10px]">
+                  <div className="flex items-center gap-2">
+                    <div className="inline-flex rounded-lg border border-[var(--stage-border)] bg-[var(--stage-bg)] p-0.5 font-mono text-[10.5px]">
                       {(["v1", "v2"] as NotebookVersion[]).map((v) => (
                         <button
                           key={v}
                           type="button"
                           onClick={() => setVersion(v)}
                           className={cn(
-                            "cursor-pointer rounded px-2 py-0.5 transition-colors",
+                            "cursor-pointer rounded-md px-2.5 py-0.5 transition-colors",
                             version === v
-                              ? "bg-background font-semibold text-primary shadow-2xs"
-                              : "text-muted-foreground hover:text-foreground",
+                              ? "bg-primary/14 font-semibold text-primary"
+                              : "text-[var(--stage-dim)] hover:text-[var(--stage-fg)]",
                           )}
                         >
                           {v}
@@ -509,7 +508,7 @@ export function ProductPreview() {
                     <button
                       type="button"
                       onClick={handleCopy}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 font-mono text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--stage-border-strong)] bg-[var(--stage-bg)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--stage-muted)] transition-colors hover:border-primary/45 hover:text-[var(--stage-fg)]"
                     >
                       {copied ? (
                         <>
@@ -526,8 +525,8 @@ export function ProductPreview() {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] leading-relaxed text-foreground/90">
-                  <div className="mb-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
+                <div className="overflow-x-auto rounded-xl border border-[var(--stage-border)] bg-[var(--stage-elev)] p-4 font-mono text-[11.5px] leading-relaxed text-[var(--stage-fg)]/90">
+                  <div className="mb-2 flex items-center justify-between text-[10px] text-[var(--stage-dim)]">
                     <span>In [3]: Python</span>
                     <span className="text-primary">nbformat v4</span>
                   </div>
@@ -541,23 +540,21 @@ export function ProductPreview() {
             {activeTab === "chat" ? (
               <div
                 key={`chat-${sampleId}`}
-                className="animate-in fade-in slide-in-from-bottom-1 flex h-full flex-col justify-between gap-3 duration-200"
+                className="animate-in fade-in slide-in-from-bottom-1 flex h-full flex-col justify-between gap-4 duration-200"
               >
                 <div className="space-y-3">
-                  {/* User message */}
                   <div className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-primary px-3.5 py-2 text-xs text-primary-foreground">
+                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-primary px-4 py-2.5 text-xs font-medium text-primary-foreground">
                       {sample.prompts[selectedPromptIdx]?.label}
                     </div>
                   </div>
 
-                  {/* Streaming assistant message */}
-                  <div className="flex items-start gap-2.5">
-                    <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
-                      <Sparkles className="size-3.5" />
+                  <div className="flex items-start gap-3">
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary">
+                      <Sparkles className="size-4" />
                     </div>
-                    <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-border bg-muted/35 px-3.5 py-2.5 text-xs leading-relaxed text-foreground/90">
-                      <div className="mb-1 flex items-center gap-2 font-mono text-[10px] text-muted-foreground">
+                    <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-[var(--stage-border)] bg-[var(--stage-elev)] px-4 py-3 text-xs leading-relaxed text-[var(--stage-fg)]/90">
+                      <div className="mb-1.5 flex items-center gap-2 font-mono text-[10px] text-[var(--stage-dim)]">
                         <span>Omnix Assistant</span>
                         <span className="text-primary">
                           {isStreaming ? "streaming SSE..." : "complete"}
@@ -573,9 +570,8 @@ export function ProductPreview() {
                   </div>
                 </div>
 
-                {/* Clickable prompt chips */}
-                <div className="space-y-2 border-t border-border/60 pt-3">
-                  <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                <div className="space-y-2 border-t border-[var(--stage-border)] pt-3">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--stage-dim)]">
                     Try asking
                   </p>
                   <div className="flex flex-wrap gap-1.5">
@@ -585,10 +581,10 @@ export function ProductPreview() {
                         type="button"
                         onClick={() => triggerPromptStream(sample, idx)}
                         className={cn(
-                          "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+                          "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] transition-colors",
                           selectedPromptIdx === idx
-                            ? "border-primary/40 bg-primary/10 font-medium text-primary"
-                            : "border-border bg-background text-muted-foreground hover:border-primary/30 hover:text-foreground",
+                            ? "border-primary/45 bg-primary/12 font-medium text-primary"
+                            : "border-[var(--stage-border)] bg-[var(--stage-bg)] text-[var(--stage-muted)] hover:border-[var(--stage-border-strong)] hover:text-[var(--stage-fg)]",
                         )}
                       >
                         <Send className="size-2.5" />
@@ -603,48 +599,50 @@ export function ProductPreview() {
             {activeTab === "dataset" ? (
               <div
                 key={`ds-${sampleId}`}
-                className="animate-in fade-in slide-in-from-bottom-1 space-y-3 duration-200"
+                className="animate-in fade-in slide-in-from-bottom-1 space-y-4 duration-200"
               >
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs font-semibold text-foreground">
+                    <p className="text-sm font-semibold text-[var(--stage-fg)]">
                       Schema &amp; Missing Values Inspector
                     </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="mt-0.5 text-xs text-[var(--stage-muted)]">
                       Profiled off the event loop via{" "}
                       <span className="font-mono text-primary">
                         dataset_analyzer.py
                       </span>
                     </p>
                   </div>
-                  <span className="rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary">
+                  <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-mono text-[10px] text-primary">
                     {sample.task}
                   </span>
                 </div>
 
-                <div className="space-y-2.5 rounded-xl border border-border bg-muted/25 p-3.5">
+                <div className="space-y-3 rounded-xl border border-[var(--stage-border)] bg-[var(--stage-elev)] p-4">
                   {sample.columns.map((col) => {
                     const completeness = 100 - col.missingPct;
                     return (
-                      <div key={col.name} className="space-y-1">
+                      <div key={col.name} className="space-y-1.5">
                         <div className="flex items-center justify-between font-mono text-[11px]">
                           <span
                             className={cn(
                               "font-medium",
-                              col.isTarget ? "text-primary" : "text-foreground",
+                              col.isTarget
+                                ? "text-primary"
+                                : "text-[var(--stage-fg)]",
                             )}
                           >
                             {col.name}
                             {col.isTarget ? " ★" : ""}
                           </span>
-                          <span className="text-[10px] text-muted-foreground">
+                          <span className="text-[10px] text-[var(--stage-dim)]">
                             {col.dtype} ·{" "}
                             {col.missingPct > 0
                               ? `${col.missingPct}% missing`
                               : "100% filled"}
                           </span>
                         </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/60">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--stage-border)]">
                           <div
                             className={cn(
                               "h-full rounded-full transition-all duration-500 ease-out",

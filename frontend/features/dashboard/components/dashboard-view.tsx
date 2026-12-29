@@ -133,11 +133,17 @@ export function DashboardView() {
 
   return (
     <div className="flex-1 min-h-0 space-y-4 overflow-y-auto p-3 pt-4 sm:space-y-6 sm:p-6 sm:pt-6 lg:p-8">
-      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-        Dashboard
-      </h2>
+      <div>
+        <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          Dashboard
+        </h2>
+        <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
+          Manage your datasets, notebooks, and active workspaces.
+        </p>
+      </div>
 
       <StatsGrid
+        projects={projects}
         usedSlots={usedSlots}
         completedCount={completedCount}
         recentProject={recentProject}

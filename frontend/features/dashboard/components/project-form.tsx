@@ -1,4 +1,4 @@
-import { Loader2, Sparkles, UploadCloud } from "lucide-react";
+import { FolderPlus, Loader2, Sparkles, UploadCloud } from "lucide-react";
 import { Button } from "@/components/shadcn-ui/button";
 import {
   Card,
@@ -43,9 +43,12 @@ export function ProjectForm({
     isSubmitting || loadingSampleId !== null || usedSlots >= maxChats;
 
   return (
-    <Card className="lg:col-span-2">
+    <Card className="flex h-full flex-col rounded-2xl border-border/80 bg-card transition-colors hover:border-primary/40 lg:col-span-2">
       <CardHeader>
-        <CardTitle>New Project</CardTitle>
+        <CardTitle className="flex items-center gap-2 text-base font-semibold">
+          <FolderPlus className="h-4 w-4 shrink-0 text-primary" />
+          <span>New Project</span>
+        </CardTitle>
         <CardDescription>Upload a dataset to start a new chat.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -73,14 +76,14 @@ export function ProjectForm({
           </div>
           <div className="space-y-2">
             <Label htmlFor="file">
-              Dataset File <span className="text-red-500">*</span>
+              Dataset File <span className="text-primary">*</span>
             </Label>
             <Input
               id="file"
               type="file"
               onChange={onFileChange}
               disabled={isDisabled}
-              className="cursor-pointer"
+              className="cursor-pointer file:mr-3 file:font-medium file:text-primary"
             />
           </div>
           <Button type="submit" className="w-full" disabled={isDisabled}>

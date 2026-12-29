@@ -44,7 +44,7 @@ export function ReplayPlayer({ recordingId }: { recordingId: string }) {
 
         containerRef.current.innerHTML = "";
         const width = Math.max(
-          320,
+          240,
           Math.min(containerRef.current.clientWidth || 960, 1024),
         );
         const height = Math.round(width * 0.56);

@@ -1,0 +1,24 @@
+VIDEO & TEMPORAL MULTIMODAL ML PIPELINE GUIDE
+
+1. INGESTION & DATA QUALITY
+- Probe container metadata with ffprobe first: codec, duration, width/height, r_frame_rate vs avg_frame_rate (detect Variable Frame Rate / VFR), bitrate, pixel format, and audio-track presence.
+- Never decode entire raw video archives into RAM. Stream or decode sparse clips on demand using decord, PyAV, or torchvision.io.
+- Normalize VFR videos to constant frame rate (CFR) when temporal spacing matters (action recognition, lip sync, optical flow).
+- Group clips by source video, camera, or actor in train/val/test splits to prevent frame leakage.
+
+2. FRAME SAMPLING & AUGMENTATION
+- Uniform sparse sampling (e.g., 8–16 frames per clip) works well for action classification with VideoMAE / TimeSformer.
+- Sliding temporal windows with overlap are required for untrimmed event localization or streaming inference.
+- Spatial-temporal augmentations: consistent random crop/horizontal flip across all frames in a clip, mild color jitter, temporal jitter, and random frame dropout.
+- For multimodal tasks, synchronize audio segments (log-Mel windows) with corresponding video clip timestamps.
+
+3. MODEL SELECTION & TRANSFER LEARNING
+- Video Classification / Action Recognition: Pretrained VideoMAE, TimeSformer, SlowFast, or X3D fine-tuned with mixed precision (torch.amp) and gradient accumulation.
+- Object Detection & Tracking: YOLO family + ByteTrack / BoT-SORT for multi-object tracking across frames.
+- Lightweight Baseline: Sample keyframe features with a frozen CLIP/SigLIP/ConvNeXt encoder and train a temporal pooling or Transformer head.
+- Export heads/detectors to ONNX / TensorRT for production throughput.
+
+4. EVALUATION & DIAGNOSTICS
+- Action recognition: Top-1/Top-5 accuracy, Macro-F1, confusion matrix, and performance stratified by clip duration and FPS.
+- Detection/tracking: mAP@50, mAP@50-95, IDF1, MOTA, and ID switches.
+- Visually inspect failure clips (motion blur, occlusion, low light, camera cuts, missing audio track) via sampled keyframe contact sheets.

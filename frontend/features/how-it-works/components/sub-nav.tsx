@@ -3,19 +3,14 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { Button } from "@/components/shadcn-ui/button";
 import { useScroll } from "@/hooks/use-scroll";
 import { cn } from "@/lib/utils";
 
 const SECTION_LINKS = [
-  { id: "rag", label: "RAG Pipeline", href: "#rag" },
-  {
-    id: "query-generation",
-    label: "Query & Generation",
-    href: "#query-generation",
-  },
-  { id: "storage", label: "Data Storage", href: "#storage" },
-  { id: "decisions", label: "Pros & Cons", href: "#decisions" },
+  { id: "rag", label: "RAG", href: "#rag" },
+  { id: "query-generation", label: "Pipeline", href: "#query-generation" },
+  { id: "storage", label: "Storage", href: "#storage" },
+  { id: "decisions", label: "Trade-offs", href: "#decisions" },
 ] as const;
 
 export function HowItWorksSubNav() {
@@ -45,32 +40,30 @@ export function HowItWorksSubNav() {
   }, []);
 
   return (
-    <div
-      className={cn(
-        "sticky top-14 z-40 mx-auto w-full px-2 pt-2 transition-all ease-out sm:px-4 md:top-[58px] md:w-fit md:max-w-3xl md:px-0 md:pt-2.5",
-      )}
-    >
+    <div className="sticky top-14 z-40 mx-auto w-fit max-w-full px-3 pt-2.5 md:top-[58px]">
       <nav
         aria-label="How it works sections"
         className={cn(
-          "flex w-full items-center gap-1 overflow-x-auto rounded-md border border-border/80 bg-background/95 p-1 backdrop-blur-sm transition-all ease-out supports-backdrop-filter:bg-background/50 md:w-fit md:justify-center",
-          scrolled ? "border-border shadow" : "shadow-2xs",
+          "inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-[var(--stage-border-strong)] bg-[var(--stage-card)]/90 p-1 backdrop-blur-md transition-shadow duration-200",
+          scrolled ? "shadow-[var(--stage-shadow)]" : "shadow-none",
         )}
       >
         {SECTION_LINKS.map((link) => {
           const isActive = activeId === link.id;
           return (
-            <Button
+            <Link
               key={link.id}
-              size="sm"
-              variant={isActive ? "default" : "ghost"}
-              nativeButton={false}
-              className="shrink-0"
+              href={link.href}
               onClick={() => setActiveId(link.id)}
-              render={<Link href={link.href} />}
+              className={cn(
+                "shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200",
+                isActive
+                  ? "bg-primary text-primary-foreground"
+                  : "text-[var(--stage-muted)] hover:bg-[var(--stage-card-muted)] hover:text-[var(--stage-fg)]",
+              )}
             >
               {link.label}
-            </Button>
+            </Link>
           );
         })}
       </nav>

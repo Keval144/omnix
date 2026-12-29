@@ -37,7 +37,7 @@ export default async function AdminReplaysPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[640px] text-left text-xs">
                 <thead className="border-b text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <th className="pb-2 pr-3 font-medium">User</th>

@@ -545,3 +545,70 @@ def fallback_detect_notebook_preference(prompt: str) -> tuple[str | None, bool]:
     ):
         return None, True
     return None, False
+
+
+def execute_query_assets_tool(
+    assets: list[dict[str, Any]],
+    *,
+    operation: str = "summary",
+    label: str | None = None,
+    flag: str | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Run deterministic counts/filters over non-tabular dataset manifests (image/audio/video/array)."""
+    filtered = assets
+    if label:
+        target = label.strip().lower()
+        filtered = [a for a in filtered if str(a.get("label") or "").lower() == target]
+    if flag:
+        target_flag = flag.strip().lower()
+        filtered = [a for a in filtered if target_flag in [str(f).lower() for f in a.get("flags", [])]]
+
+    if operation == "count":
+        return {"total_assets": len(assets), "matched_assets": len(filtered), "label": label, "flag": flag}
+
+    if operation == "label_counts":
+        counts: dict[str, int] = {}
+        for item in filtered:
+            lbl = str(item.get("label") or "unlabeled")
+            counts[lbl] = counts.get(lbl, 0) + 1
+        return {
+            "total_assets": len(assets),
+            "matched_assets": len(filtered),
+            "labels": dict(sorted(counts.items(), key=lambda x: -x[1])[:50]),
+        }
+
+    if operation == "flags":
+        flag_counts: dict[str, int] = {}
+        for item in filtered:
+            for fl in item.get("flags", []):
+                key = str(fl)
+                flag_counts[key] = flag_counts.get(key, 0) + 1
+        return {"total_assets": len(assets), "matched_assets": len(filtered), "flags": flag_counts}
+
+    if operation == "sample":
+        safe_limit = max(1, min(int(limit), 25))
+        return {
+            "total_assets": len(assets),
+            "matched_assets": len(filtered),
+            "sample": filtered[:safe_limit],
+        }
+
+    # Default summary
+    labels: dict[str, int] = {}
+    flag_counts: dict[str, int] = {}
+    total_bytes = 0
+    for item in filtered:
+        lbl = str(item.get("label") or "unlabeled")
+        labels[lbl] = labels.get(lbl, 0) + 1
+        total_bytes += int(item.get("size_bytes") or 0)
+        for fl in item.get("flags", []):
+            key = str(fl)
+            flag_counts[key] = flag_counts.get(key, 0) + 1
+    return {
+        "total_assets": len(assets),
+        "matched_assets": len(filtered),
+        "total_size_mb": round(total_bytes / (1024 * 1024), 2),
+        "labels": dict(sorted(labels.items(), key=lambda x: -x[1])[:20]),
+        "flags": flag_counts,
+    }

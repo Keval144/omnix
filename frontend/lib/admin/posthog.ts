@@ -10,6 +10,19 @@ interface CacheEntry<T> {
 }
 
 const cache = new Map<string, CacheEntry<unknown>>();
+const inFlight = new Map<string, Promise<unknown[][]>>();
+
+function stripQuotes(raw: string | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
 
 function getCached<T>(key: string): T | null {
   const entry = cache.get(key);
@@ -30,24 +43,67 @@ function setCached<T>(key: string, value: T, ttlMs = CACHE_TTL_MS) {
 }
 
 export function getPostHogAdminConfig() {
-  const apiKey = process.env.POSTHOG_PERSONAL_API_KEY?.trim() || "";
-  const projectId = process.env.POSTHOG_PROJECT_ID?.trim() || "";
+  const apiKey = stripQuotes(process.env.POSTHOG_PERSONAL_API_KEY);
+  const projectId = stripQuotes(process.env.POSTHOG_PROJECT_ID);
   const rawHost =
-    process.env.POSTHOG_API_HOST?.trim() ||
-    process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() ||
+    stripQuotes(process.env.POSTHOG_API_HOST) ||
+    stripQuotes(process.env.NEXT_PUBLIC_POSTHOG_HOST) ||
     "https://us.posthog.com";
-  // Map ingestion hosts (us.i.posthog.com / eu.i.posthog.com) to API hosts automatically.
+  // Map ingestion / legacy hosts to PostHog API hosts automatically.
   const host = rawHost
     .replace(/\/$/, "")
     .replace("://us.i.posthog.com", "://us.posthog.com")
-    .replace("://eu.i.posthog.com", "://eu.posthog.com");
+    .replace("://eu.i.posthog.com", "://eu.posthog.com")
+    .replace("://app.posthog.com", "://us.posthog.com");
+
+  let configError: string | undefined;
+  if (apiKey.startsWith("phc_")) {
+    configError =
+      "POSTHOG_PERSONAL_API_KEY is set to a public ingestion key (phc_...), not a personal API key (phx_...). Create a personal API key in PostHog Settings -> Personal API keys with query:read, session_recording:read, and person:read scopes.";
+  } else if (apiKey && !projectId) {
+    configError =
+      "POSTHOG_PROJECT_ID is missing. Set it to your numeric PostHog Project ID (Settings -> Project).";
+  } else if (projectId && !/^\d+$/.test(projectId)) {
+    configError =
+      "POSTHOG_PROJECT_ID must be numeric only (found non-digit characters). Check Settings -> Project in PostHog.";
+  }
 
   return {
-    configured: Boolean(apiKey && projectId && /^\d+$/.test(projectId)),
+    configured: Boolean(
+      apiKey && !apiKey.startsWith("phc_") && /^\d+$/.test(projectId),
+    ),
+    configError,
     apiKey,
     projectId,
     host,
   };
+}
+
+async function parsePostHogError(
+  res: Response,
+  label: string,
+): Promise<string> {
+  let detail = "";
+  try {
+    const body = (await res.json()) as {
+      detail?: unknown;
+      code?: unknown;
+      type?: unknown;
+    };
+    if (typeof body.detail === "string" && body.detail.trim()) {
+      detail = body.detail.trim().slice(0, 180);
+    }
+  } catch {
+    // Ignore non-JSON error bodies
+  }
+  const suffix = detail ? `: ${detail}` : "";
+  if (res.status === 401) {
+    return `${label} failed (401 Unauthorized)${suffix}. Verify POSTHOG_PERSONAL_API_KEY is an active phx_ personal API key for this region/project with query:read, session_recording:read, and person:read scopes.`;
+  }
+  if (res.status === 403) {
+    return `${label} failed (403 Forbidden)${suffix}. Check that your personal API key has access to this project and the required read scopes.`;
+  }
+  return `${label} failed (${res.status})${suffix}`;
 }
 
 function escapeHogQLString(value: string): string {
@@ -60,38 +116,58 @@ async function runHogQL(
 ): Promise<unknown[][]> {
   const cfg = getPostHogAdminConfig();
   if (!cfg.configured) {
-    throw new Error("PostHog admin credentials are not configured");
+    throw new Error(
+      cfg.configError ?? "PostHog admin credentials are not configured",
+    );
   }
   if (cacheKey) {
     const hit = getCached<unknown[][]>(cacheKey);
     if (hit) return hit;
+    const pending = inFlight.get(cacheKey);
+    if (pending) return pending;
   }
 
-  const res = await fetch(`${cfg.host}/api/projects/${cfg.projectId}/query/`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${cfg.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      query: {
-        kind: "HogQLQuery",
-        query,
+  const exec = (async () => {
+    const res = await fetch(
+      `${cfg.host}/api/projects/${cfg.projectId}/query/`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cfg.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          query: {
+            kind: "HogQLQuery",
+            query,
+          },
+        }),
+        cache: "no-store",
       },
-    }),
-    cache: "no-store",
-  });
+    );
 
-  if (!res.ok) {
-    throw new Error(`PostHog query failed (${res.status})`);
-  }
+    if (!res.ok) {
+      throw new Error(await parsePostHogError(res, "PostHog query"));
+    }
 
-  const data = (await res.json()) as { results?: unknown[][] };
-  const rows = Array.isArray(data.results) ? data.results : [];
+    const data = (await res.json()) as { results?: unknown[][] };
+    const rows = Array.isArray(data.results) ? data.results : [];
+    if (cacheKey) {
+      setCached(cacheKey, rows);
+    }
+    return rows;
+  })();
+
   if (cacheKey) {
-    setCached(cacheKey, rows);
+    inFlight.set(cacheKey, exec);
   }
-  return rows;
+  try {
+    return await exec;
+  } finally {
+    if (cacheKey) {
+      inFlight.delete(cacheKey);
+    }
+  }
 }
 
 export interface PostHogAnalyticsResult {
@@ -104,7 +180,7 @@ export interface PostHogAnalyticsResult {
     sessions: number;
     exceptions: number;
   };
-  countries: Array<{ country: string; users: number }>;
+  countries: Array<{ country: string; countryCode?: string; users: number }>;
   cities: Array<{ city: string; country: string; users: number }>;
   devices: Array<{ device: string; users: number }>;
   browsers: Array<{ browser: string; users: number }>;
@@ -133,6 +209,7 @@ export async function getPostHogAnalytics(
   if (!cfg.configured) {
     return {
       configured: false,
+      error: cfg.configError,
       days,
       kpis: { activeUsers: 0, pageviews: 0, sessions: 0, exceptions: 0 },
       countries: [],
@@ -172,12 +249,15 @@ export async function getPostHogAnalytics(
         `ph:kpi:${days}`,
       ),
       runHogQL(
-        `SELECT coalesce(nullIf(properties.$geoip_country_name, ''), 'Unknown') AS country, count(DISTINCT distinct_id) AS users
+        `SELECT
+          coalesce(nullIf(properties.$geoip_country_name, ''), 'Unknown') AS country,
+          coalesce(nullIf(properties.$geoip_country_code, ''), '') AS country_code,
+          count(DISTINCT distinct_id) AS users
         FROM events
         WHERE ${windowSql}
-        GROUP BY country
+        GROUP BY country, country_code
         ORDER BY users DESC
-        LIMIT 12`,
+        LIMIT 100`,
         `ph:countries:${days}`,
       ),
       runHogQL(
@@ -263,7 +343,11 @@ export async function getPostHogAnalytics(
       },
       countries: countryRows.map((r) => ({
         country: String(r[0]),
-        users: Number(r[1] ?? 0),
+        countryCode:
+          typeof r[1] === "string" && r[1].trim()
+            ? r[1].trim().toUpperCase()
+            : undefined,
+        users: Number(r[2] ?? 0),
       })),
       cities: cityRows.map((r) => ({
         city: String(r[0]),
@@ -332,7 +416,7 @@ export async function getPostHogExceptions(daysInput = 30): Promise<{
   const days = [1, 7, 30, 90].includes(daysInput) ? daysInput : 30;
   const cfg = getPostHogAdminConfig();
   if (!cfg.configured) {
-    return { configured: false, exceptions: [] };
+    return { configured: false, error: cfg.configError, exceptions: [] };
   }
 
   try {
@@ -491,7 +575,7 @@ export async function getPostHogRecordings(options?: {
 }> {
   const cfg = getPostHogAdminConfig();
   if (!cfg.configured) {
-    return { configured: false, recordings: [] };
+    return { configured: false, error: cfg.configError, recordings: [] };
   }
 
   const limit = Math.min(50, Math.max(5, options?.limit ?? 25));
@@ -514,7 +598,9 @@ export async function getPostHogRecordings(options?: {
     );
 
     if (!res.ok) {
-      throw new Error(`PostHog recordings request failed (${res.status})`);
+      throw new Error(
+        await parsePostHogError(res, "PostHog recordings request"),
+      );
     }
 
     const data = (await res.json()) as {

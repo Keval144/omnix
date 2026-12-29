@@ -46,6 +46,7 @@ import { trackEvent } from "@/lib/analytics";
 import {
   type DatasetSummaryResponse,
   downloadDatasetBlob,
+  exportNotebookColab,
   exportNotebookPython,
   getDatasetEda,
   getNotebookDetail,
@@ -856,16 +857,31 @@ export function NotebookViewer({
 
   const handleOpenInColab = async () => {
     if (!detail) return;
-    await handleDownloadActive();
-    trackEvent("notebook_opened_colab", { version: detail.version });
-    window.open(
-      "https://colab.research.google.com/#create=true",
-      "_blank",
-      "noopener,noreferrer",
-    );
-    toast.success(
-      "Notebook downloaded — upload it in Google Colab (File → Upload notebook).",
-    );
+    setIsDownloading(true);
+    try {
+      const blob = await exportNotebookColab(detail.notebook_id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `notebook_v${detail.version}_colab_gpu.ipynb`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      trackEvent("notebook_opened_colab", { version: detail.version });
+      window.open(
+        "https://colab.research.google.com/#create=true",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      toast.success(
+        "GPU-ready notebook downloaded (T4 + dataset cell included) — upload it in Google Colab.",
+      );
+    } catch (error) {
+      handleApiError(error, "Failed to export Colab GPU notebook");
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
   const handleDownloadActive = async () => {

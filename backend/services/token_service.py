@@ -1,10 +1,13 @@
 import logging
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config import get_settings
 from models.token import TokenRequestType, TokenUsageLog, UserProjectToken
 
 logger = logging.getLogger(__name__)
@@ -91,3 +94,29 @@ class TokenService:
     async def get_all_user_tokens(self, user_id: str) -> list[UserProjectToken]:
         stmt = select(UserProjectToken).where(UserProjectToken.user_id == user_id)
         return list((await self.session.scalars(stmt)).all())
+
+    async def get_user_daily_tokens(self, user_id: str, window_hours: int = 24) -> int:
+        cutoff = datetime.now(UTC) - timedelta(hours=window_hours)
+        stmt = select(func.coalesce(func.sum(TokenUsageLog.tokens_used), 0)).where(
+            TokenUsageLog.user_id == user_id,
+            TokenUsageLog.created_at >= cutoff,
+        )
+        return int(await self.session.scalar(stmt) or 0)
+
+    async def is_daily_quota_exceeded(self, user_id: str, quota: int) -> bool:
+        if quota <= 0:
+            return False
+        used = await self.get_user_daily_tokens(user_id)
+        return used >= quota
+
+
+async def enforce_daily_token_quota(session: AsyncSession, user_id: str) -> None:
+    """Raise HTTP 429 when DAILY_TOKEN_QUOTA_PER_USER is enabled and exceeded."""
+    quota = get_settings().daily_token_quota_per_user
+    if quota <= 0:
+        return
+    if await TokenService(session).is_daily_quota_exceeded(user_id, quota):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Daily token quota exceeded. Please try again tomorrow.",
+        )

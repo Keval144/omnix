@@ -90,11 +90,12 @@ export function RecentChatsCard({
   ];
 
   return (
-    <Card className="lg:col-span-3">
+    <Card className="flex h-full flex-col rounded-2xl border-border/80 bg-card transition-colors hover:border-primary/40 lg:col-span-3">
       <CardHeader className="space-y-3">
         <div>
-          <CardTitle className="flex items-center gap-2">
-            <MessageSquare className="h-5 w-5" /> Recent Projects
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">
+            <MessageSquare className="h-4 w-4 shrink-0 text-primary" />
+            <span>Recent Projects</span>
           </CardTitle>
           <CardDescription>
             {projects.length}/{MAX_CHATS} workspace slots used
@@ -104,7 +105,7 @@ export function RecentChatsCard({
         {projects.length > 0 && (
           <div className="space-y-2.5">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-primary/80" />
               <Input
                 value={searchQuery}
                 onChange={(e) => {
@@ -141,18 +142,20 @@ export function RecentChatsCard({
           </div>
         )}
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-1 flex-col">
         {isLoading ? (
           <LoadingSpinner />
         ) : projects.length === 0 ? (
           <EmptyState
             icon={MessageSquare}
+            iconClassName="h-8 w-8 text-primary/70"
             title="No chats yet"
             description="Create your first project!"
           />
         ) : filteredProjects.length === 0 ? (
           <EmptyState
             icon={Search}
+            iconClassName="h-8 w-8 text-primary/70"
             title="No matching projects"
             description="Try a different search term or status filter."
           />

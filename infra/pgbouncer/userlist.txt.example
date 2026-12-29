@@ -1,0 +1,3 @@
+# Replace with your actual SCRAM-SHA-256 verifier hash or generate via:
+# psql -Atq -U postgres -d postgres -c "SELECT usename, passwd FROM pg_shadow WHERE usename = 'omnix';"
+"omnix" "SCRAM-SHA-256$4096:replace-with-salt$replace-with-stored-key:replace-with-server-key"

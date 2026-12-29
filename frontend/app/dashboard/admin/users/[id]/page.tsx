@@ -34,7 +34,7 @@ export default async function AdminUserDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requireAdminPage();
+  const admin = await requireAdminPage();
   const { id } = await params;
 
   const [detail, posthog, recordingsRes] = await Promise.all([
@@ -60,7 +60,7 @@ export default async function AdminUserDetailPage({
           Back to Users
         </Link>
 
-        <div className="flex flex-col gap-4 rounded-xl border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div className="flex items-center gap-3.5">
             <Avatar className="h-12 w-12 rounded-xl">
               <AvatarImage src={user.image ?? undefined} />
@@ -73,6 +73,11 @@ export default async function AdminUserDetailPage({
                 <h1 className="truncate text-xl font-semibold">
                   {user.name || "Unnamed"}
                 </h1>
+                {user.role === "superadmin" && (
+                  <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    Superadmin
+                  </span>
+                )}
                 {user.role === "admin" && (
                   <span className="rounded border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
                     Admin
@@ -91,7 +96,7 @@ export default async function AdminUserDetailPage({
               <p className="truncate text-sm text-muted-foreground">
                 {user.email}
               </p>
-              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+              <p className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
                 ID: {user.id} · Joined {formatRelativeDate(user.createdAt)} ·
                 Auth:{" "}
                 {(user.providers.length > 0 ? user.providers : ["email"]).join(
@@ -113,12 +118,14 @@ export default async function AdminUserDetailPage({
             userId={user.id}
             userEmail={user.email}
             isBanned={user.banned}
-            isTargetAdmin={user.role === "admin"}
+            targetRole={user.role}
+            currentAdminId={admin.id}
+            currentAdminIsSuperAdmin={admin.isSuperAdmin}
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <AdminKpiCard
           label="Tokens (24h)"
           value={formatNumber(user.tokens24h)}

@@ -1,100 +1,189 @@
-# Omnix Roadmap — Features, UI/UX, Mobile & Infrastructure
+# Omnix Roadmap — Product, Performance, UI/UX & 1M-Request Architecture
 
-> Rebuilt from scratch against the live codebase. Interactive version with filters, charts, mobile checklist, and persistent checkboxes: [roadmap.html](roadmap.html).
-
----
-
-## 1. Verified Codebase Snapshot
-
-| Layer | Current State |
-| --- | --- |
-| **Frontend** | Next.js `16.5.3` (App Router, Turbopack), React `19.2.3`, TypeScript 5, Tailwind CSS 4, Biome `2.2.0`, `@base-ui/react` + shadcn v4, SWR |
-| **Backend** | FastAPI `0.168.5`, Uvicorn `0.58.0`, SQLAlchemy `2.1.10` (async), Alembic `1.20.1`, Starlette `GZipMiddleware` (SSE-safe) |
-| **AI & RAG** | OpenAI-compatible async client (`gemini-3.8-flash` default, `gemini-3.5-flash-lite` chat model, fallback list), 18 curated ML guides (BM25 default, optional `pgvector`) |
-| **Execution** | Browser-side **Pyodide `v0.27.4`** WASM (`frontend/lib/pyodide/runner.ts`) with dataset FS mounting, charts, DataFrame/Series tables (`stdout-renderer.tsx`), and AI self-heal. Server-side sandbox defaults to `disabled` (`e2b` / opt-in `subprocess`). |
-| **Chat Workspace Size** | **9,949 lines** across 18 files in `frontend/features/chat/components/` — largest: `dataset-spreadsheet.tsx` (1,547), `notebook-viewer.tsx` (1,535), `chat-page-view.tsx` (984), `eda-view.tsx` (747), `chat-input.tsx` (696). |
-| **Real Open Debt** | No `100dvh` / `safe-area-inset` handling in main chat components; `frontend/drizzle/schema.ts` still mirrors 5 Alembic-owned tables (`projects`, `datasets`, `notebooks`, `chat_sessions`, `chat_messages`); `backend/alembic/env.py` lacks `include_object` filter; no automated mobile/E2E or `axe-core` suite. |
+This document replaces all previous roadmaps (`roadmap.md`, `roadmap.html`, `new-roadmap.md`). Every item is grounded in the current Omnix monorepo (Next.js 16 + React 19 + Better-auth + Drizzle, FastAPI + SQLAlchemy 2.0 + DuckDB/Parquet + Alembic + Redis + S3 + Pyodide `v0.27.4`).
 
 ---
 
-## 2. Prioritization Principles
+## 1. Features to Integrate (High Leverage)
 
-- **Impact (I), Differentiation (D), Effort (E)** scored `1–5` (lower effort = faster ship).
-- **Mobile-first ergonomics** — every workspace tab (Chat, Data, EDA, Notebook) must feel intentional on `360px–390px` phones and `768px` tablets, not squeezed desktop chrome.
-- **$0-first economics** — prefer browser compute (`Pyodide`, `IndexedDB`, `localStorage`) before adding paid backend compute or third-party services.
+### P0 — Core Workspace & Reliability
+- **Real-time Dataset Quality & Drift Checks:** Surface missing-value % spikes, constant columns, high-cardinality IDs, and target leakage warnings inside the EDA view right after profiling finishes.
+- **Persistent Notebook Version Diffs:** Side-by-side cell diff when regenerating or AI-healing a `.ipynb` notebook, with one-click rollback to any prior version.
+- **One-Click Shareable Report Export:** Export the EDA summary + key charts as a standalone self-contained HTML or PDF report alongside existing `/share/[token]` links.
+- **Automated Token Quota & Hard Limits per User/Plan:** Enforce daily/monthly hard caps in FastAPI (`token_service.py`) before calling the LLM instead of only alerting after spikes in the admin console.
 
----
+### P1 — Data Science & AI Depth
+- **Multi-Dataset Joins & Feature Engineering:** Allow linking a second CSV/XLSX in a project and running DuckDB SQL joins directly from chat tool calls.
+- **Async Background Training Jobs:** Offload heavy `scikit-learn` baselines/hyperparameter sweeps to a dedicated worker queue (E2B Firecracker or ARQ/Celery worker) with live SSE progress instead of blocking browser Pyodide memory.
+- **Model Comparison Leaderboard:** Track CV metrics (RMSE, F1, ROC-AUC, latency) across generated notebooks inside each project.
+- **Semantic Hybrid RAG (`pgvector` + BM25):** Fuse the existing 18-file BM25 index with `pgvector` embeddings for domain-specific user dataset notes and saved recipes.
+- **Scheduled Admin Digest & Anomaly Webhooks:** Cron-triggered Discord/email summary of signups, cost burn rate, error spikes, and top 5 token consumers.
 
-## 3. Master Backlog (24 Items Across 4 Waves)
-
-### Wave 1 — Mobile Responsiveness & Core UI/UX Polish
-
-| ID | Item | Pillar | I | D | E | Cost | Target Area & Outcome |
-| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
-| **M01** | **Dynamic Viewport (`dvh`), Safe Areas & Keyboard Handling** | Mobile | 5 | 3 | 1 | $0 | Replace rigid heights with `dvh` + `env(safe-area-inset-*)` in `chat-page-view.tsx`, `chat-input.tsx`, and sheets so iOS/Android virtual keyboards never clip the composer. |
-| **M02** | **Mobile Workspace Bottom Tab Bar & Compact Header** | Mobile | 5 | 4 | 2 | $0 | Swap the cramped top `overflow-x-auto` switcher on `< md` for a sticky bottom thumb-zone tab bar (Chat / Data / EDA / Notebook) with `>= 44px` tap targets. |
-| **M03** | **Bottom-Sheet Filter & Inspector Drawers on Mobile** | Mobile | 5 | 4 | 2 | $0 | Convert `column-filter-popover.tsx`, `dataset-inspector.tsx`, and `generate-notebook-dialog.tsx` into slide-up `Sheet` drawers on narrow viewports. |
-| **M04** | **Touch-Friendly Spreadsheet & Scroll Affordances** | Mobile | 4 | 3 | 2 | $0 | Pin row index/primary column cleanly, add subtle left/right scroll shadows, prevent horizontal body leak, and widen touch targets for sort/filter controls in `dataset-spreadsheet.tsx`. |
-| **M05** | **Mobile Notebook Viewer & Rich Output Polish** | Mobile | 4 | 3 | 2 | $0 | Collapse secondary notebook actions into an overflow menu, tighten cell chrome on `< md`, and make charts/tables in `stdout-renderer.tsx` pinch/scroll cleanly. |
-| **M06** | **Project Sidebar, Dashboard, Gallery & Share Mobile Pass** | Mobile | 4 | 3 | 1 | $0 | Standardize spacing, truncation, touch-accessible rename/delete menus (no hover-only dead ends on touch), and responsive grids across `/dashboard`, `/gallery`, and `/share/[token]`. |
-
-### Wave 2 — High-Leverage AI, Chat & Data UX
-
-| ID | Item | Pillar | I | D | E | Cost | Target Area & Outcome |
-| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
-| **F01** | **Ask AI → Deterministic Filter Chips** | Data UX | 5 | 5 | 2 | $0 | Turn plain-English requests (*"show rows where age > 65 and target is missing"*) into visible, reversible `columnFilters` chips in `dataset-spreadsheet.tsx`. |
-| **F02** | **Slash Commands & `@column` Mentions in Composer** | Chat UX | 5 | 5 | 2 | $0 | Add `/eda`, `/leakage`, `/features`, `/notebook`, and `@column_name` autocomplete in `chat-input.tsx` grounded in the active dataset schema. |
-| **F03** | **Dataset Edit History, Undo/Redo & Original Revert** | Data UX | 5 | 4 | 2 | $0 | Full undo/redo stack for cell edits and row changes plus a one-click revert to the original uploaded CSV/XLSX. |
-| **F04** | **Chat Prompt Editing, Regenerate & Branching** | Chat UX | 5 | 4 | 2 | $0 | Edit the last user prompt, regenerate alternatives, and fork a conversation branch to test competing ML hypotheses. |
-| **F05** | **Before / After Cleaning Diff Report** | Data UX | 4 | 4 | 2 | $0 | Extend `diff-view.tsx` to compare missingness, row counts, and distributions before vs. after cleaning steps. |
-| **F06** | **Keyboard Shortcuts & Command Palette Workspace Actions** | UI/UX | 3 | 3 | 1 | $0 | Add `Cmd/Ctrl+K` actions for switching tabs, opening filters, running cells, downloading `.ipynb`/`.py`, and toggling theme. |
-
-### Wave 3 — ML Depth, Notebooks & Guided Learning
-
-| ID | Item | Pillar | I | D | E | Cost | Target Area & Outcome |
-| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
-| **L01** | **Target Leakage & Bias Detective** | Core ML | 5 | 5 | 2 | $0 | Flag near-perfect target correlations, duplicate IDs, temporal lookahead, and subgroup skew inside `eda-view.tsx`. |
-| **L02** | **Visual Model Arena (Side-by-Side Comparison)** | Core ML | 5 | 5 | 3 | $0 | Run 2–4 models (LogReg, RF, Gradient Boosting, SVM) in Pyodide and render a ranked leaderboard, ROC/PR curves, and confusion matrices. |
-| **L03** | **Notebook Cell Insert, Delete & Drag-Reorder** | Notebook | 4 | 3 | 2 | $0 | Turn `notebook-viewer.tsx` into a lightweight editor with markdown/code cell creation, reordering, and live autosave. |
-| **L04** | **Interactive Chart Builder (No-Code EDA Plots)** | Data UX | 5 | 4 | 3 | $0 | Pick X, Y, Hue, and Chart Type (Histogram, Box, Scatter, Bar, Heatmap) with one-click copy/export to Python. |
-| **L05** | **"What If?" Feature Simulator** | Core ML | 5 | 5 | 3 | $0 | Sliders and dropdowns for top features running live inference on the trained Pyodide model. |
-| **L06** | **Inline ML Glossary & Formula Peeks** | Learning | 4 | 4 | 2 | $0 | Hover/tap terms (`ROC-AUC`, `SHAP`, `Data Leakage`, `Regularization`) inside Chat & EDA for concise intuition and mini formulas. |
-
-### Wave 4 — Performance, Maintainability, Infra & Growth
-
-| ID | Item | Pillar | I | D | E | Cost | Target Area & Outcome |
-| --- | --- | --- | :-: | :-: | :-: | :-: | --- |
-| **I01** | **Persistent Pyodide Runtime & Dataset Cache (IndexedDB)** | Perf | 5 | 4 | 2 | $0 | Cache Pyodide runtime, wheels (`seaborn`, `scipy`, `joblib`), and mounted datasets so repeat runs feel instant. |
-| **I02** | **Decompose Large Chat Components** | DX | 4 | 2 | 2 | $0 | Split `dataset-spreadsheet.tsx` (1,547 lines) and `notebook-viewer.tsx` (1,535 lines) into focused sub-modules (toolbar, cells, modals, hooks) for faster reviews and fewer regressions. |
-| **I03** | **Clean Up Dual-ORM Schema Boundaries** | Infra | 4 | 2 | 1 | $0 | Remove mirrored Alembic-owned table definitions from `frontend/drizzle/schema.ts` and add an `include_object` filter in `backend/alembic/env.py` so `check_schema_ownership.py --strict` passes with zero warnings. |
-| **I04** | **Playwright E2E + Mobile Viewport + `axe-core` Checks** | QA | 5 | 3 | 2 | $0 | Automate smoke flows on desktop (`1440×900`) and mobile (`390×844`): auth, upload/sample, filters, EDA, Pyodide cell run, and accessibility contrast/labels. |
-| **I05** | **Cloudflare R2 Direct Uploads + Lifecycle Rules** | Infra | 5 | 3 | 2 | $0–low | Zero egress costs for CSV/XLSX/notebook downloads and automatic cleanup of orphaned temp uploads. |
-| **I06** | **Embeddable Public Widgets & BYOK Model Selector** | Growth | 4 | 5 | 3 | $0 | Chromeless `/embed/[token]` iframe mode for Notion/READMEs/courses, plus optional Bring-Your-Own-Key model selector in the composer. |
+### P2 — Collaboration & Growth
+- **Team Workspaces & RBAC:** Move from single-owner `projects.user_id` scoping to `workspaces` + `workspace_members` (`owner`, `editor`, `viewer`) while keeping strict row-level ownership checks.
+- **Inline Comments on Shared Notebooks/EDA:** Threaded annotations on `/share/[token]` for reviewers.
+- **Public Template Gallery:** Curated starter projects (churn, forecasting, NLP, tabular regression) that clone in 1 click without hitting LLM quotas.
 
 ---
 
-## 4. Mobile Responsiveness Acceptance Matrix
+## 2. Features & Code to Remove / Simplify
 
-| Viewport | Device Class | Must Pass |
+| Target | Why Remove or Simplify | Impact |
 | --- | --- | --- |
-| `360×800` | Compact Android | Zero horizontal page overflow; readable prose & code blocks; bottom tab bar reachable with thumb; modals fit cleanly without clipping. |
-| `390×844` | Modern iPhone | `dvh` + `safe-area-inset-bottom` respected; virtual keyboard keeps composer and send button visible; touch-accessible project rename/delete actions (no hover-only menus). |
-| `768×1024` | Tablet Portrait | Side-by-side layout collapses gracefully; filter & inspector sheets open smoothly; spreadsheet columns and notebook outputs scroll inside their own containers. |
-| `1024px+` | Desktop / Laptop | Full multi-panel workspace with keyboard shortcuts, hover actions, and fast switching between Chat, Data, EDA, and Notebook. |
+| **Old roadmap files** (`roadmap.html`, `new-roadmap.md`) | Duplicated, drifted from the live repo. *(Removed.)* | Single source of truth in `docs/roadmap.md`. |
+| **`SmoothScroll` wrapper component** (`components/providers/smooth-scroll.tsx`) | Currently a no-op `<>{children}</>` fragment left over after replacing Lenis with CSS `scroll-behavior`. | Removes dead indirection once imports are dropped. |
+| **Subprocess execution mode** (`execution_service.py`) | Local-dev-only risk surface; Pyodide WASM covers browser execution and E2B handles isolated server execution. | Smaller security surface, fewer failure modes. |
+| **`@better-auth/cli` dev dependency** | Deprecated upstream (`1.4.21`); pulls in heavy transitive packages (`@prisma/client`, `better-sqlite3`, `msw`, `prebuild-install`, `core-js`) and triggers `ERR_PNPM_IGNORED_BUILDS`. Run via `npx`/`pnpm dlx` on demand instead. | Cleaner lockfile, faster CI installs, fewer deprecation warnings. |
+| **Redundant client-side PostHog + Vercel Analytics overlap** | Evaluate whether both `@vercel/analytics` + `@vercel/speed-insights` and `posthog-js` are needed on every route, or keep PostHog for product/replays and drop duplicate pageview tracking. | Lower client JS and fewer network beacons. |
+| **Large inline SVG map JSON bloat check** | `features/admin/data/world-paths.json` is imported statically into `WorldGeoMap`; consider lazy-loading via `dynamic()` so it only ships on `/dashboard/admin/analytics`. | Smaller initial JS bundle on other admin pages. |
+| **Duplicate `getAdminAuditLogs` uncached calls** | Ensure every read-heavy admin route uses `"use cache"` + `cacheTag` (now done for overview, users, tokens, and audit). | Fewer DB hits during admin browsing. |
 
 ---
 
-## 5. UI/UX Design Standards Across Waves
+## 3. pnpm & Dependency Hygiene
 
-- **Touch targets:** Minimum `44×44px` on interactive mobile controls; no tiny hover-only icon buttons.
-- **Loading & empty states:** Purpose-built skeletons and clear recovery CTAs for slow network, Pyodide warmup, and failed profiling states.
-- **Theme parity:** Every new table, chart, popover, and sheet must read cleanly in both light and dark mode using existing Tailwind/shadcn tokens.
-- **Motion discipline:** Respect `prefers-reduced-motion`; keep drawer, tab, and streaming transitions crisp and snappy.
+### Already Purged in This Pass
+Removed **6 unused packages** (**11 packages total** with transitive dependencies) and cleaned up stale markup:
+
+| Package | Section | Reason |
+| --- | --- | --- |
+| `lenis` | `dependencies` | Replaced by native CSS `scroll-behavior`; only a stale `data-lenis-prevent` attribute remained in `scroll-area.tsx` (also removed). |
+| `d3-geo` | `devDependencies` | Only used once to generate `world-paths.json`; zero runtime/build imports. |
+| `@types/d3-geo` | `devDependencies` | Types for removed `d3-geo`. |
+| `topojson-client` | `devDependencies` | Only used once to generate `world-paths.json`. |
+| `@types/topojson-client` | `devDependencies` | Types for removed `topojson-client`. |
+| `world-atlas` | `devDependencies` | Only referenced in a comment in `world-geo-map.tsx`. |
+
+### Ongoing Dependency Rules
+- Run `pnpm prune` and audit unused packages before every major release.
+- Replace `@better-auth/cli` with `pnpm dlx @better-auth/cli` when regenerating auth schemas (clears 5 deprecation warnings and `better-sqlite3` Node engine warnings).
+- Use `next/dynamic` for heavy route-only libraries (`rrweb-player`, `WorldGeoMap`, Pyodide loader) so they never enter shared layout chunks.
+- Pin Python `requirements.txt` and periodically check for unused packages (e.g., `aiosqlite` if tests move to testcontainers/PostgreSQL parity).
 
 ---
 
-## 6. Recommended Next 3 Moves
+## 4. Making API & Page Calls Faster
 
-1. **Ship M01 + M02 + M06:** Fix `dvh`/safe-area insets, add the mobile bottom tab bar, and eliminate hover-only actions on touch devices.
-2. **Ship M03 + M04 + M05:** Convert popovers/dialogs to mobile sheets and polish spreadsheet + notebook + `stdout-renderer.tsx` touch ergonomics.
-3. **Ship F01 + F02 + I03:** Add Ask AI → filter chips, `/slash` + `@column` composer autocomplete, and make `check_schema_ownership.py --strict` pass cleanly.
+### Frontend & Next.js 16
+- **Client Router Cache (`staleTimes`):** Already enabled (`dynamic: 30`, `static: 180` in `next.config.ts`) so revisiting pages serves instantaneously.
+- **Server Query Caching (`"use cache"`):** Keep `cacheTag` + `cacheLife({ stale: 30, revalidate: 60, expire: 300 })` on admin overview, users, tokens, and audit logs, with explicit `revalidateTag` on every mutation.
+- **Client In-Memory TTL Cache:** Keep short-TTL caches for visited table filter/sort/search queries (`users-table-client.tsx`) and SWR deduplication on user workspace routes.
+- **Code Split Heavy Admin Modules:** Dynamically import `WorldGeoMap` and `rrweb-player` with matching fast shimmer skeletons.
+- **Prefetch on Intent:** Keep hover/focus/touch prefetching for sidebar chats and extend to admin table "Inspect" links.
+
+### Backend (FastAPI + PostgreSQL + DuckDB + Redis)
+- **Single-Flight Coalescing:** Expand single-flight locks from `/rows` to `/summary`, `/eda`, and JWKS key fetches to prevent thundering herds.
+- **HTTP Keep-Alive & Connection Pooling:** Ensure `httpx.AsyncClient` for LLM calls and PostHog queries reuses a single persistent pooled client with tuned timeouts instead of opening new TLS connections.
+- **Read-Replica Routing:** Route read-only endpoints (`/projects` GET, `/datasets/*/summary`, `/eda`, `/rows`, `/chat/messages`, admin analytics) to `DATABASE_READ_URL`.
+- **Covering & Composite Indexes:**
+  - `token_usage_logs (user_id, created_at DESC)` and `(created_at DESC, request_type)`
+  - `admin_audit_logs (action, created_at DESC)`
+  - `chat_messages (session_id, created_at DESC)`
+  - `projects (user_id, updated_at DESC)`
+- **Precomputed Rollup Tables / Materialized Views:** Replace live `COUNT(*)` / `SUM(tokens_used)` full scans in admin overview with hourly rollups updated incrementally (or Redis counters flushed in batches).
+- **Cursor Pagination Everywhere:** Replace `OFFSET` pagination on `/api/admin/users`, audit logs, and chat history with keyset `(created_at, id)` cursors so page 500 is as fast as page 1.
+- **LLM Streaming & Time-to-First-Token (TTFT):**
+  - Keep `text/event-stream` excluded from GZip buffering.
+  - Trim RAG context aggressively (top-k reranked snippets, not whole guides).
+  - Route simple Q&A/formatting to `flash-lite` and reserve larger models for complex code generation/healing.
+  - Cache deterministic dataset summary & EDA narrative outputs by `(dataset_hash, schema_version)`.
+
+---
+
+## 5. UI / UX Improvements
+
+- **Fast, Consistent Shimmer Skeletons:** Maintain the `0.9s` GPU-composited `.skeleton-shimmer` across all `loading.tsx` routes and client table/card transitions, matching exact final grid geometry to eliminate CLS.
+- **Mobile-First Data Tables:** Follow the `UsersTableClient` pattern (stacked card layout on `< md`, full table on `md+`, horizontally scrollable filter pill bars) on remaining admin tables (`Tokens`, `Audit`, `Errors`, `Replays`) and dataset previews.
+- **Keyboard-First Navigation:** Expand `CommandPalette` with quick jumps to recent projects, admin pages, and common dataset actions (Export CSV, Generate Notebook, Toggle Theme).
+- **Optimistic UI Updates:** Apply optimistic mutations for project rename, cell edits, pin/archive, and user ban/unban with instant rollback + toast on error.
+- **Empty States & First-Run Guidance:** Replace generic empty messages with actionable buttons (e.g., "Load Titanic sample", "Connect PostHog env vars", "Copy migration command").
+- **Accessibility & Touch Targets:** Keep interactive controls at `>= 36–40px` on touch viewports, ensure `aria-label` on icon-only buttons, and maintain WCAG contrast in both light and dark themes.
+- **Inline Error Recovery:** Show targeted retry buttons with request IDs on failed API calls instead of full-page error states.
+
+---
+
+## 6. System Design for 1M+ Requests
+
+### Target Assumptions (Example Workload)
+- **1,000,000 requests/day** (~11.6 RPS avg, **~100–250 RPS peak** with 10–20× burst factor)
+- Or **1,000,000 requests/hour** (~278 RPS avg, **~1,500–3,000 RPS peak**)
+- Mix: ~65% cached reads/static/API metadata, ~20% dataset DuckDB queries & uploads, ~10% SSE AI chat/streaming, ~5% writes/admin/auth.
+
+### High-Level Architecture
+
+```mermaid
+flowchart LR
+    U["Users (Web / Mobile)"] --> CDN["Edge CDN + WAF\n(Static, /share, Rate Limit)"]
+    CDN --> FE["Next.js 16 Cluster\n(Autoscaled, SSR + RSC)"]
+    CDN --> GW["API Gateway / Load Balancer\n(TLS, Request ID, Rate Limit)"]
+
+    GW --> API["FastAPI Stateless Replicas\n(Autoscaled, Async, No State)"]
+    API --> REDIS["Redis Cluster\n(Sessions, JWKS, Rate Limits,\nHot EDA/Rows Cache, Single-Flight)"]
+    API --> PGB["PgBouncer\n(Transaction Pooling)"]
+    PGB --> PGW["PostgreSQL Primary\n(Writes)"]
+    PGB --> PGR["PostgreSQL Read Replicas\n(Reads & Admin Analytics)"]
+
+    API --> S3["Object Storage (S3/R2)\n(Parquet, CSV, .ipynb, Presigned URLs)"]
+    API --> Q["Job Queue\n(SQS / Redis Streams / Temporal)"]
+    Q --> W["Background Workers\n(Profiling, Parquet Convert,\nHourly Rollups, Email/Discord)"]
+    W --> S3
+    W --> PGW
+
+    API --> LLMGW["LLM Gateway\n(Semaphore, Circuit Breaker,\nFallbacks, Token Budget)"]
+    LLMGW --> LLM["LLM Providers"]
+    API --> SBX["Isolated Sandbox\n(E2B Firecracker MicroVMs)"]
+```
+
+### Scaling Pillars
+
+1. **Edge & Static Offload (Zero Origin Hit)**
+   - Serve static JS/CSS/fonts, landing page, `/how-it-works`, and public `/share/[token]` snapshots through CDN with `s-maxage` + `stale-while-revalidate`.
+   - Upload and download datasets/notebooks directly via **presigned S3/R2 URLs** so 50 MiB files never stream through FastAPI workers.
+
+2. **Horizontal Stateless Compute**
+   - Run multiple FastAPI replicas behind a load balancer with zero in-process state (move rate limits, SSE pub/sub, and caches to Redis).
+   - Keep `GET /ready` checking DB + Redis quickly for safe zero-downtime rolling deploys and autoscaling.
+   - Run separate **worker pods** for CPU-heavy dataset profiling, Excel→Parquet conversion, and rollup aggregation so API latency stays unaffected.
+
+3. **Database Protection (PgBouncer + Replicas + Partitioning)**
+   - Put **PgBouncer** in transaction-pooling mode in front of PostgreSQL so 50+ replicas don't exhaust `max_connections`.
+   - Send reads to **PostgreSQL Read Replicas** (`DATABASE_READ_URL`).
+   - **Time-partition** append-only high-volume tables (`token_usage_logs`, `admin_audit_logs`) by month and archive old partitions to S3 Parquet.
+   - Maintain **hourly rollup tables** for admin KPIs & charts so dashboard loads do tiny O(24) reads instead of scanning millions of rows.
+
+4. **Multi-Tier Caching**
+   - **L1 (Browser):** Next.js `staleTimes`, SWR, short-TTL in-memory query caches.
+   - **L2 (Edge/CDN):** Public pages, assets, immutable Parquet chunks.
+   - **L3 (Redis):** JWKS keys, user session flags (`banned`, `role`), hot project summaries, EDA JSON, single-flight locks, token-bucket rate limits.
+   - **L4 (Object Storage):** Immutable DuckDB/Parquet files and rendered notebook artifacts keyed by content hash.
+
+5. **Backpressure, Fault Isolation & Observability**
+   - **Global & Per-User Rate Limiting** at edge + Redis (separate buckets for auth, read APIs, DuckDB queries, and expensive LLM calls).
+   - **Circuit Breakers & Fallbacks** on LLM providers, PostHog API, and Discord webhooks so a slow third party never piles up connections.
+   - **Idempotency Keys** on notebook generation, uploads, and moderation actions to prevent duplicate work on client retries.
+   - **Observability:** Structured JSON logs with `request_id`, OpenTelemetry traces across Next.js → FastAPI → DB/Redis/LLM, p50/p95/p99 latency SLOs, and alerts on DB pool saturation, Redis memory, LLM error rate, and cost/hour.
+
+6. **Security at Scale**
+   - Strictly enforce `current_user.user_id` (or future `workspace_id`) scoping on every query.
+   - Never run untrusted code in API/worker hosts — always isolate in Pyodide WASM or E2B Firecracker microVMs.
+   - Keep Dual-ORM schema ownership enforced in CI via `python3 scripts/check_schema_ownership.py`.
+
+---
+
+## 7. Suggested Execution Order
+
+1. **Immediate (Done):** Remove stale roadmaps, purge 6 unused pnpm packages, ship fast shimmer skeletons, responsive admin layouts, mobile user cards, `staleTimes` caching, and cached audit logs.
+2. **Next Sprint (P0 Speed & Hygiene — Partially Done):**
+   - ✅ Replaced `@better-auth/cli` dev dep with `pnpm dlx @better-auth/cli generate` (dropped 83 transitive packages).
+   - ✅ Removed dead `SmoothScroll` component from `page.tsx` and `how-it-works/page.tsx`.
+   - ✅ Lazy-loaded `WorldGeoMap` via `next/dynamic` with a shimmer skeleton on `/dashboard/admin/analytics`.
+   - ✅ Added `Audit Logs` quick jump to the Admin Command Palette.
+   - ✅ Added composite PostgreSQL indexes (`token_usage_logs` and `admin_audit_logs`) via Alembic migration `20261229_0004` (applied to DB: `head`).
+   - ✅ Added `DAILY_TOKEN_QUOTA_PER_USER` config (default `2_000_000` tokens / 24h per user; set `0` for unlimited) + `TokenService.get_user_daily_tokens()` / `is_daily_quota_exceeded()` and wired `enforce_daily_token_quota()` (HTTP `429`) into `/chat/message`, `/chat/message/stream`, `/notebook/generate`, and `/notebook/{id}/heal`.
+3. **Growth Sprint (P1 Product & Scale — Core Infrastructure Done):**
+   - ✅ Keyset cursor pagination `(created_at, id)` on admin users (`getAdminUsers`, `/api/admin/users`, `UsersTableClient`).
+   - ✅ Hourly usage rollup table (`hourly_usage_rollups`, migration `20261229_0005` applied to DB) + `rollup_service.py` background aggregation loop.
+   - ✅ PgBouncer + PostgreSQL read-replica scale config (`infra/pgbouncer/pgbouncer.ini`, `infra/pgbouncer/userlist.txt.example`, `docker-compose.scale.yml`).
+   - ✅ Dataset quality findings & Target Leakage Detective already present in `eda-view.tsx` / `eda-mentor-panels.tsx`.
+   - ✅ Notebook version line-level diff viewer (`LineDiffView`) already present in `notebook-viewer.tsx` / `diff-view.tsx`.
+4. **Scale Sprint (P2 Collaboration & High Availability):** Monthly partitioning for log tables, multi-dataset DuckDB joins, model comparison leaderboard, team workspaces/RBAC, OpenTelemetry tracing, and load-test gates (k6) in CI.

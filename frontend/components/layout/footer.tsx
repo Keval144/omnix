@@ -6,6 +6,7 @@ import { Logo } from "@/components/common/logo";
 import { CopyrightYear } from "@/components/layout/copyright-year";
 
 const footerLinks = [
+  { label: "Guides", href: "/#guides" },
   { label: "Features", href: "/#features" },
   { label: "Pricing", href: "/#pricing" },
   { label: "How it works", href: "/how-it-works" },
@@ -17,30 +18,95 @@ const socialLinks = [
   {
     href: "https://x.com/kansagra_keval",
     label: "X",
-    icon: <XIcon />,
+    icon: <XIcon className="size-3.5" />,
   },
   {
     href: "https://github.com/AtmikDudhagara",
     label: "Github",
-    icon: <GithubIcon />,
+    icon: <GithubIcon className="size-3.5" />,
   },
 ];
 
 export function Footer() {
   return (
-    <footer className="mx-auto max-w-5xl *:px-4 *:md:px-6">
-      <div className="flex flex-col gap-6 py-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <Logo size={25} /> Omnix
-          </div>
+    <footer className="border-t border-border/70">
+      <div className="mx-auto flex max-w-[1320px] flex-col gap-5 px-4 py-8 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-10">
+        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 font-medium text-foreground"
+          >
+            <Logo size={22} />
+            <span>Omnix</span>
+          </Link>
+          <span className="text-border">·</span>
+          <span>
+            &copy; <CopyrightYear /> Omnix
+          </span>
+          <span className="text-border">·</span>
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <span>Built by</span>
+            <a
+              aria-label="x/twitter"
+              className="inline-flex items-center gap-1 text-foreground/85 hover:text-foreground hover:underline"
+              href="https://x.com/kansagra_keval"
+              rel="noreferrer"
+              target="_blank"
+            >
+              <Image
+                alt="Keval"
+                className="size-4 rounded-full"
+                height={16}
+                src="https://github.com/keval144.png"
+                width={16}
+              />
+              Keval
+            </a>
+            <span>&amp;</span>
+            <a
+              aria-label="github"
+              className="inline-flex items-center gap-1 text-foreground/85 hover:text-foreground hover:underline"
+              href="https://github.com/AtmikDudhagara"
+              rel="noreferrer"
+              target="_blank"
+            >
+              <Image
+                alt="Atmik"
+                className="size-4 rounded-full"
+                height={16}
+                src="https://github.com/AtmikDudhagara.png"
+                width={16}
+              />
+              Atmik
+            </a>
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground">
+          <nav aria-label="Footer navigation">
+            <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {footerLinks.map((link) => (
+                <li key={link.label}>
+                  <Link
+                    className="transition-colors hover:text-foreground"
+                    href={link.href}
+                  >
+                    {link.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+
           <div className="flex items-center gap-1">
             {socialLinks.map(({ href, label, icon }) => (
               <a
                 key={label}
                 aria-label={label}
-                className="inline-flex size-7 items-center justify-center rounded-[min(var(--radius-md),12px)] text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 href={href}
+                rel="noreferrer"
+                target="_blank"
               >
                 {icon}
                 <span className="sr-only">{label}</span>
@@ -48,61 +114,6 @@ export function Footer() {
             ))}
           </div>
         </div>
-
-        <nav aria-label="Footer navigation">
-          <ul className="flex flex-wrap gap-4 text-sm font-medium text-muted-foreground md:gap-6">
-            {footerLinks.map((link) => (
-              <li key={link.label}>
-                <Link className="hover:text-foreground" href={link.href}>
-                  {link.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      </div>
-
-      <div className="flex flex-col gap-3 border-t py-4 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-        <p>
-          &copy; <CopyrightYear /> Omnix
-        </p>
-
-        <p className="inline-flex flex-wrap items-center gap-1">
-          <span>Built by</span>
-          <a
-            aria-label="x/twitter"
-            className="inline-flex items-center gap-1 text-foreground/80 hover:text-foreground hover:underline"
-            href="https://x.com/kansagra_keval"
-            rel="noreferrer"
-            target="_blank"
-          >
-            <Image
-              alt="Keval"
-              className="size-4 rounded-full"
-              height={16}
-              src="https://github.com/keval144.png"
-              width={16}
-            />
-            Keval
-          </a>
-          and
-          <a
-            aria-label="github"
-            className="inline-flex items-center gap-1 text-foreground/80 hover:text-foreground hover:underline"
-            href="https://github.com/AtmikDudhagara"
-            rel="noreferrer"
-            target="_blank"
-          >
-            <Image
-              alt="Atmik"
-              className="size-4 rounded-full"
-              height={16}
-              src="https://github.com/AtmikDudhagara.png"
-              width={16}
-            />
-            Atmik
-          </a>
-        </p>
       </div>
     </footer>
   );

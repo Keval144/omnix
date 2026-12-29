@@ -11,6 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
+import { UploadProgressBar } from "@/components/common/upload-progress-bar";
 import { Button } from "@/components/shadcn-ui/button";
 import {
   Card,
@@ -32,11 +33,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/shadcn-ui/sheet";
-import type {
-  ChatSessionInfo,
-  DatasetSummaryResponse,
-  Project,
-  SampleDatasetInfo,
+import {
+  type ChatSessionInfo,
+  DATASET_FILE_ACCEPT,
+  type DatasetSummaryResponse,
+  type Project,
+  type SampleDatasetInfo,
+  type UploadProgressInfo,
 } from "@/lib/api";
 
 type ProjectSidebarProps = {
@@ -48,6 +51,8 @@ type ProjectSidebarProps = {
   isLoading: boolean;
   isGenerating: boolean;
   isUploading: boolean;
+  uploadProgress?: UploadProgressInfo | null;
+  onCancelUpload?: () => void;
   loadingSampleId: string | null;
   onGenerateNotebook: () => void;
   onDownload: (path: string) => void;
@@ -75,6 +80,8 @@ const PROBLEM_TYPE_OPTIONS = [
   { value: "nlp", label: "NLP" },
   { value: "deep_learning", label: "Deep Learning" },
   { value: "computer_vision", label: "Computer Vision" },
+  { value: "audio", label: "Audio / Speech" },
+  { value: "video", label: "Video / Temporal" },
 ];
 
 export function ProjectSidebar({
@@ -86,6 +93,8 @@ export function ProjectSidebar({
   isLoading,
   isGenerating,
   isUploading,
+  uploadProgress,
+  onCancelUpload,
   loadingSampleId,
   onGenerateNotebook,
   onDownload,
@@ -126,6 +135,8 @@ export function ProjectSidebar({
     notebookCount,
     isGenerating,
     isUploading,
+    uploadProgress,
+    onCancelUpload,
     loadingSampleId,
     onGenerateNotebook,
     onDownload,
@@ -188,6 +199,8 @@ function ProjectDetails({
   notebookCount,
   isGenerating,
   isUploading,
+  uploadProgress,
+  onCancelUpload,
   loadingSampleId,
   onGenerateNotebook,
   onDownload,
@@ -358,7 +371,7 @@ function ProjectDetails({
           <div className="space-y-3">
             <input
               type="file"
-              accept=".csv,.xls,.xlsx"
+              accept={DATASET_FILE_ACCEPT}
               className="hidden"
               ref={fileInputRef}
               onChange={onUploadDataset}
@@ -375,8 +388,15 @@ function ProjectDetails({
               ) : (
                 <Upload className="h-3.5 w-3.5" />
               )}
-              Upload CSV / Excel
+              Upload Data / .zip (400 MB)
             </Button>
+            {uploadProgress && (
+              <UploadProgressBar
+                progress={uploadProgress}
+                onCancel={onCancelUpload}
+                compact
+              />
+            )}
 
             {sampleDatasets.length > 0 && (
               <div className="space-y-1.5 border-t pt-2.5">

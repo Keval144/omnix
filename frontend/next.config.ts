@@ -25,6 +25,10 @@ const nextConfig: NextConfig = {
   reactCompiler: true,
   experimental: {
     optimizePackageImports: ["lucide-react", "@base-ui/react"],
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
   },
   // Required so PostHog reverse-proxy requests (e.g. /ingest/e/) are not redirected.
   skipTrailingSlashRedirect: true,

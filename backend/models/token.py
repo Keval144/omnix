@@ -40,6 +40,8 @@ class TokenUsageLog(Base):
         Index("ix_token_usage_logs_user_id", "user_id"),
         Index("ix_token_usage_logs_project_id", "project_id"),
         Index("ix_token_usage_logs_created_at", "created_at"),
+        Index("ix_token_usage_logs_user_created_at", "user_id", "created_at"),
+        Index("ix_token_usage_logs_created_request_type", "created_at", "request_type"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

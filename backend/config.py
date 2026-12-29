@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     llm_max_concurrency: int = Field(default=64, alias="LLM_MAX_CONCURRENCY")
     llm_cb_failure_threshold: int = Field(default=5, alias="LLM_CB_FAILURE_THRESHOLD")
     llm_cb_cooldown_seconds: float = Field(default=30.0, alias="LLM_CB_COOLDOWN_SECONDS")
+    daily_token_quota_per_user: int = Field(default=2_000_000, alias="DAILY_TOKEN_QUOTA_PER_USER")
     better_auth_url: str = Field(..., alias="BETTER_AUTH_URL")
     better_auth_jwks_url: str | None = Field(default=None, alias="BETTER_AUTH_JWKS_URL")
     cors_origin: str = Field(default="http://localhost:3000", alias="CORS_ORIGIN")
@@ -89,6 +90,13 @@ class Settings(BaseSettings):
     cell_exec_timeout_seconds: int = Field(default=15, alias="CELL_EXEC_TIMEOUT_SECONDS")
     cell_exec_max_memory_mb: int = Field(default=512, alias="CELL_EXEC_MAX_MEMORY_MB")
     cell_exec_rate_limit_per_min: int = Field(default=10, alias="CELL_EXEC_RATE_LIMIT_PER_MIN")
+    # Optional serverless GPU compute tier (Modal / RunPod) — disabled by default.
+    gpu_worker_url: str | None = Field(default=None, alias="GPU_WORKER_URL")
+    gpu_worker_api_key: str | None = Field(default=None, alias="GPU_WORKER_API_KEY")
+    storage_quota_bytes_per_user: int = Field(
+        default=2 * 1024 * 1024 * 1024,  # 2 GiB default per user
+        alias="STORAGE_QUOTA_BYTES_PER_USER",
+    )
 
     @property
     def is_redis_configured(self) -> bool:

@@ -42,7 +42,7 @@ type AuthFieldErrors = {
 
 function LastUsedBadge() {
   return (
-    <span className="pointer-events-none absolute -top-2 right-2 z-10 rounded-full border border-primary/25 bg-background px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary shadow-xs">
+    <span className="pointer-events-none absolute -top-2 right-2 z-10 rounded-full border border-primary/35 bg-[var(--stage-bg)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">
       Last used
     </span>
   );
@@ -140,21 +140,21 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
   const passwordMeetsLength = password.length >= 8;
 
   return (
-    <Card className="mx-auto w-full max-w-[420px] gap-0 overflow-hidden border-border/60 bg-card/85 py-0 shadow-2xl shadow-black/5 backdrop-blur-2xl dark:shadow-black/40">
-      <CardHeader className="gap-1 px-4 pb-5 pt-6 text-center sm:px-6">
+    <Card className="mx-auto w-full max-w-[420px] gap-0 overflow-hidden rounded-[24px] border-[var(--stage-border-strong)] bg-[var(--stage-card)]/85 py-0 shadow-[var(--stage-shadow)] backdrop-blur-2xl">
+      <CardHeader className="gap-1 px-4 pb-5 pt-7 text-center sm:px-6">
         <Link
           href="/"
-          className="mx-auto mb-2 inline-flex items-center gap-2 rounded-md px-2 py-1 transition-opacity hover:opacity-80"
+          className="mx-auto mb-2.5 inline-flex items-center gap-2 rounded-md px-2 py-1 text-[var(--stage-fg)] transition-opacity hover:opacity-80"
         >
           <Logo size={28} />
-          <span className="text-2xl font-bold tracking-tight">Omnix</span>
+          <span className="text-xl font-semibold tracking-tight">Omnix</span>
         </Link>
 
-        <CardTitle className="text-xl font-semibold tracking-tight">
+        <CardTitle className="landing-display text-[1.8rem] font-semibold text-[var(--stage-fg)]">
           {isSignIn ? "Welcome back" : "Create your account"}
         </CardTitle>
 
-        <CardDescription className="text-sm text-muted-foreground">
+        <CardDescription className="mt-1 text-sm text-[var(--stage-muted)]">
           {isSignIn
             ? "Sign in to continue building with Omnix"
             : "Start generating AI-powered notebooks in seconds"}
@@ -163,7 +163,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
         {/* Segmented mode toggle */}
         <nav
           aria-label="Authentication mode"
-          className="mt-4 grid grid-cols-2 rounded-lg border border-border/50 bg-muted/60 p-1"
+          className="mt-4 grid grid-cols-2 rounded-[10px] border border-[var(--stage-border)] bg-[var(--stage-elev)] p-1"
         >
           <Link
             href="/sign-in"
@@ -171,8 +171,8 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
             className={cn(
               "inline-flex h-8 items-center justify-center rounded-md text-xs font-medium transition-all",
               isSignIn
-                ? "border border-border/60 bg-background text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
+                ? "border border-[var(--stage-border-strong)] bg-[var(--stage-card-muted)] text-[var(--stage-fg)]"
+                : "text-[var(--stage-dim)] hover:text-[var(--stage-fg)]",
             )}
           >
             Sign In
@@ -183,8 +183,8 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
             className={cn(
               "inline-flex h-8 items-center justify-center rounded-md text-xs font-medium transition-all",
               !isSignIn
-                ? "border border-border/60 bg-background text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
+                ? "border border-[var(--stage-border-strong)] bg-[var(--stage-card-muted)] text-[var(--stage-fg)]"
+                : "text-[var(--stage-dim)] hover:text-[var(--stage-fg)]",
             )}
           >
             Sign Up
@@ -221,7 +221,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
                     setName(e.target.value);
                     setErrors((prev) => ({ ...prev, name: undefined }));
                   }}
-                  className="h-10 border-border/60 bg-background/60 pl-9.5 focus-visible:border-primary/60"
+                  className="h-10 rounded-[10px] border-[var(--stage-border-strong)] bg-[var(--stage-elev)] pl-9.5 text-[var(--stage-fg)] placeholder:text-[var(--stage-dim)] focus-visible:border-primary/60"
                 />
               </div>
 
@@ -260,7 +260,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
                   setEmail(e.target.value);
                   setErrors((prev) => ({ ...prev, email: undefined }));
                 }}
-                className="h-10 border-border/60 bg-background/60 pl-9.5 focus-visible:border-primary/60"
+                className="h-10 rounded-[10px] border-[var(--stage-border-strong)] bg-[var(--stage-elev)] pl-9.5 text-[var(--stage-fg)] placeholder:text-[var(--stage-dim)] focus-visible:border-primary/60"
               />
             </div>
 
@@ -306,7 +306,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
                   setPassword(e.target.value);
                   setErrors((prev) => ({ ...prev, password: undefined }));
                 }}
-                className="h-10 border-border/60 bg-background/60 pl-9.5 pr-10 focus-visible:border-primary/60"
+                className="h-10 rounded-[10px] border-[var(--stage-border-strong)] bg-[var(--stage-elev)] pl-9.5 pr-10 text-[var(--stage-fg)] placeholder:text-[var(--stage-dim)] focus-visible:border-primary/60"
               />
 
               <button
@@ -359,7 +359,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
             <Button
               type="submit"
               disabled={isBusy}
-              className="h-10 w-full font-medium shadow-md shadow-primary/20"
+              className="h-11 w-full rounded-[10px] bg-primary font-semibold text-primary-foreground shadow-none hover:opacity-90"
             >
               {loading && <Loader2 className="size-4 animate-spin" />}
               {isSignIn ? "Sign In" : "Create Account"}
@@ -370,11 +370,11 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
 
         {/* Divider */}
         <div className="my-5 flex items-center gap-3">
-          <Separator className="flex-1 bg-border/50" />
-          <span className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+          <Separator className="flex-1 bg-[var(--stage-border)]" />
+          <span className="text-[11px] font-medium text-[var(--stage-dim)]">
             Or continue with
           </span>
-          <Separator className="flex-1 bg-border/50" />
+          <Separator className="flex-1 bg-[var(--stage-border)]" />
         </div>
 
         {/* Social providers */}
@@ -384,7 +384,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
               type="button"
               variant="outline"
               disabled={isBusy}
-              className="h-10 w-full border-border/60 bg-background/50 hover:bg-muted/60"
+              className="h-10 w-full rounded-[10px] border-[var(--stage-border-strong)] bg-[var(--stage-elev)] text-[var(--stage-fg)] shadow-none hover:bg-[var(--stage-card-muted)]"
               onClick={() => handleOAuthSignIn("google")}
             >
               {oauthLoading === "google" ? (
@@ -402,7 +402,7 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
               type="button"
               variant="outline"
               disabled={isBusy}
-              className="h-10 w-full border-border/60 bg-background/50 hover:bg-muted/60"
+              className="h-10 w-full rounded-[10px] border-[var(--stage-border-strong)] bg-[var(--stage-elev)] text-[var(--stage-fg)] shadow-none hover:bg-[var(--stage-card-muted)]"
               onClick={() => handleOAuthSignIn("github")}
             >
               {oauthLoading === "github" ? (
@@ -417,8 +417,8 @@ export function AuthCard({ mode }: { mode: AuthMode }) {
         </div>
       </CardContent>
 
-      <CardFooter className="justify-center border-t border-border/50 bg-muted/25 px-4 py-3.5 sm:px-6">
-        <p className="text-xs text-muted-foreground">
+      <CardFooter className="justify-center border-t border-[var(--stage-border)] bg-[var(--stage-elev)] px-4 py-3.5 sm:px-6">
+        <p className="text-xs text-[var(--stage-muted)]">
           {isSignIn ? "Don't have an account? " : "Already have an account? "}
           <Link
             href={isSignIn ? "/sign-up" : "/sign-in"}

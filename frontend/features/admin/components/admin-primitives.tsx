@@ -45,12 +45,18 @@ export function AdminPageHeader({
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
+      <div className="min-w-0">
+        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
+          {title}
+        </h1>
+        <p className="mt-0.5 text-xs text-muted-foreground sm:text-sm">
+          {description}
+        </p>
       </div>
       {actions && (
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          {actions}
+        </div>
       )}
     </div>
   );
@@ -79,22 +85,24 @@ export function AdminKpiCard({
           : "bg-muted text-muted-foreground";
 
   return (
-    <div className="rounded-xl border bg-card p-4">
+    <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-3.5 transition-colors hover:border-primary/35 sm:p-4">
       <div className="flex items-start justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
+        <span className="min-w-0 text-[11px] font-medium text-muted-foreground sm:text-xs">
           {label}
         </span>
         <span
-          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${iconTone}`}
+          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg sm:h-8 sm:w-8 ${iconTone}`}
         >
-          <Icon className="h-4 w-4" />
+          <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
         </span>
       </div>
-      <div className="mt-2 font-mono text-2xl font-semibold tracking-tight tabular-nums">
+      <div className="mt-2 truncate font-mono text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
         {value}
       </div>
       {subtext && (
-        <p className="mt-1 text-xs text-muted-foreground">{subtext}</p>
+        <p className="mt-1 truncate text-[11px] text-muted-foreground sm:text-xs">
+          {subtext}
+        </p>
       )}
     </div>
   );
@@ -112,9 +120,9 @@ export function AdminCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b px-4 py-3">
-        <div>
+    <div className="min-w-0 overflow-hidden rounded-2xl border border-border/80 bg-card">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/70 px-3.5 py-2.5 sm:px-4 sm:py-3">
+        <div className="min-w-0">
           <h2 className="text-sm font-semibold">{title}</h2>
           {description && (
             <p className="text-xs text-muted-foreground">{description}</p>
@@ -122,7 +130,7 @@ export function AdminCard({
         </div>
         {action}
       </div>
-      <div className="p-4">{children}</div>
+      <div className="min-w-0 p-3.5 sm:p-4">{children}</div>
     </div>
   );
 }
@@ -141,16 +149,16 @@ export function AdminRangeLinks({
     { days: 90, label: "90d" },
   ];
   return (
-    <div className="inline-flex items-center rounded-lg border bg-muted/40 p-0.5">
+    <div className="inline-flex max-w-full items-center overflow-x-auto rounded-full border border-border/80 bg-card p-0.5">
       {ranges.map((r) => {
         const active = r.days === currentDays;
         return (
           <Link
             key={r.days}
             href={`${basePath}?days=${r.days}`}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+            className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition ${
               active
-                ? "bg-background text-foreground shadow-sm"
+                ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -230,17 +238,23 @@ export function SimpleBarChart({
     );
   }
   const max = Math.max(1, ...data.map((d) => d.value));
+  const gapClass =
+    data.length > 45
+      ? "gap-[1px]"
+      : data.length > 20
+        ? "gap-0.5 sm:gap-1"
+        : "gap-1 sm:gap-1.5";
 
   return (
-    <div className="space-y-2">
-      <div className="flex h-36 items-end gap-1.5 pt-2">
+    <div className="min-w-0 space-y-2">
+      <div className={`flex h-36 min-w-0 items-end pt-2 ${gapClass}`}>
         {data.map((d) => {
           const h = d.value > 0 ? Math.max(4, (d.value / max) * 100) : 1.5;
           return (
             <div
               key={d.label}
               title={`${d.label}: ${d.value.toLocaleString()}${unit}${d.secondary ? ` · ${d.secondary}` : ""}`}
-              className="group flex h-full flex-1 flex-col items-center justify-end"
+              className="group flex h-full min-w-[2px] flex-1 flex-col items-center justify-end"
             >
               <div
                 className={`w-full rounded-t transition-all ${
@@ -264,18 +278,73 @@ export function SimpleBarChart({
 }
 
 export function PostHogSetupNotice({ error }: { error?: string }) {
+  const isAuthError = Boolean(
+    error &&
+      (error.includes("401") ||
+        error.includes("403") ||
+        error.includes("phc_") ||
+        error.includes("Unauthorized")),
+  );
+
   return (
-    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-5">
+    <div className="min-w-0 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 sm:p-5">
       <div className="flex items-start gap-3">
         <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-        <div className="space-y-2 text-sm">
+        <div className="min-w-0 flex-1 space-y-2 text-sm">
           <h3 className="font-semibold">
             {error
               ? "PostHog query error"
               : "Connect PostHog to view live analytics & session replays"}
           </h3>
           {error ? (
-            <p className="text-xs text-muted-foreground">{error}</p>
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">{error}</p>
+              {isAuthError && (
+                <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                  <li>
+                    Use a <strong>Personal API Key</strong> starting with{" "}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                      phx_
+                    </code>{" "}
+                    (never the public{" "}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                      phc_
+                    </code>{" "}
+                    project key).
+                  </li>
+                  <li>
+                    Enable scopes:{" "}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                      query:read
+                    </code>
+                    ,{" "}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                      session_recording:read
+                    </code>
+                    ,{" "}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                      person:read
+                    </code>
+                    .
+                  </li>
+                  <li>
+                    Confirm{" "}
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                      POSTHOG_API_HOST
+                    </code>{" "}
+                    matches your project region (
+                    <code className="rounded bg-muted px-1 py-0.5 font-mono">
+                      https://us.posthog.com
+                    </code>{" "}
+                    for US).
+                  </li>
+                  <li>
+                    After updating environment variables on Vercel, trigger a{" "}
+                    <strong>Redeploy</strong>.
+                  </li>
+                </ul>
+              )}
+            </div>
           ) : (
             <>
               <p className="text-xs text-muted-foreground">

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +14,9 @@ class DatasetUploadResponse(BaseModel):
     file_path: str
     file_size: int
     file_type: str
+    modality: str = "tabular"
+    asset_count: int | None = None
+    manifest_path: str | None = None
     uploaded_at: datetime
     summary: dict | None = None
 
@@ -30,7 +33,9 @@ class DatasetPresignResponse(BaseModel):
     upload_url: str | None = None
     storage_key: str | None = None
     content_type: str | None = None
-    expires_in: int = 300
+    expires_in: int = 1800
+    modality: str = "tabular"
+    max_upload_bytes: int = 50 * 1024 * 1024
 
 
 class DatasetConfirmRequest(BaseModel):
@@ -54,10 +59,44 @@ class DatasetSummaryResponse(BaseModel):
     file_name: str
     file_size: int
     file_type: str
+    modality: str = "tabular"
+    asset_count: int | None = None
+    manifest_path: str | None = None
     status: str
     uploaded_at: datetime
     summary: dict | None = None
     can_revert: bool = False
+
+
+class DatasetAssetItem(BaseModel):
+    asset_id: str
+    name: str
+    path: str
+    modality: str
+    label: str | None = None
+    size_bytes: int = 0
+    width: int | None = None
+    height: int | None = None
+    channels: int | None = None
+    duration_s: float | None = None
+    sample_rate: int | None = None
+    fps: float | None = None
+    codec: str | None = None
+    flags: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DatasetAssetsResponse(BaseModel):
+    dataset_id: UUID
+    project_id: UUID
+    modality: str
+    total_assets: int
+    filtered_assets: int
+    page: int
+    page_size: int
+    total_pages: int
+    labels: dict[str, int] = Field(default_factory=dict)
+    assets: list[DatasetAssetItem] = Field(default_factory=list)
 
 
 class SampleDatasetInfo(BaseModel):

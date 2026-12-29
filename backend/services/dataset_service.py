@@ -16,6 +16,8 @@ from constants import (
     MAX_UPLOAD_SIZE_BYTES,
     PRESIGNED_URL_EXPIRY_SECONDS,
     SUPPORTED_DATASET_EXTENSIONS,
+    get_max_upload_bytes_for_extension,
+    resolve_modality_for_extension,
 )
 from models.dataset import Dataset, DatasetStatus
 from models.project import Project
@@ -71,6 +73,25 @@ _DATASET_CONTENT_TYPES = {
     ".csv": "text/csv",
     ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".parquet": "application/octet-stream",
+    ".jsonl": "application/x-ndjson",
+    ".npy": "application/octet-stream",
+    ".npz": "application/zip",
+    ".h5": "application/x-hdf5",
+    ".zip": "application/zip",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
 }
 
 
@@ -97,15 +118,63 @@ async def analyze_dataset_background(
                 stmt = select(Dataset).where(Dataset.dataset_id == dataset_id)
                 dataset = await session.scalar(stmt)
                 display_name = dataset.file_name if dataset else Path(analysis_path).name
+                ext = Path(display_name or analysis_path).suffix.lower()
+                detected_modality = resolve_modality_for_extension(ext)
 
                 # Download S3 objects ONCE and pre-build CSV/Parquet sidecars so summary,
                 # EDA, and top-50 rows share a single parse instead of 3x duplicate I/O.
                 local_path = analysis_path
                 if is_s3_path(analysis_path):
-                    suffix = Path(display_name or analysis_path).suffix.lower() or ".csv"
+                    suffix = ext or ".csv"
                     local_path = await asyncio.to_thread(
                         lambda: stack.enter_context(download_s3_to_tempfile(analysis_path, suffix=suffix))
                     )
+
+                if detected_modality != "tabular":
+                    from services.profilers import profile_complex_dataset
+
+                    effective_modality, complex_summary, manifest_assets = await asyncio.to_thread(
+                        profile_complex_dataset, local_path, display_name
+                    )
+                    manifest_uri: str | None = None
+                    try:
+                        manifest_bytes = json.dumps(
+                            {"modality": effective_modality, "assets": manifest_assets},
+                            ensure_ascii=False,
+                        ).encode("utf-8")
+                        manifest_filename = f"{dataset_id}_manifest.json"
+                        if is_s3_configured() and is_s3_path(analysis_path):
+                            base_key = extract_s3_key(analysis_path)
+                            parent_key = str(Path(base_key).parent).replace("\\", "/")
+                            manifest_key = f"{parent_key}/{manifest_filename}"
+                            await put_bytes_to_s3_async(
+                                manifest_key,
+                                manifest_bytes,
+                                content_type="application/json",
+                            )
+                            manifest_uri = build_s3_uri(manifest_key)
+                        elif not is_s3_path(analysis_path):
+                            manifest_dir = Path(analysis_path).parent
+                            manifest_file = manifest_dir / manifest_filename
+                            await asyncio.to_thread(manifest_file.write_bytes, manifest_bytes)
+                            manifest_uri = str(manifest_file)
+                    except Exception as manifest_exc:
+                        logger.warning(f"Failed to persist manifest for dataset {dataset_id}: {manifest_exc}")
+
+                    if dataset:
+                        project_id = dataset.project_id
+                        dataset.modality = effective_modality
+                        dataset.asset_count = len(manifest_assets)
+                        dataset.manifest_path = manifest_uri
+                        dataset.summary = complex_summary
+                        dataset.status = DatasetStatus.READY
+                        await session.commit()
+                        await invalidate_dataset_cache(project_id)
+                        logger.info(
+                            f"Complex dataset {dataset_id} profiled as {effective_modality} "
+                            f"({len(manifest_assets)} assets)"
+                        )
+                    return
 
                 def _profile_once(src_path: str):
                     import pandas as _pd
@@ -220,18 +289,30 @@ class DatasetService:
         self.session = session
         self.project_service = ProjectService(session)
 
-    def _validate_file_metadata(self, filename: str, file_size: int | None = None) -> str:
+    def _validate_file_metadata(
+        self,
+        filename: str,
+        file_size: int | None = None,
+        *,
+        allow_complex_limit: bool = False,
+    ) -> str:
         extension = Path(filename or "").suffix.lower()
         if extension not in SUPPORTED_DATASET_EXTENSIONS:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unsupported file type. Supported types: {', '.join(SUPPORTED_DATASET_EXTENSIONS)}",
+                detail=f"Unsupported file type. Supported types: {', '.join(sorted(SUPPORTED_DATASET_EXTENSIONS))}",
             )
 
-        if file_size is not None and MAX_UPLOAD_SIZE_BYTES > 0 and file_size > MAX_UPLOAD_SIZE_BYTES:
+        max_bytes = (
+            get_max_upload_bytes_for_extension(extension)
+            if allow_complex_limit
+            else MAX_UPLOAD_SIZE_BYTES
+        )
+        if file_size is not None and max_bytes > 0 and file_size > max_bytes:
+            mb = round(max_bytes / (1024 * 1024))
             raise HTTPException(
                 status_code=413,
-                detail=f"File exceeds maximum allowed size of {MAX_UPLOAD_SIZE_BYTES} bytes",
+                detail=f"File exceeds maximum allowed size of {mb} MiB",
             )
         return extension
 
@@ -247,10 +328,21 @@ class DatasetService:
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-        self._validate_file_metadata(file_name, file_size)
+        extension = self._validate_file_metadata(file_name, file_size, allow_complex_limit=True)
+        modality = resolve_modality_for_extension(extension)
+        max_bytes = get_max_upload_bytes_for_extension(extension)
 
         if not is_s3_configured():
-            return DatasetPresignResponse(use_direct_upload=False)
+            if file_size > MAX_UPLOAD_SIZE_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Files larger than 50 MiB require direct S3 object storage to be configured.",
+                )
+            return DatasetPresignResponse(
+                use_direct_upload=False,
+                modality=modality,
+                max_upload_bytes=max_bytes,
+            )
 
         safe_name = f"{uuid4()}_{Path(file_name).name}"
         datasets_prefix = get_settings().datasets_prefix
@@ -267,6 +359,8 @@ class DatasetService:
             storage_key=storage_key,
             content_type=resolved_type,
             expires_in=PRESIGNED_URL_EXPIRY_SECONDS,
+            modality=modality,
+            max_upload_bytes=max_bytes,
         )
 
     async def confirm_direct_upload(
@@ -288,7 +382,8 @@ class DatasetService:
         if not project:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-        extension = self._validate_file_metadata(file_name, file_size)
+        extension = self._validate_file_metadata(file_name, file_size, allow_complex_limit=True)
+        modality = resolve_modality_for_extension(extension)
         clean_key = extract_s3_key(storage_key)
         expected_prefix = f"{get_settings().datasets_prefix}/{user_id}/{project.project_slug}/"
         if not clean_key.startswith(expected_prefix):
@@ -313,6 +408,7 @@ class DatasetService:
                 file_path=s3_uri,
                 file_size=file_size,
                 file_type=extension.lstrip("."),
+                modality=modality,
                 status=DatasetStatus.PROCESSING,
             )
             self.session.add(dataset)
@@ -395,6 +491,7 @@ class DatasetService:
                 file_path=stored_file_path,
                 file_size=file_size,
                 file_type=extension.lstrip("."),
+                modality=resolve_modality_for_extension(extension),
                 status=DatasetStatus.PROCESSING,
             )
             self.session.add(dataset)
@@ -1002,3 +1099,112 @@ class DatasetService:
             "summary": clean_summary,
             "can_revert": False,
         }
+
+    async def get_dataset_assets(
+        self,
+        project_id: UUID,
+        user_id: str,
+        *,
+        page: int = 1,
+        page_size: int = 24,
+        label: str | None = None,
+        flag: str | None = None,
+        search: str | None = None,
+    ) -> dict:
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        assets: list[dict] = []
+        manifest_path = dataset.manifest_path
+
+        if manifest_path:
+            try:
+                if is_s3_path(manifest_path) and is_s3_configured():
+                    with download_s3_to_tempfile(manifest_path, suffix=".json") as tmp:
+                        raw = await asyncio.to_thread(Path(tmp).read_bytes)
+                else:
+                    local_manifest = Path(manifest_path)
+                    raw = await asyncio.to_thread(local_manifest.read_bytes) if local_manifest.exists() else b""
+                if raw:
+                    parsed = json.loads(raw.decode("utf-8"))
+                    if isinstance(parsed, dict) and isinstance(parsed.get("assets"), list):
+                        assets = parsed["assets"]
+            except Exception as exc:
+                logger.warning(f"Failed to read manifest for dataset {dataset.dataset_id}: {exc}")
+
+        label_counts: dict[str, int] = {}
+        for item in assets:
+            lbl = str(item.get("label") or "unlabeled")
+            label_counts[lbl] = label_counts.get(lbl, 0) + 1
+
+        filtered = assets
+        if label and label.strip():
+            target_lbl = label.strip().lower()
+            filtered = [a for a in filtered if str(a.get("label") or "").lower() == target_lbl]
+        if flag and flag.strip():
+            target_flag = flag.strip().lower()
+            filtered = [a for a in filtered if target_flag in [str(f).lower() for f in a.get("flags", [])]]
+        if search and search.strip():
+            needle = search.strip().lower()
+            filtered = [
+                a for a in filtered
+                if needle in str(a.get("name") or "").lower() or needle in str(a.get("path") or "").lower()
+            ]
+
+        total_assets = len(assets)
+        filtered_assets = len(filtered)
+        safe_page_size = max(1, min(int(page_size), 100))
+        total_pages = max(1, (filtered_assets + safe_page_size - 1) // safe_page_size)
+        safe_page = max(1, min(int(page), total_pages))
+        start = (safe_page - 1) * safe_page_size
+        page_items = filtered[start : start + safe_page_size]
+
+        return {
+            "dataset_id": dataset.dataset_id,
+            "project_id": dataset.project_id,
+            "modality": dataset.modality,
+            "total_assets": total_assets,
+            "filtered_assets": filtered_assets,
+            "page": safe_page,
+            "page_size": safe_page_size,
+            "total_pages": total_pages,
+            "labels": dict(sorted(label_counts.items(), key=lambda x: -x[1])[:50]),
+            "assets": page_items,
+        }
+
+    async def get_media_preview(
+        self,
+        project_id: UUID,
+        user_id: str,
+        member_path: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Safely read a single image/audio/video file or one validated member inside a .zip."""
+        import zipfile
+        from utils.zip_guard import is_safe_zip_member_path
+
+        dataset = await self.get_latest_dataset_for_download(project_id, user_id)
+        ext = Path(dataset.file_name).suffix.lower()
+        max_preview_bytes = 25 * 1024 * 1024  # 25 MiB cap for inline browser previews
+
+        def _read_bytes(local_path: str) -> tuple[bytes, str]:
+            if ext == ".zip":
+                if not member_path or not is_safe_zip_member_path(member_path):
+                    raise HTTPException(status_code=400, detail="A valid archive member path is required.")
+                with zipfile.ZipFile(local_path, "r") as zf:
+                    if member_path not in zf.namelist():
+                        raise HTTPException(status_code=404, detail="Archive member not found.")
+                    info = zf.getinfo(member_path)
+                    if info.file_size > max_preview_bytes:
+                        raise HTTPException(status_code=413, detail="Preview file exceeds 25 MiB inline limit.")
+                    content_type = _resolve_dataset_content_type(member_path)
+                    return zf.read(member_path), content_type
+            p = Path(local_path)
+            if not p.exists():
+                raise HTTPException(status_code=404, detail="Dataset file not found.")
+            if p.stat().st_size > max_preview_bytes:
+                raise HTTPException(status_code=413, detail="Preview file exceeds 25 MiB inline limit.")
+            return p.read_bytes(), _resolve_dataset_content_type(dataset.file_name)
+
+        if is_s3_path(dataset.file_path) and is_s3_configured():
+            with download_s3_to_tempfile(dataset.file_path, suffix=ext or ".bin") as tmp:
+                return await asyncio.to_thread(_read_bytes, tmp)
+        resolved = resolve_storage_path(dataset.file_path, allowed_user_id=user_id)
+        return await asyncio.to_thread(_read_bytes, resolved)

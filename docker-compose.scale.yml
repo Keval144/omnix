@@ -1,0 +1,73 @@
+# Production-style scale reference stack:
+# - PgBouncer transaction pooler in front of PostgreSQL primary & read replica
+# - Redis for shared rate limits, JWKS, sessions, and hot EDA/rows caching
+# - Stateless FastAPI API replicas (swap DATABASE_URL / DATABASE_READ_URL for managed Postgres)
+# - Dedicated rollup worker loop refreshing hourly_usage_rollups
+#
+# Usage:
+#   cp infra/pgbouncer/userlist.txt.example infra/pgbouncer/userlist.txt
+#   docker compose -f docker-compose.scale.yml up --scale backend=3
+
+services:
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    restart: unless-stopped
+    ports:
+      - "6432:6432"
+    environment:
+      PG_PRIMARY_HOST: ${PG_PRIMARY_HOST:-host.docker.internal}
+      PG_REPLICA_HOST: ${PG_REPLICA_HOST:-host.docker.internal}
+      PG_DATABASE: ${PG_DATABASE:-omnix}
+    volumes:
+      - ./infra/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./infra/pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    restart: unless-stopped
+    depends_on:
+      - pgbouncer
+      - redis
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${PG_USER:-omnix}:${PG_PASSWORD}@pgbouncer:6432/omnix_primary
+      DATABASE_READ_URL: postgresql+asyncpg://${PG_USER:-omnix}:${PG_PASSWORD}@pgbouncer:6432/omnix_replica
+      REDIS_URL: redis://redis:6379/0
+      DB_POOL_SIZE: "5"
+      DB_MAX_OVERFLOW: "5"
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+
+  rollup-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    restart: unless-stopped
+    depends_on:
+      - pgbouncer
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${PG_USER:-omnix}:${PG_PASSWORD}@pgbouncer:6432/omnix_primary
+      REDIS_URL: redis://redis:6379/0
+    command:
+      - python3
+      - -c
+      - |
+        import asyncio
+        from db.session import AsyncSessionLocal
+        from services.rollup_service import refresh_recent_rollups
+        async def main():
+            while True:
+                async with AsyncSessionLocal() as session:
+                    await refresh_recent_rollups(session, hours=24)
+                    await session.commit()
+                await asyncio.sleep(300)
+        asyncio.run(main())

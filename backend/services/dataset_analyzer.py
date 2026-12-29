@@ -518,6 +518,23 @@ def detect_domain(df: pd.DataFrame) -> str:
     return "tabular"
 
 
+async def analyze_any_dataset_async(path: str, display_name: str | None = None) -> tuple[str, dict, list[dict]]:
+    """Dispatch analysis to tabular analyzer or complex modality profilers."""
+    import asyncio
+    from pathlib import Path as _Path
+    from constants import resolve_modality_for_extension
+
+    name = display_name or _Path(path).name
+    modality = resolve_modality_for_extension(_Path(name).suffix.lower())
+    if modality == "tabular":
+        summary = await analyze_dataset_async(path)
+        return "tabular", summary, []
+
+    from services.profilers import profile_complex_dataset
+
+    return await asyncio.to_thread(profile_complex_dataset, path, name)
+
+
 def detect_complexity(df: pd.DataFrame, total_rows: int | None = None) -> str:
     n_samples = total_rows if total_rows is not None else len(df)
 

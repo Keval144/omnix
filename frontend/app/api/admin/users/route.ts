@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
   const page = Number.parseInt(searchParams.get("page") ?? "1", 10) || 1;
   const pageSize =
     Number.parseInt(searchParams.get("pageSize") ?? "25", 10) || 25;
+  const cursor = searchParams.get("cursor");
 
   const filter: AdminUserFilter = VALID_FILTERS.has(rawFilter)
     ? rawFilter
@@ -40,7 +41,14 @@ export async function GET(request: NextRequest) {
   const sort: AdminUserSort = VALID_SORTS.has(rawSort) ? rawSort : "newest";
 
   try {
-    const data = await getAdminUsers({ search, filter, sort, page, pageSize });
+    const data = await getAdminUsers({
+      search,
+      filter,
+      sort,
+      page,
+      pageSize,
+      cursor,
+    });
     return adminJson(data);
   } catch {
     return adminJson({ error: "Failed to load users" }, { status: 500 });

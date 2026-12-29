@@ -2,8 +2,9 @@
 
 import { Loader2, PlusCircle, Sparkles, UploadCloud } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
+import { UploadProgressBar } from "@/components/common/upload-progress-bar";
 import { Button } from "@/components/shadcn-ui/button";
 import {
   Dialog,
@@ -19,7 +20,12 @@ import { Label } from "@/components/shadcn-ui/label";
 import { Textarea } from "@/components/shadcn-ui/textarea";
 import { MAX_CHATS } from "@/features/dashboard/constants";
 import { trackEvent } from "@/lib/analytics";
-import { loadSampleDataset } from "@/lib/api";
+import {
+  DATASET_FILE_ACCEPT,
+  loadSampleDataset,
+  MAX_COMPLEX_UPLOAD_BYTES,
+  type UploadProgressInfo,
+} from "@/lib/api";
 import { handleApiError } from "@/lib/errors";
 import { createProject, useProjects, useSampleDatasets } from "@/lib/hooks";
 
@@ -42,6 +48,9 @@ export function NewChatModal({
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] =
+    useState<UploadProgressInfo | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const router = useRouter();
 
@@ -61,6 +70,13 @@ export function NewChatModal({
       return;
     }
 
+    if (file && file.size > MAX_COMPLEX_UPLOAD_BYTES) {
+      toast.error("File exceeds the 400 MiB upload limit.");
+      return;
+    }
+
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     setIsLoading(true);
     try {
       const resolvedName = deriveProjectName(name, file);
@@ -68,6 +84,12 @@ export function NewChatModal({
         resolvedName,
         description,
         file ?? undefined,
+        file
+          ? {
+              onProgress: (info) => setUploadProgress(info),
+              signal: controller.signal,
+            }
+          : undefined,
       );
       trackEvent("project_created", {
         source: "modal",
@@ -79,12 +101,19 @@ export function NewChatModal({
       setName("");
       setDescription("");
       setFile(null);
+      setUploadProgress(null);
       onChatCreated?.();
       router.push(`/dashboard/chat?project_id=${project.project_id}`);
-    } catch {
-      toast.error("Failed to create chat");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error("Failed to create chat");
+      }
     } finally {
+      uploadAbortRef.current = null;
       setIsLoading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -145,8 +174,8 @@ export function NewChatModal({
         <DialogHeader>
           <DialogTitle>Create New Workspace</DialogTitle>
           <DialogDescription>
-            Drop a CSV/Excel file, name a chat, or launch a 1-click sample
-            dataset.
+            Drop a CSV/Excel, Parquet, image/audio/video file, or .zip bundle
+            (up to 400 MB), or launch a 1-click sample dataset.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 pt-2">
@@ -185,15 +214,23 @@ export function NewChatModal({
             <Input
               id="dataset"
               type="file"
-              accept=".csv,.xls,.xlsx"
+              accept={DATASET_FILE_ACCEPT}
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               disabled={isBusy}
               className="cursor-pointer"
             />
-            {file && (
+            {file && !uploadProgress && (
               <p className="truncate text-xs text-muted-foreground">
-                Selected: {file.name}
+                Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)}{" "}
+                MB)
               </p>
+            )}
+            {uploadProgress && (
+              <UploadProgressBar
+                progress={uploadProgress}
+                onCancel={() => uploadAbortRef.current?.abort()}
+                compact
+              />
             )}
           </div>
 

@@ -1,6 +1,9 @@
 import { eq } from "drizzle-orm";
+import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { session as sessionTable, user as userTable } from "@/drizzle/schema";
+import { notifyModerationDiscord } from "@/lib/admin/alerts";
+import { recordAdminAudit } from "@/lib/admin/audit";
 import { adminJson, requireAdminApi } from "@/lib/admin/auth";
 import { db } from "@/lib/db";
 
@@ -50,16 +53,15 @@ export async function POST(
 
   const payload = parsed.data;
 
-  // Prevent admins from accidentally locking themselves out or banning another admin.
   if (id === guard.admin.id && payload.action === "ban") {
     return adminJson(
-      { error: "You cannot ban your own admin account." },
+      { error: "You cannot ban your own account." },
       { status: 400 },
     );
   }
 
   const [target] = await db
-    .select({ id: userTable.id, role: userTable.role })
+    .select({ id: userTable.id, email: userTable.email, role: userTable.role })
     .from(userTable)
     .where(eq(userTable.id, id))
     .limit(1);
@@ -68,10 +70,19 @@ export async function POST(
     return adminJson({ error: "User not found" }, { status: 404 });
   }
 
-  if (target.role === "admin" && payload.action === "ban") {
+  // Nobody can moderate a superadmin account.
+  if (target.role === "superadmin" && id !== guard.admin.id) {
     return adminJson(
-      { error: "Cannot ban another admin account from the dashboard." },
-      { status: 400 },
+      { error: "Superadmin accounts cannot be banned or modified." },
+      { status: 403 },
+    );
+  }
+
+  // Regular admins cannot ban/revoke other admins; only superadmin can.
+  if (target.role === "admin" && !guard.admin.isSuperAdmin) {
+    return adminJson(
+      { error: "Only a superadmin can moderate admin accounts." },
+      { status: 403 },
     );
   }
 
@@ -83,25 +94,31 @@ export async function POST(
               Date.now() + payload.expiresInHours * 3600_000,
             ).toISOString()
           : null;
+      const reason = payload.reason || "Suspended by administrator";
       await db
         .update(userTable)
-        .set({
-          banned: true,
-          banReason: payload.reason || "Suspended by administrator",
-          banExpires: expiresAt,
-        })
+        .set({ banned: true, banReason: reason, banExpires: expiresAt })
         .where(eq(userTable.id, id));
       await db.delete(sessionTable).where(eq(sessionTable.userId, id));
-      console.info(
-        JSON.stringify({
-          event: "admin_moderation",
-          adminId: guard.admin.id,
-          action: "ban",
-          targetUserId: id,
-          reason: payload.reason || null,
-          expiresAt,
-        }),
-      );
+      revalidateTag("admin-users", { expire: 0 });
+      revalidateTag("admin-overview", { expire: 0 });
+
+      await recordAdminAudit({
+        adminId: guard.admin.id,
+        adminEmail: guard.admin.email,
+        action: "ban",
+        targetUserId: id,
+        targetEmail: target.email,
+        details: { reason, expiresAt, targetRole: target.role ?? "user" },
+      });
+      void notifyModerationDiscord({
+        title: "User Banned",
+        adminEmail: guard.admin.email,
+        target: target.email,
+        detail: `Reason: ${reason}${expiresAt ? ` · Expires: ${expiresAt}` : " · Permanent"}`,
+        color: 0xef4444,
+      });
+
       return adminJson({ ok: true, banned: true, banExpires: expiresAt });
     }
 
@@ -110,27 +127,35 @@ export async function POST(
         .update(userTable)
         .set({ banned: false, banReason: null, banExpires: null })
         .where(eq(userTable.id, id));
-      console.info(
-        JSON.stringify({
-          event: "admin_moderation",
-          adminId: guard.admin.id,
-          action: "unban",
-          targetUserId: id,
-        }),
-      );
+      revalidateTag("admin-users", { expire: 0 });
+      revalidateTag("admin-overview", { expire: 0 });
+
+      await recordAdminAudit({
+        adminId: guard.admin.id,
+        adminEmail: guard.admin.email,
+        action: "unban",
+        targetUserId: id,
+        targetEmail: target.email,
+      });
+      void notifyModerationDiscord({
+        title: "User Unbanned",
+        adminEmail: guard.admin.email,
+        target: target.email,
+        color: 0x10b981,
+      });
+
       return adminJson({ ok: true, banned: false });
     }
 
     // revoke_sessions
     await db.delete(sessionTable).where(eq(sessionTable.userId, id));
-    console.info(
-      JSON.stringify({
-        event: "admin_moderation",
-        adminId: guard.admin.id,
-        action: "revoke_sessions",
-        targetUserId: id,
-      }),
-    );
+    await recordAdminAudit({
+      adminId: guard.admin.id,
+      adminEmail: guard.admin.email,
+      action: "revoke_sessions",
+      targetUserId: id,
+      targetEmail: target.email,
+    });
     return adminJson({ ok: true, revoked: true });
   } catch {
     return adminJson({ error: "Moderation action failed" }, { status: 500 });

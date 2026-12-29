@@ -13,9 +13,11 @@ import {
   LogOut,
   MessageSquare,
   Pencil,
+  ScrollText,
   Search,
   ShieldCheck,
   Trash2,
+  Undo2,
   User,
   Users,
   Video,
@@ -47,6 +49,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/shadcn-ui/dropdown-menu";
 import { Input } from "@/components/shadcn-ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/shadcn-ui/popover";
 import { ScrollArea } from "@/components/shadcn-ui/scroll-area";
 import {
   Sidebar,
@@ -64,6 +71,8 @@ import { authClient } from "@/lib/auth/client";
 import {
   consumePendingDatasetCommand,
   consumePendingNotebookCommand,
+  openCommandPalette,
+  registerCommandActions,
 } from "@/lib/command-actions";
 import { handleApiError } from "@/lib/errors";
 import {
@@ -109,6 +118,12 @@ const adminNavItems = [
     icon: AlertTriangle,
     exact: false,
   },
+  {
+    title: "Audit Logs",
+    url: "/dashboard/admin/audit",
+    icon: ScrollText,
+    exact: false,
+  },
 ];
 
 /** Mounted ONLY in User mode so useProjects() and project dialogs never run in Admin mode. */
@@ -134,6 +149,31 @@ function UserSidebarContent() {
       });
     }
   }, [editingId]);
+
+  useEffect(() => {
+    return registerCommandActions(
+      "sidebar-projects",
+      projects.map((project) => {
+        const label =
+          project.metadata?.name || project.project_slug || "Untitled Chat";
+        const parts: string[] = [];
+        if (project.dataset_file_name) parts.push(project.dataset_file_name);
+        else if (project.dataset_path) parts.push("Dataset ready");
+        else parts.push("No dataset yet");
+        if (project.notebook_path) parts.push("Notebook ready");
+
+        return {
+          id: `project-${project.project_id}`,
+          label,
+          description: parts.join(" · "),
+          group: "Projects",
+          icon: MessageSquare,
+          action: () =>
+            router.push(`/dashboard/chat?project_id=${project.project_id}`),
+        };
+      }),
+    );
+  }, [projects, router]);
 
   const filteredProjects = projects.filter((project) => {
     const name =
@@ -462,20 +502,299 @@ function AdminSidebarContent({ pathname }: { pathname: string }) {
   );
 }
 
+interface ImpersonationProps {
+  active: boolean;
+  impersonatedBy: string | null;
+  adminEmail: string | null;
+  adminName: string | null;
+}
+
+interface QuickUserItem {
+  id: string;
+  name: string;
+  email: string;
+  image: string | null;
+  role: string | null;
+  banned: boolean;
+}
+
+function AdminSwitchPopover({
+  isAdminMode,
+  currentUserId,
+}: {
+  isAdminMode: boolean;
+  currentUserId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [users, setUsers] = useState<QuickUserItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      async () => {
+        setLoading(true);
+        try {
+          const qs = new URLSearchParams({
+            search: query.trim(),
+            filter: "active",
+            sort: "newest",
+            page: "1",
+            pageSize: "10",
+          });
+          const res = await fetch(`/api/admin/users?${qs.toString()}`, {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!res.ok) return;
+          const data = (await res.json()) as { users?: QuickUserItem[] };
+          setUsers(
+            (data.users ?? []).filter(
+              (u) => u.id !== currentUserId && !u.banned,
+            ),
+          );
+        } catch (err) {
+          if ((err as { name?: string }).name !== "AbortError") {
+            setUsers([]);
+          }
+        } finally {
+          setLoading(false);
+        }
+      },
+      query ? 220 : 0,
+    );
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query, currentUserId]);
+
+  const handleImpersonate = async (target: QuickUserItem) => {
+    setSwitchingId(target.id);
+    try {
+      const res = await fetch("/api/admin/impersonate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: target.id }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        toast.error(data.error ?? "Failed to switch user");
+        setSwitchingId(null);
+        return;
+      }
+      clearAuthTokenCache();
+      setOpen(false);
+      toast.success(`Now viewing as ${target.email}`);
+      window.location.assign("/dashboard");
+    } catch {
+      toast.error("Network error switching user");
+      setSwitchingId(null);
+    }
+  };
+
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger
+            render={
+              <SidebarMenuButton className="h-9 cursor-pointer justify-between rounded-lg border border-border/70 bg-muted/40 px-3 text-xs font-medium hover:bg-muted">
+                <span className="flex items-center gap-2">
+                  {isAdminMode ? (
+                    <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+                  ) : (
+                    <User className="h-3.5 w-3.5 text-primary" />
+                  )}
+                  <span>
+                    {isAdminMode ? "Admin · Switch User" : "Switch Mode / User"}
+                  </span>
+                </span>
+                <ArrowLeftRight className="h-3.5 w-3.5 text-muted-foreground" />
+              </SidebarMenuButton>
+            }
+          />
+          <PopoverContent
+            side="top"
+            align="start"
+            className="w-[calc(100vw-2rem)] max-w-72 p-2"
+          >
+            <div className="space-y-1">
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Workspace Mode
+              </div>
+              <Link
+                href="/dashboard/admin"
+                onClick={() => setOpen(false)}
+                className={`flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition hover:bg-muted ${
+                  isAdminMode ? "bg-primary/10 text-primary" : ""
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Admin Console
+                </span>
+                {isAdminMode && <Check className="h-3.5 w-3.5" />}
+              </Link>
+              <Link
+                href="/dashboard"
+                onClick={() => setOpen(false)}
+                className={`flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition hover:bg-muted ${
+                  !isAdminMode ? "bg-primary/10 text-primary" : ""
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <User className="h-3.5 w-3.5" />
+                  My User Workspace
+                </span>
+                {!isAdminMode && <Check className="h-3.5 w-3.5" />}
+              </Link>
+            </div>
+
+            <div className="my-2 h-px bg-border" />
+
+            <div className="space-y-2">
+              <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Use As User (Impersonate)
+              </div>
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  type="search"
+                  placeholder="Search active users..."
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              <div className="max-h-48 space-y-0.5 overflow-y-auto pr-0.5">
+                {loading ? (
+                  <div className="flex items-center justify-center py-4">
+                    <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                  </div>
+                ) : users.length === 0 ? (
+                  <p className="py-3 text-center text-[11px] text-muted-foreground">
+                    No matching users found
+                  </p>
+                ) : (
+                  users.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      disabled={switchingId !== null}
+                      onClick={() => void handleImpersonate(u)}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-muted disabled:opacity-50"
+                    >
+                      <Avatar className="h-6 w-6 rounded-md">
+                        <AvatarImage src={u.image ?? undefined} />
+                        <AvatarFallback className="text-[10px]">
+                          {(u.name || u.email).charAt(0).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">
+                          {u.name || "Unnamed"}
+                        </div>
+                        <div className="truncate text-[10px] text-muted-foreground">
+                          {u.email}
+                        </div>
+                      </div>
+                      {switchingId === u.id ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                      ) : u.role === "admin" ? (
+                        <span className="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-[9px] font-medium text-primary">
+                          Admin
+                        </span>
+                      ) : null}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </PopoverContent>
+        </Popover>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
+function ReturnToAdminSidebarButton() {
+  const [stopping, setStopping] = useState(false);
+
+  const handleStop = async () => {
+    setStopping(true);
+    try {
+      const res = await fetch("/api/admin/impersonate/stop", {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        toast.error(data.error ?? "Failed to return to admin account");
+        setStopping(false);
+        return;
+      }
+      clearAuthTokenCache();
+      toast.success("Returned to admin account");
+      window.location.assign("/dashboard/admin/users");
+    } catch {
+      toast.error("Network error returning to admin account");
+      setStopping(false);
+    }
+  };
+
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          disabled={stopping}
+          onClick={() => void handleStop()}
+          className="h-9 cursor-pointer justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-medium text-amber-800 hover:bg-amber-500/20 dark:text-amber-200"
+        >
+          <span className="flex items-center gap-2">
+            {stopping ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Undo2 className="h-3.5 w-3.5" />
+            )}
+            <span>Return to Admin</span>
+          </span>
+          <ShieldCheck className="h-3.5 w-3.5 opacity-80" />
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
 export function AppSidebar({
   defaultOpen,
   user,
   isAdmin = false,
+  impersonation,
   children,
 }: {
   defaultOpen: boolean;
-  user: { name: string; email: string; avatar: string };
+  user: { id: string; name: string; email: string; avatar: string };
   isAdmin?: boolean;
+  impersonation?: ImpersonationProps;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const isAdminMode = isAdmin && pathname.startsWith("/dashboard/admin");
+
+  const [shortcutLabel, setShortcutLabel] = useState("Ctrl K");
+
+  useEffect(() => {
+    if (
+      typeof navigator !== "undefined" &&
+      /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+    ) {
+      setShortcutLabel("⌘K");
+    }
+  }, []);
 
   useEffect(() => {
     // Discard any pending user-workspace commands when switching into Admin mode.
@@ -512,6 +831,23 @@ export function AppSidebar({
         </SidebarHeader>
 
         <SidebarContent className="flex flex-col gap-0">
+          <div className="px-3 pt-3 pb-1">
+            <button
+              type="button"
+              onClick={openCommandPalette}
+              className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/35 px-2.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/60 hover:text-foreground"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {isAdminMode ? "Jump to admin page…" : "Jump to chat or cmd…"}
+                </span>
+              </span>
+              <kbd className="shrink-0 rounded border border-border/80 bg-background px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                {shortcutLabel}
+              </kbd>
+            </button>
+          </div>
           {isAdminMode ? (
             <AdminSidebarContent pathname={pathname} />
           ) : (
@@ -520,33 +856,14 @@ export function AppSidebar({
         </SidebarContent>
 
         <SidebarFooter className="gap-1.5 border-t p-2">
-          {isAdmin && (
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  className="h-9 justify-between rounded-lg border border-border/70 bg-muted/40 px-3 text-xs font-medium hover:bg-muted"
-                  render={
-                    <Link
-                      href={isAdminMode ? "/dashboard" : "/dashboard/admin"}
-                      className="flex w-full items-center justify-between gap-2"
-                    />
-                  }
-                >
-                  <span className="flex items-center gap-2">
-                    {isAdminMode ? (
-                      <User className="h-3.5 w-3.5 text-primary" />
-                    ) : (
-                      <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-                    )}
-                    <span>
-                      {isAdminMode ? "Switch to User" : "Switch to Admin"}
-                    </span>
-                  </span>
-                  <ArrowLeftRight className="h-3.5 w-3.5 text-muted-foreground" />
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          )}
+          {impersonation?.active ? (
+            <ReturnToAdminSidebarButton />
+          ) : isAdmin ? (
+            <AdminSwitchPopover
+              isAdminMode={isAdminMode}
+              currentUserId={user.id}
+            />
+          ) : null}
           <SidebarMenu>
             <SidebarMenuItem>
               <DropdownMenu>

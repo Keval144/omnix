@@ -15,6 +15,7 @@ from schemas.chat_schema import (
     ChatSessionResponse,
 )
 from services.chat_service import ChatService
+from services.token_service import enforce_daily_token_quota
 from utils.auth import AuthenticatedUser, get_current_user
 from utils.chat_cache import (
     get_cached_project_messages,
@@ -74,6 +75,7 @@ async def post_message(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict:
+    await enforce_daily_token_quota(session, current_user.user_id)
     chat_service = ChatService(session)
     chat_session, user_message, assistant_message = await chat_service.create_message(
         payload.project_id,
@@ -101,6 +103,7 @@ async def post_message_stream(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
+    await enforce_daily_token_quota(session, current_user.user_id)
     chat_service = ChatService(session)
     if payload.session_id:
         await delete_session_info_cached(f"{payload.session_id}:{current_user.user_id}")

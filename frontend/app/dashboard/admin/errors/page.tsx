@@ -1,4 +1,4 @@
-import { AlertTriangle, Play } from "lucide-react";
+import { AlertTriangle, Download, Play } from "lucide-react";
 import Link from "next/link";
 import {
   AdminCard,
@@ -26,10 +26,22 @@ export default async function AdminErrorsPage({
         title="Frontend Errors & Exceptions"
         description="Grouped PostHog $exception events with direct links to session replays."
         actions={
-          <AdminRangeLinks
-            basePath="/dashboard/admin/errors"
-            currentDays={days}
-          />
+          <>
+            <AdminRangeLinks
+              basePath="/dashboard/admin/errors"
+              currentDays={days}
+            />
+            {data.configured && !data.error && (
+              <a
+                href={`/api/admin/posthog/errors/export?days=${days}`}
+                download
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium transition hover:bg-muted"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </a>
+            )}
+          </>
         }
       />
 
@@ -49,7 +61,7 @@ export default async function AdminErrorsPage({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[520px] text-left text-xs">
                 <thead className="border-b text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <th className="pb-2 pr-3 font-medium">Error Message</th>

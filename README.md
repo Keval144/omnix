@@ -103,7 +103,7 @@ docker compose -f docker-compose.dev.yml up --build
 
 - [docs/README.md](docs/README.md) — Documentation index
 - [docs/db-schema-ownership.md](docs/db-schema-ownership.md) — Drizzle vs. Alembic table ownership rules
-- [docs/roadmap.md](docs/roadmap.md) — Product & engineering roadmap ([interactive HTML](docs/roadmap.html))
+- [docs/roadmap.md](docs/roadmap.md) — Product, performance, UI/UX & 1M-request roadmap
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Local workflow, checks, and PR conventions
 - [AGENTS.md](AGENTS.md) — Architecture & guardrails for coding agents
 - [frontend/README.md](frontend/README.md) — Frontend setup and structure

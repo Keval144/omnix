@@ -107,12 +107,18 @@ def get_effective_sandbox_mode() -> str:
 def get_execution_status() -> dict:
     settings = get_settings()
     mode = get_effective_sandbox_mode()
+    gpu_url = getattr(settings, "gpu_worker_url", None)
+    gpu_key = getattr(settings, "gpu_worker_api_key", None)
     return {
         "enabled": mode != "disabled",
         "mode": mode,
         "timeout_seconds": settings.cell_exec_timeout_seconds,
         "max_memory_mb": settings.cell_exec_max_memory_mb,
         "rate_limit_per_min": settings.cell_exec_rate_limit_per_min,
+        "gpu_worker_configured": bool(
+            isinstance(gpu_url, str) and gpu_url.strip()
+            and isinstance(gpu_key, str) and gpu_key.strip()
+        ),
     }
 
 
