@@ -1,0 +1,9 @@
+Omnix — the better way to build with your data.
+
+Upload CSV, Excel, image, audio, video, or .zip datasets, chat with a grounded ML mentor backed by 22 curated guides, and run generated PyTorch & ML notebooks right in your browser with Pyodide WASM.
+
+Dark, emerald, and built for real data work: profiling, cleaning, EDA, notebooks, and one-click Colab export.
+
+Try it at https://omnix-ruby.vercel.app
+
+#DataScience #MachineLearning #Pyodide #Python #Omnix

@@ -2,6 +2,10 @@
 
 AI-powered data science & machine learning workspace for exploring datasets, chatting with a grounded ML mentor, generating executable Jupyter notebooks, and running Python directly in the browser via WebAssembly.
 
+[![Watch the Omnix launch video](brag-output/brag.jpg)](brag-output/brag.mp4)
+
+> [Watch the 21s launch video](brag-output/brag.mp4) · Live at [omnix-ruby.vercel.app](https://omnix-ruby.vercel.app) · Generated with `/brag` & HyperFrames (source: [brag-output/omnix-brag.html](brag-output/omnix-brag.html), share copy: [brag-output/share-copy.txt](brag-output/share-copy.txt))
+
 ## Features
 
 - **Auth & Workspaces** — Email/password and OAuth (Google, GitHub) via Better-auth with JWKS-verified JWTs. Projects are scoped per user (up to 10 projects per user) with rename, delete, task/target controls, and revocable public share links (`/share/[token]`).
